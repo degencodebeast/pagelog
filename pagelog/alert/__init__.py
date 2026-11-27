@@ -157,11 +157,13 @@ def daily_summary(day: str) -> None:
     # a failed send of the summary itself is logged but is no trigger and is not counted
     not_sent = [e for e in lines
                 if e.get("event") == "alert_not_sent" and e.get("what") != "summary"]
+    earlier = [e for e in lines
+               if e.get("event") == "alert_not_sent" and e.get("what") == "summary"]
     missed = [e for e in lines if e.get("event") == "slot" and e.get("status") == "missed"]
     skipped = [e for e in lines if e.get("event") == "check_skipped"]
     failed = sum(1 for e in lines if e.get("event") == "check_failed")
     if not should_send_summary(reviews, not_sent, missed, skipped):
         I.ledger_append({"event": "summary", "day": day, "sent": False, "why": "summary empty"})
         return None
-    _sent("summary", templates.summary(day, reviews, not_sent, failed, len(missed), len(skipped)), {"day": day})
+    _sent("summary", templates.summary(day, reviews, not_sent, failed, len(missed), len(skipped), earlier), {"day": day})
     return None
