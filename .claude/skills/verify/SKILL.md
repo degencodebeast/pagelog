@@ -1,0 +1,81 @@
+---
+name: verify
+description: Verify Pagelog (a page-change watcher with a Telegram alert, a Sprite service and a web page) by driving the real check path. Use before you call any Pagelog ticket done, at the merge gate, and before each rehearsal take. Default mode is offline and free.
+---
+
+# Verify Pagelog
+
+One helper does everything: `.claude/skills/verify/verify.py`. Call it from the repo root. Do not write other verification scripts.
+
+```
+verify.py {doctor|unit|budget|scene <name>|live <name> --live|cleanup} [--evidence DIR]
+```
+
+The evidence folder comes from `--evidence DIR` or the `PAGELOG_EVIDENCE` env var. It lives outside the repo. Cleanup never deletes it.
+
+Default mode (offline, free): `verify.py scene page-loop --evidence DIR`. It runs Doctor, the unit tests, `pagelog budget` and a fixture drive, then prints `PASS page-loop (default mode)` or `FAIL`. The helper sets `UV_OFFLINE=1` and unsets `VIRTUAL_ENV` itself.
+
+Live mode makes paid calls and sends a real Telegram message. The builder starts it. It refuses unless you pass `--live` and `PAGELOG_LIVE=1`. Never set those yourself.
+
+## Launch
+
+Pagelog has no server yet. The surface today is the `pagelog` command (`pagelog check <slug> <url>`, `pagelog budget`).
+
+- Default: `uv run pagelog budget` (the first `uv run` installs the package offline into `.venv`). Ready means it prints a JSON line with `spent_usd`.
+- The helper gives the command a throwaway `HOME`, so `~/fullloop` state is not created or touched.
+- A real check runs only on the Sprite, because it needs the gateway. That is live mode.
+- When `service/` exists, add its start command and ready line here.
+
+## Doctor
+
+`verify.py doctor`. Read only, offline, no permission dialog. It lists each check with ok, FAIL, warn or info:
+
+- macOS, `uv` version, the pinned Python is available offline.
+- `pagelog/check.py` and `tests/fullloop` exist; the `.venv` command is installed (info).
+- An evidence folder was given.
+- Screen-recording permission, read with `CGPreflightScreenCaptureAccess` (never asks).
+- Telegram Desktop installed, `screencapture` and `sips` exist, `sprite` CLI on PATH (it is not run).
+- The live gate is closed.
+
+FAIL stops the run. warn only matters for live mode.
+
+## Drive
+
+Default drive of the page-loop scene (`verify.py scene page-loop`):
+
+1. `uv run pytest -q tests` (offline unit tests).
+2. `uv run pagelog budget` on a fresh HOME: spent 0.0.
+3. Fixture drive of the real `check_once` code through four cases: baseline copy, cosmetic edit (IGNORED, no message), price edit (ALERT, one message with the cost), empty 302 (UNKNOWN, "not a change", no score call, no Box copy). Only the page, Apify and the scorer are fixtures. The verdict code is the shipped code.
+
+Live drive (builder only): set `PAGELOG_LIVE=1`, `PAGELOG_LIVE_CMD` (the command prefix that runs on the Sprite), `PAGELOG_LIVE_URL` (the watched page) and `PAGELOG_CROP` (`x,y,w,h` of the Telegram chat area, names outside the box). Run `verify.py live page-loop --live --evidence DIR`. Steps:
+
+1. Change the watched page (the builder does this).
+2. The helper runs `pagelog check page-loop <url>` through the prefix and saves the log with gateway connection ids and chat ids masked.
+3. It reads `telegram_message_id` from the `alert` log line (the Bot API reply).
+4. It takes a Telegram Desktop screenshot, crops it to `PAGELOG_CROP`, and deletes the uncropped file.
+5. It prints PASS only with a message id and a cropped screenshot. The builder looks at the screenshot to confirm the text matches. Not yet run: first live run is sitting 1.
+
+## Evidence
+
+Proof standards:
+
+- Use the real user path: the `pagelog` command and the Telegram app. No test-only endpoints. Fixtures may play only roles the user does not control (the page, Apify, the scorer).
+- Capture the action and the result, not only the final screen.
+- Check side effects next to the screen: the message count, the score-call count, the Box copy count, the receipt written.
+- Verify what a "free" path skips by observing it. `pagelog budget` must show spent 0.0.
+- Telegram is seen through a Telegram Desktop screenshot with names cropped, plus the Bot API message id in the log.
+- Before saving any text, `mask()` hides gateway connection ids (`/v1/gateway/<provider>/<id>`) and chat ids.
+
+Files go to the evidence folder: `<scene>-default-run.txt`, `page-loop-live-log.txt`, `telegram-cropped.png`.
+
+## Cleanup
+
+`verify.py cleanup` (the scene command calls it). It removes a `uv.lock` the run wrote (another ticket owns that file) and the throwaway HOME. It kills nothing by name: every step runs to completion, and the helper starts no background process. The evidence folder stays.
+
+## Helpers
+
+Only `verify.py`. Run `verify.py --help` for the line above. `verify.py unit` also self-tests `mask()`.
+
+## Feature map
+
+`features/README.md` lists every scene, its screens and the user actions on each screen, with an honest status. A screen that only reads still counts as not built. Read the map before you claim a scene passes. Today only the page-loop fallback has code.
