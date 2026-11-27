@@ -30,11 +30,14 @@ def blob_sha(text: str) -> str:
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
-def already_open(head: str, owner: str = REPO.split("/")[0]) -> bytes:
-    """GitHub's 422 reply for a second PR on one head (REST "Create a pull request")."""
-    return json.dumps({"message": "Validation Failed", "errors": [
-        {"resource": "PullRequest", "code": "custom",
-         "message": f"A pull request already exists for {owner}:{head}."}],
+def already_open(head: str, owner: str = REPO.split("/")[0], code: str | None = "custom") -> bytes:
+    """GitHub's 422 reply for a second PR on one head (REST "Create a pull request"). The
+    message text is not in GitHub's docs; it is as seen in public reports (Q-13b-17)."""
+    error = {"resource": "PullRequest", "code": code,
+             "message": f"A pull request already exists for {owner}:{head}."}
+    if code is None:
+        del error["code"]
+    return json.dumps({"message": "Validation Failed", "errors": [error],
         "documentation_url": "https://docs.github.com/rest/pulls/pulls#create-a-pull-request",
         "status": "422"}).encode()
 
@@ -368,6 +371,8 @@ def test_a_job_killed_after_the_pr_gives_pr_already_open_on_the_second_tap(
         {"resource": "PullRequest", "code": "invalid", "field": "head"}]}).encode()),
     (422, already_open("pagelog-pin-other-9.9.9-20261127T090000Z")),  # another head
     (422, already_open(BRANCH, owner="someone-else")),
+    (422, already_open(BRANCH, code="already_exists")),
+    (422, already_open(BRANCH, code=None)),
     (500, already_open(BRANCH))])
 def test_any_other_pulls_reply_on_resume_stays_unknown(client, card, gh, job, home, status, body):
     gh.leave_branch(PIN)

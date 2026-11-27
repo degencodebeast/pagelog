@@ -123,8 +123,8 @@ def _already_open(e: Unknown, repo: str, branch: str) -> bool:
             or not isinstance(reply.get("errors"), list):
         return False
     want = f"{OPEN_PREFIX}{repo.split('/')[0]}:{branch}"  # GitHub names the head as owner:branch
-    return any(isinstance(x, dict) and x.get("message") in (want, f"{want}.")
-               for x in reply["errors"])
+    return any(isinstance(x, dict) and x.get("code") == "custom"
+               and x.get("message") in (want, f"{want}.") for x in reply["errors"])
 
 
 def _compare_url(repo: str, branch: str) -> str:
