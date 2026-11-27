@@ -1,0 +1,2 @@
+{"_synthetic": "synthetic, labelled: OSV reply shape with a placeholder summary; the advisory id is the real one named in the incident sources",
+ "vulns": [{"id": "GHSA-fw8c-xr5c-95f9", "summary": "Synthetic test summary: axios 1.14.1 was published with a malicious dependency"}]}

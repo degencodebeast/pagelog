@@ -1,0 +1,723 @@
+{
+ "_pagelog_replay": "Replay of a saved record: GHSA-fw8c-xr5c-95f9. Versions 1.13.5, 1.13.6 and 1.14.0 are real registry entries (emails removed); 1.14.1 is staged from the advisory facts. Not a live registry body.",
+ "description": "Promise based HTTP client for the browser and node.js",
+ "dist-tags": {
+  "latest": "1.14.1"
+ },
+ "license": "MIT",
+ "name": "axios",
+ "repository": {
+  "type": "git",
+  "url": "git+https://github.com/axios/axios.git"
+ },
+ "time": {
+  "1.13.5": "2026-02-08T11:05:13.696Z",
+  "1.13.6": "2026-02-27T15:35:51.983Z",
+  "1.14.0": "2026-03-27T19:01:40.915Z",
+  "1.14.1": "2026-03-31T00:21:58.168Z",
+  "created": "2014-08-29T23:08:36.810Z"
+ },
+ "versions": {
+  "1.13.5": {
+   "_hasShrinkwrap": false,
+   "_id": "axios@1.13.5",
+   "_nodeVersion": "24.13.0",
+   "_npmUser": {
+    "name": "GitHub Actions",
+    "trustedPublisher": {
+     "id": "github",
+     "oidcConfigId": "oidc:9061ef30-3132-49f4-b28c-9338d192a1a9"
+    }
+   },
+   "_npmVersion": "11.6.2",
+   "author": {
+    "name": "Matt Zabriskie"
+   },
+   "browser": {
+    "./lib/adapters/http.js": "./lib/helpers/null.js",
+    "./lib/platform/node/classes/FormData.js": "./lib/helpers/null.js",
+    "./lib/platform/node/index.js": "./lib/platform/browser/index.js"
+   },
+   "bugs": {
+    "url": "https://github.com/axios/axios/issues"
+   },
+   "bundlesize": [
+    {
+     "path": "./dist/axios.min.js",
+     "threshold": "5kB"
+    }
+   ],
+   "c8": {
+    "all": true,
+    "exclude": [
+     "test",
+     "sandbox"
+    ],
+    "include": [
+     "lib/**/*.js",
+     "lib/**/*.ts"
+    ],
+    "report-dir": "./coverage",
+    "reporter": [
+     "text",
+     "lcov",
+     "html"
+    ]
+   },
+   "commitlint": {
+    "extends": [
+     "@commitlint/config-conventional"
+    ],
+    "rules": {
+     "header-max-length": [
+      2,
+      "always",
+      130
+     ]
+    }
+   },
+   "dependencies": {
+    "follow-redirects": "^1.15.11",
+    "form-data": "^4.0.5",
+    "proxy-from-env": "^1.1.0"
+   },
+   "description": "Promise based HTTP client for the browser and node.js",
+   "devDependencies": {
+    "@babel/core": "^7.28.6",
+    "@babel/preset-env": "^7.28.6",
+    "@commitlint/cli": "^20.3.1",
+    "@commitlint/config-conventional": "^20.3.1",
+    "@rollup/plugin-alias": "^5.1.1",
+    "@rollup/plugin-babel": "^5.3.1",
+    "@rollup/plugin-commonjs": "^15.1.0",
+    "@rollup/plugin-json": "^4.1.0",
+    "@rollup/plugin-multi-entry": "^4.1.0",
+    "@rollup/plugin-node-resolve": "^9.0.0",
+    "abortcontroller-polyfill": "^1.7.8",
+    "auto-changelog": "^2.5.0",
+    "body-parser": "^1.20.4",
+    "c8": "^10.1.3",
+    "chalk": "^5.6.2",
+    "coveralls": "^3.1.1",
+    "cross-env": "^7.0.3",
+    "dev-null": "^0.1.1",
+    "es6-promise": "^4.2.8",
+    "eslint": "^8.57.1",
+    "express": "^4.22.1",
+    "formdata-node": "^5.0.1",
+    "formidable": "^2.1.5",
+    "fs-extra": "^10.1.0",
+    "get-stream": "^3.0.0",
+    "gulp": "^4.0.2",
+    "handlebars": "^4.7.8",
+    "husky": "^8.0.3",
+    "istanbul-instrumenter-loader": "^3.0.1",
+    "jasmine-core": "^2.99.1",
+    "karma": "^6.4.4",
+    "karma-chrome-launcher": "^3.2.0",
+    "karma-firefox-launcher": "^2.1.3",
+    "karma-jasmine": "^1.1.2",
+    "karma-jasmine-ajax": "^0.1.13",
+    "karma-rollup-preprocessor": "^7.0.8",
+    "karma-safari-launcher": "^1.0.0",
+    "karma-sauce-launcher": "^4.3.6",
+    "karma-sinon": "^1.0.5",
+    "karma-sourcemap-loader": "^0.4.0",
+    "memoizee": "^0.4.17",
+    "minimist": "^1.2.8",
+    "mocha": "^10.8.2",
+    "multer": "^1.4.4",
+    "pacote": "^20.0.0",
+    "pretty-bytes": "^6.1.1",
+    "rollup": "^2.79.2",
+    "rollup-plugin-auto-external": "^2.0.0",
+    "rollup-plugin-bundle-size": "^1.0.3",
+    "rollup-plugin-terser": "^7.0.2",
+    "selfsigned": "^3.0.1",
+    "sinon": "^4.5.0",
+    "stream-throttle": "^0.1.3",
+    "string-replace-async": "^3.0.2",
+    "tar-stream": "^3.1.7",
+    "typescript": "^4.9.5"
+   },
+   "directories": {},
+   "dist": {
+    "attestations": {
+     "provenance": {
+      "predicateType": "https://slsa.dev/provenance/v1"
+     },
+     "url": "https://registry.npmjs.org/-/npm/v1/attestations/axios@1.13.5"
+    },
+    "fileCount": 86,
+    "integrity": "sha512-cz4ur7Vb0xS4/KUN0tPWe44eqxrIu31me+fbang3ijiNscE129POzipJJA6zniq2C/Z6sJCjMimjS8Lc/GAs8Q==",
+    "shasum": "5e464688fa127e11a660a2c49441c009f6567a43",
+    "signatures": [
+     {
+      "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U",
+      "sig": "MEYCIQDAbFt7MDOz0wkD2YtGbh34K/KOY/9T/Ldv0qU4kglFOwIhALCVtawi9dW0veZ5/eVJQlnLLLKKKLOTIyUNv8fAp96k"
+     }
+    ],
+    "tarball": "https://registry.npmjs.org/axios/-/axios-1.13.5.tgz",
+    "unpackedSize": 2338733
+   },
+   "exports": {
+    ".": {
+     "browser": {
+      "default": "./index.js",
+      "require": "./dist/browser/axios.cjs"
+     },
+     "bun": {
+      "default": "./index.js",
+      "require": "./dist/node/axios.cjs"
+     },
+     "default": {
+      "default": "./index.js",
+      "require": "./dist/node/axios.cjs"
+     },
+     "react-native": {
+      "default": "./dist/esm/axios.js",
+      "require": "./dist/browser/axios.cjs"
+     },
+     "types": {
+      "default": "./index.d.ts",
+      "require": "./index.d.cts"
+     }
+    },
+    "./dist/browser/axios.cjs": "./dist/browser/axios.cjs",
+    "./dist/node/axios.cjs": "./dist/node/axios.cjs",
+    "./lib/adapters/http.js": "./lib/adapters/http.js",
+    "./lib/adapters/xhr.js": "./lib/adapters/xhr.js",
+    "./package.json": "./package.json",
+    "./unsafe/*": "./lib/*",
+    "./unsafe/adapters/http.js": "./lib/adapters/http.js",
+    "./unsafe/adapters/xhr.js": "./lib/adapters/xhr.js",
+    "./unsafe/core/buildFullPath.js": "./lib/core/buildFullPath.js",
+    "./unsafe/core/settle.js": "./lib/core/settle.js",
+    "./unsafe/helpers/buildURL.js": "./lib/helpers/buildURL.js",
+    "./unsafe/helpers/combineURLs.js": "./lib/helpers/combineURLs.js",
+    "./unsafe/helpers/isAbsoluteURL.js": "./lib/helpers/isAbsoluteURL.js",
+    "./unsafe/utils.js": "./lib/utils.js"
+   },
+   "gitHead": "29f75425f0c9f73021f5eedc869c176e30e05fe7",
+   "homepage": "https://axios-http.com",
+   "jsdelivr": "dist/axios.min.js",
+   "keywords": [
+    "xhr",
+    "http",
+    "ajax",
+    "promise",
+    "node",
+    "browser",
+    "fetch",
+    "rest",
+    "api",
+    "client"
+   ],
+   "license": "MIT",
+   "main": "./dist/node/axios.cjs",
+   "module": "./index.js",
+   "name": "axios",
+   "react-native": {
+    "./lib/adapters/http.js": "./lib/helpers/null.js",
+    "./lib/platform/node/classes/FormData.js": "./lib/helpers/null.js",
+    "./lib/platform/node/index.js": "./lib/platform/browser/index.js"
+   },
+   "repository": {
+    "type": "git",
+    "url": "git+https://github.com/axios/axios.git"
+   },
+   "scripts": {
+    "build": "gulp clear && cross-env NODE_ENV=production rollup -c -m",
+    "coveralls": "cat coverage/lcov.info | ./node_modules/coveralls/bin/coveralls.js",
+    "examples": "node ./examples/server.js",
+    "fix": "eslint --fix lib/**/*.js",
+    "prepare": "husky install && npm run prepare:hooks",
+    "prepare:hooks": "npx husky set .husky/commit-msg \"npx commitlint --edit $1\"",
+    "prepublishOnly": "npm run test:build:version",
+    "preversion": "gulp version",
+    "start": "node ./sandbox/server.js",
+    "test": "npm run test:node && npm run test:browser && npm run test:package",
+    "test:browser": "npm run test:karma",
+    "test:build:version": "node ./bin/check-build-version.js",
+    "test:eslint": "node bin/ssl_hotfix.js eslint lib/**/*.js",
+    "test:exports": "node bin/ssl_hotfix.js mocha test/module/test.js --timeout 30000 --exit",
+    "test:karma": "node ./bin/run-karma-tests.js",
+    "test:karma:firefox": "node bin/ssl_hotfix.js cross-env LISTEN_ADDR=:: Browsers=Firefox karma start karma.conf.cjs --single-run",
+    "test:karma:server": "node bin/ssl_hotfix.js cross-env karma start karma.conf.cjs",
+    "test:mocha": "node bin/ssl_hotfix.js mocha test/unit/**/*.js --timeout 30000 --exit",
+    "test:node": "npm run test:mocha",
+    "test:node:coverage": "c8 npm run test:mocha",
+    "test:package": "npm run test:eslint && npm run test:exports",
+    "version": "npm run build && git add package.json"
+   },
+   "sideEffects": false,
+   "type": "module",
+   "types": "index.d.ts",
+   "typings": "./index.d.ts",
+   "unpkg": "dist/axios.min.js",
+   "version": "1.13.5"
+  },
+  "1.13.6": {
+   "_hasShrinkwrap": false,
+   "_id": "axios@1.13.6",
+   "_nodeVersion": "24.13.1",
+   "_npmUser": {
+    "name": "GitHub Actions",
+    "trustedPublisher": {
+     "id": "github",
+     "oidcConfigId": "oidc:9061ef30-3132-49f4-b28c-9338d192a1a9"
+    }
+   },
+   "_npmVersion": "11.8.0",
+   "author": {
+    "name": "Matt Zabriskie"
+   },
+   "browser": {
+    "./dist/node/axios.cjs": "./dist/browser/axios.cjs",
+    "./lib/adapters/http.js": "./lib/helpers/null.js",
+    "./lib/platform/node/classes/FormData.js": "./lib/helpers/null.js",
+    "./lib/platform/node/index.js": "./lib/platform/browser/index.js"
+   },
+   "bugs": {
+    "url": "https://github.com/axios/axios/issues"
+   },
+   "bundlesize": [
+    {
+     "path": "./dist/axios.min.js",
+     "threshold": "5kB"
+    }
+   ],
+   "c8": {
+    "all": true,
+    "exclude": [
+     "test",
+     "sandbox"
+    ],
+    "include": [
+     "lib/**/*.js",
+     "lib/**/*.ts"
+    ],
+    "report-dir": "./coverage",
+    "reporter": [
+     "text",
+     "lcov",
+     "html"
+    ]
+   },
+   "commitlint": {
+    "extends": [
+     "@commitlint/config-conventional"
+    ],
+    "rules": {
+     "header-max-length": [
+      2,
+      "always",
+      130
+     ]
+    }
+   },
+   "dependencies": {
+    "follow-redirects": "^1.15.11",
+    "form-data": "^4.0.5",
+    "proxy-from-env": "^1.1.0"
+   },
+   "description": "Promise based HTTP client for the browser and node.js",
+   "devDependencies": {
+    "@babel/core": "^7.28.6",
+    "@babel/preset-env": "^7.28.6",
+    "@commitlint/cli": "^20.3.1",
+    "@commitlint/config-conventional": "^20.3.1",
+    "@rollup/plugin-alias": "^5.1.1",
+    "@rollup/plugin-babel": "^6.1.0",
+    "@rollup/plugin-commonjs": "^15.1.0",
+    "@rollup/plugin-json": "^4.1.0",
+    "@rollup/plugin-multi-entry": "^4.1.0",
+    "@rollup/plugin-node-resolve": "^9.0.0",
+    "abortcontroller-polyfill": "^1.7.8",
+    "auto-changelog": "^2.5.0",
+    "body-parser": "^1.20.4",
+    "c8": "^10.1.3",
+    "chalk": "^5.6.2",
+    "coveralls": "^3.1.1",
+    "cross-env": "^7.0.3",
+    "dev-null": "^0.1.1",
+    "es6-promise": "^4.2.8",
+    "eslint": "^8.57.1",
+    "express": "^4.22.1",
+    "formdata-node": "^5.0.1",
+    "formidable": "^2.1.5",
+    "fs-extra": "^10.1.0",
+    "get-stream": "^3.0.0",
+    "gulp": "^4.0.2",
+    "handlebars": "^4.7.8",
+    "husky": "^8.0.3",
+    "istanbul-instrumenter-loader": "^3.0.1",
+    "jasmine-core": "^2.99.1",
+    "karma": "^6.4.4",
+    "karma-chrome-launcher": "^3.2.0",
+    "karma-firefox-launcher": "^2.1.3",
+    "karma-jasmine": "^1.1.2",
+    "karma-jasmine-ajax": "^0.1.13",
+    "karma-rollup-preprocessor": "^7.0.8",
+    "karma-safari-launcher": "^1.0.0",
+    "karma-sauce-launcher": "^4.3.6",
+    "karma-sinon": "^1.0.5",
+    "karma-sourcemap-loader": "^0.4.0",
+    "lint-staged": "^15.2.10",
+    "memoizee": "^0.4.17",
+    "minimist": "^1.2.8",
+    "mocha": "^10.8.2",
+    "multer": "^1.4.4",
+    "pacote": "^20.0.0",
+    "prettier": "^3.8.1",
+    "pretty-bytes": "^6.1.1",
+    "rollup": "^2.79.2",
+    "rollup-plugin-auto-external": "^2.0.0",
+    "rollup-plugin-bundle-size": "^1.0.3",
+    "rollup-plugin-terser": "^7.0.2",
+    "selfsigned": "^3.0.1",
+    "sinon": "^4.5.0",
+    "stream-throttle": "^0.1.3",
+    "string-replace-async": "^3.0.2",
+    "tar-stream": "^3.1.7",
+    "typescript": "^4.9.5"
+   },
+   "directories": {},
+   "dist": {
+    "attestations": {
+     "provenance": {
+      "predicateType": "https://slsa.dev/provenance/v1"
+     },
+     "url": "https://registry.npmjs.org/-/npm/v1/attestations/axios@1.13.6"
+    },
+    "fileCount": 86,
+    "integrity": "sha512-ChTCHMouEe2kn713WHbQGcuYrr6fXTBiu460OTwWrWob16g1bXn4vtz07Ope7ewMozJAnEquLk5lWQWtBig9DQ==",
+    "shasum": "c3f92da917dc209a15dd29936d20d5089b6b6c98",
+    "signatures": [
+     {
+      "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U",
+      "sig": "MEQCIHxVo3TxQKnlzZRXo0pBNjK/UVC5BCDfv/Kqx5D8dfTgAiAiZf3VMEJQ+y/9e7SgrFPRwicuN1YUZHh1kJqR1Ug7cA=="
+     }
+    ],
+    "tarball": "https://registry.npmjs.org/axios/-/axios-1.13.6.tgz",
+    "unpackedSize": 2423319
+   },
+   "exports": {
+    ".": {
+     "browser": {
+      "default": "./index.js",
+      "require": "./dist/browser/axios.cjs"
+     },
+     "bun": {
+      "default": "./index.js",
+      "require": "./dist/node/axios.cjs"
+     },
+     "default": {
+      "default": "./index.js",
+      "require": "./dist/node/axios.cjs"
+     },
+     "react-native": {
+      "default": "./dist/esm/axios.js",
+      "require": "./dist/browser/axios.cjs"
+     },
+     "types": {
+      "default": "./index.d.ts",
+      "require": "./index.d.cts"
+     }
+    },
+    "./dist/browser/axios.cjs": "./dist/browser/axios.cjs",
+    "./dist/node/axios.cjs": "./dist/node/axios.cjs",
+    "./lib/adapters/http.js": "./lib/adapters/http.js",
+    "./lib/adapters/xhr.js": "./lib/adapters/xhr.js",
+    "./package.json": "./package.json",
+    "./unsafe/*": "./lib/*",
+    "./unsafe/adapters/http.js": "./lib/adapters/http.js",
+    "./unsafe/adapters/xhr.js": "./lib/adapters/xhr.js",
+    "./unsafe/core/buildFullPath.js": "./lib/core/buildFullPath.js",
+    "./unsafe/core/settle.js": "./lib/core/settle.js",
+    "./unsafe/helpers/buildURL.js": "./lib/helpers/buildURL.js",
+    "./unsafe/helpers/combineURLs.js": "./lib/helpers/combineURLs.js",
+    "./unsafe/helpers/isAbsoluteURL.js": "./lib/helpers/isAbsoluteURL.js",
+    "./unsafe/utils.js": "./lib/utils.js"
+   },
+   "gitHead": "7108c8877f9dc05f7aba8beb2b9e522537f9a9a7",
+   "homepage": "https://axios-http.com",
+   "jsdelivr": "dist/axios.min.js",
+   "keywords": [
+    "xhr",
+    "http",
+    "ajax",
+    "promise",
+    "node",
+    "browser",
+    "fetch",
+    "rest",
+    "api",
+    "client"
+   ],
+   "license": "MIT",
+   "lint-staged": {
+    "*.{js,cjs,mjs,ts,json,md,yml,yaml}": "prettier --write"
+   },
+   "main": "./index.js",
+   "module": "./index.js",
+   "name": "axios",
+   "react-native": {
+    "./dist/node/axios.cjs": "./dist/browser/axios.cjs",
+    "./lib/adapters/http.js": "./lib/helpers/null.js",
+    "./lib/platform/node/classes/FormData.js": "./lib/helpers/null.js",
+    "./lib/platform/node/index.js": "./lib/platform/browser/index.js"
+   },
+   "repository": {
+    "type": "git",
+    "url": "git+https://github.com/axios/axios.git"
+   },
+   "scripts": {
+    "build": "gulp clear && cross-env NODE_ENV=production rollup -c -m",
+    "examples": "node ./examples/server.js",
+    "fix": "eslint --fix lib/**/*.js",
+    "prepare": "husky install && npm run prepare:hooks",
+    "prepare:hooks": "npx husky set .husky/commit-msg \"npx commitlint --edit $1\"",
+    "prepublishOnly": "npm run test:build:version",
+    "preversion": "gulp version",
+    "start": "node ./sandbox/server.js",
+    "test": "npm run test:node && npm run test:browser && npm run test:package",
+    "test:browser": "npm run test:karma",
+    "test:build:version": "node ./bin/check-build-version.js",
+    "test:eslint": "node bin/ssl_hotfix.js eslint lib/**/*.js",
+    "test:exports": "node bin/ssl_hotfix.js mocha test/module/test.js --timeout 30000 --exit",
+    "test:karma": "node ./bin/run-karma-tests.js",
+    "test:karma:firefox": "node bin/ssl_hotfix.js cross-env LISTEN_ADDR=:: Browsers=Firefox karma start karma.conf.cjs --single-run",
+    "test:karma:server": "node bin/ssl_hotfix.js cross-env karma start karma.conf.cjs",
+    "test:mocha": "node bin/ssl_hotfix.js mocha test/unit/**/*.js --timeout 30000 --exit",
+    "test:node": "npm run test:mocha",
+    "test:node:coverage": "c8 npm run test:mocha",
+    "test:package": "npm run test:eslint && npm run test:exports",
+    "version": "npm run build && git add package.json"
+   },
+   "sideEffects": false,
+   "type": "module",
+   "types": "index.d.ts",
+   "typings": "./index.d.ts",
+   "unpkg": "dist/axios.min.js",
+   "version": "1.13.6"
+  },
+  "1.14.0": {
+   "_hasShrinkwrap": false,
+   "_id": "axios@1.14.0",
+   "_nodeVersion": "24.14.0",
+   "_npmUser": {
+    "name": "GitHub Actions",
+    "trustedPublisher": {
+     "id": "github",
+     "oidcConfigId": "oidc:9061ef30-3132-49f4-b28c-9338d192a1a9"
+    }
+   },
+   "_npmVersion": "11.9.0",
+   "author": {
+    "name": "Matt Zabriskie"
+   },
+   "browser": {
+    "./dist/node/axios.cjs": "./dist/browser/axios.cjs",
+    "./lib/adapters/http.js": "./lib/helpers/null.js",
+    "./lib/platform/node/classes/FormData.js": "./lib/helpers/null.js",
+    "./lib/platform/node/index.js": "./lib/platform/browser/index.js"
+   },
+   "bugs": {
+    "url": "https://github.com/axios/axios/issues"
+   },
+   "commitlint": {
+    "extends": [
+     "@commitlint/config-conventional"
+    ],
+    "rules": {
+     "header-max-length": [
+      2,
+      "always",
+      130
+     ]
+    }
+   },
+   "dependencies": {
+    "follow-redirects": "^1.15.11",
+    "form-data": "^4.0.5",
+    "proxy-from-env": "^2.1.0"
+   },
+   "description": "Promise based HTTP client for the browser and node.js",
+   "devDependencies": {
+    "@babel/core": "^7.29.0",
+    "@babel/preset-env": "^7.29.0",
+    "@commitlint/cli": "^20.4.4",
+    "@commitlint/config-conventional": "^20.4.4",
+    "@eslint/js": "^10.0.1",
+    "@rollup/plugin-alias": "^6.0.0",
+    "@rollup/plugin-babel": "^7.0.0",
+    "@rollup/plugin-commonjs": "^29.0.2",
+    "@rollup/plugin-json": "^6.1.0",
+    "@rollup/plugin-node-resolve": "^16.0.3",
+    "@rollup/plugin-terser": "^1.0.0",
+    "@vitest/browser": "^4.1.1",
+    "@vitest/browser-playwright": "^4.1.1",
+    "abortcontroller-polyfill": "^1.7.8",
+    "auto-changelog": "^2.5.0",
+    "body-parser": "^2.2.2",
+    "chalk": "^5.6.2",
+    "cross-env": "^10.1.0",
+    "dev-null": "^0.1.1",
+    "eslint": "^10.1.0",
+    "express": "^5.2.1",
+    "formdata-node": "^6.0.3",
+    "formidable": "^3.2.4",
+    "fs-extra": "^11.3.4",
+    "get-stream": "^9.0.1",
+    "globals": "^17.4.0",
+    "gulp": "^5.0.1",
+    "handlebars": "^4.7.8",
+    "husky": "^9.1.7",
+    "lint-staged": "^16.4.0",
+    "memoizee": "^0.4.17",
+    "minimist": "^1.2.8",
+    "multer": "^2.1.1",
+    "pacote": "^21.5.0",
+    "playwright": "^1.58.2",
+    "prettier": "^3.8.1",
+    "pretty-bytes": "^7.1.0",
+    "rollup": "^4.60.0",
+    "rollup-plugin-bundle-size": "^1.0.3",
+    "selfsigned": "^5.5.0",
+    "stream-throttle": "^0.1.3",
+    "string-replace-async": "^3.0.2",
+    "tar-stream": "^3.1.8",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.1"
+   },
+   "directories": {},
+   "dist": {
+    "attestations": {
+     "provenance": {
+      "predicateType": "https://slsa.dev/provenance/v1"
+     },
+     "url": "https://registry.npmjs.org/-/npm/v1/attestations/axios@1.14.0"
+    },
+    "fileCount": 86,
+    "integrity": "sha512-3Y8yrqLSwjuzpXuZ0oIYZ/XGgLwUIBU3uLvbcpb0pidD9ctpShJd43KSlEEkVQg6DS0G9NKyzOvBfUtDKEyHvQ==",
+    "shasum": "7c29f4cf2ea91ef05018d5aa5399bf23ed3120eb",
+    "signatures": [
+     {
+      "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U",
+      "sig": "MEUCICrfrHnxo5SHAgrscf3J186Z2EmJ17/Dcx2mnjj1EaInAiEAjLgX56RFOfrWWHOQCuXM35aLCx9yLXn254meREnDj+E="
+     }
+    ],
+    "tarball": "https://registry.npmjs.org/axios/-/axios-1.14.0.tgz",
+    "unpackedSize": 2408136
+   },
+   "exports": {
+    ".": {
+     "browser": {
+      "default": "./index.js",
+      "require": "./dist/browser/axios.cjs"
+     },
+     "bun": {
+      "default": "./index.js",
+      "require": "./dist/node/axios.cjs"
+     },
+     "default": {
+      "default": "./index.js",
+      "require": "./dist/node/axios.cjs"
+     },
+     "react-native": {
+      "default": "./dist/esm/axios.js",
+      "require": "./dist/browser/axios.cjs"
+     },
+     "types": {
+      "default": "./index.d.ts",
+      "require": "./index.d.cts"
+     }
+    },
+    "./dist/browser/axios.cjs": "./dist/browser/axios.cjs",
+    "./dist/node/axios.cjs": "./dist/node/axios.cjs",
+    "./lib/adapters/http.js": "./lib/adapters/http.js",
+    "./lib/adapters/xhr.js": "./lib/adapters/xhr.js",
+    "./package.json": "./package.json",
+    "./unsafe/*": "./lib/*",
+    "./unsafe/adapters/http.js": "./lib/adapters/http.js",
+    "./unsafe/adapters/xhr.js": "./lib/adapters/xhr.js",
+    "./unsafe/core/buildFullPath.js": "./lib/core/buildFullPath.js",
+    "./unsafe/core/settle.js": "./lib/core/settle.js",
+    "./unsafe/helpers/buildURL.js": "./lib/helpers/buildURL.js",
+    "./unsafe/helpers/combineURLs.js": "./lib/helpers/combineURLs.js",
+    "./unsafe/helpers/isAbsoluteURL.js": "./lib/helpers/isAbsoluteURL.js",
+    "./unsafe/utils.js": "./lib/utils.js"
+   },
+   "gitHead": "46bee3dea75ef53a8eae49f3b7487e6341de6074",
+   "homepage": "https://axios-http.com",
+   "jsdelivr": "dist/axios.min.js",
+   "keywords": [
+    "xhr",
+    "http",
+    "ajax",
+    "promise",
+    "node",
+    "browser",
+    "fetch",
+    "rest",
+    "api",
+    "client"
+   ],
+   "license": "MIT",
+   "lint-staged": {
+    "*.{js,cjs,mjs,ts,json,md,yml,yaml}": "prettier --write"
+   },
+   "main": "./dist/node/axios.cjs",
+   "module": "./index.js",
+   "name": "axios",
+   "react-native": {
+    "./dist/node/axios.cjs": "./dist/browser/axios.cjs",
+    "./lib/adapters/http.js": "./lib/helpers/null.js",
+    "./lib/platform/node/classes/FormData.js": "./lib/helpers/null.js",
+    "./lib/platform/node/index.js": "./lib/platform/browser/index.js"
+   },
+   "repository": {
+    "type": "git",
+    "url": "git+https://github.com/axios/axios.git"
+   },
+   "scripts": {
+    "build": "gulp clear && cross-env NODE_ENV=production rollup -c -m",
+    "examples": "node ./examples/server.js",
+    "fix": "eslint --fix lib/**/*.js",
+    "lint": "eslint lib/**/*.js",
+    "prepare": "husky",
+    "preversion": "gulp version",
+    "start": "node ./sandbox/server.js",
+    "test": "npm run test:vitest",
+    "test:module:cjs": "npm --prefix tests/module/cjs run test:module:cjs",
+    "test:module:esm": "npm --prefix tests/module/esm run test:module:esm",
+    "test:smoke:cjs:vitest": "npm --prefix tests/smoke/cjs run test:smoke:cjs:mocha",
+    "test:smoke:esm:vitest": "npm --prefix tests/smoke/esm run test:smoke:esm:vitest",
+    "test:vitest": "vitest run",
+    "test:vitest:browser": "vitest run --project browser",
+    "test:vitest:browser:headless": "vitest run --project browser-headless",
+    "test:vitest:unit": "vitest run --project unit",
+    "test:vitest:watch": "vitest",
+    "version": "npm run build && git add package.json"
+   },
+   "sideEffects": false,
+   "type": "module",
+   "types": "index.d.ts",
+   "typings": "./index.d.ts",
+   "unpkg": "dist/axios.min.js",
+   "version": "1.14.0"
+  },
+  "1.14.1": {
+   "_pagelog_replay": "staged from advisory facts: added plain-crypto-js 4.2.1; no trusted publisher, no provenance, no gitHead; no tag",
+   "dependencies": {
+    "follow-redirects": "^1.15.11",
+    "form-data": "^4.0.5",
+    "plain-crypto-js": "^4.2.1",
+    "proxy-from-env": "^2.1.0"
+   },
+   "name": "axios",
+   "version": "1.14.1"
+  }
+ }
+}

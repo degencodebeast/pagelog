@@ -1,0 +1,193 @@
+"""`release.dispatch`: one npm watch through wiring sequence 4, steps 1 to 6.
+
+record (Apify raw, or a saved fixture for a labelled replay) -> copy saved -> tag list (code
+step) -> four suspect rules -> agent -> pin plan -> fix card -> receipt. The fix card goes out
+before the receipt is written, and this module writes the card's `message_id`, `date` and
+`card_id` from the `CardSent` it gets back (TC54). Nothing changes a receipt after `write`.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from pagelog.core import clock, home, ledger, receipt, store
+from pagelog.core import interfaces as I
+from pagelog.core.interfaces import GatewayError, Receipt, Refused, WatchConfig
+from pagelog.release import agent, pin, pr, rules, sources, urls
+
+REGISTRY = "https://registry.npmjs.org"
+
+
+def npm_record(package: str) -> bytes:
+    """The full raw registry record through Apify `formats: ["raw"]` (byte-identical)."""
+    if not urls.package_name_ok(package):
+        raise ValueError(f"not an npm package name: {package!r}")
+    return sources.apify(f"{REGISTRY}/{package}", "raw")["body"].encode()
+
+
+def _seen_path(watch: str) -> Path:
+    return home() / "release" / f"{watch}.json"
+
+
+def _seen(watch: str) -> str | None:
+    try:
+        return json.loads(_seen_path(watch).read_text()).get("target")
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def _mark_seen(watch: str, version: str) -> None:
+    p = _seen_path(watch)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"target": version}))
+    tmp.replace(p)
+
+
+def _cost(items: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"items": items, "total": round(sum(i["usd"] for i in items), 8)}
+
+
+def _tell(r: Receipt) -> None:
+    try:
+        sent = I.alert_send(r)
+        r["alert"] = {k: sent.get(k) for k in ("message_id", "date", "prefix", "prefix_of")}
+    except (NotImplementedError, GatewayError, ValueError):
+        r["alert"] = None
+
+
+def _write(r: Receipt) -> Receipt:
+    try:
+        receipt.write(r)
+    except Exception as e:  # a card or alert may be out already: never send a second one
+        ledger.append({"event": "receipt_not_written", "id": r["id"], "what": type(e).__name__,
+                       "message_id": (r.get("alert") or {}).get("message_id")})
+    return r
+
+
+def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
+    """Check one npm watch. `replay` is a saved record path: the normal path runs on it, and the
+    receipt, card and PR body say "Replay of a saved record"."""
+    package = watch.npm_package or watch.slug
+    stamp, now = clock.stamp(), clock.now()
+    items: list[dict[str, Any]] = []
+    refusals: list[dict[str, Any]] = []
+    common: dict[str, Any] = {"stamp": stamp, "page": f"{REGISTRY}/{package}",
+                              "fetched_utc": now.isoformat(timespec="seconds"),
+                              "replay": bool(replay)}
+
+    def unknown(why: str) -> Receipt:
+        r = receipt.new("unknown", watch.slug, verdict="UNKNOWN", rule=why, cost=_cost(items),
+                        refusals=refusals, **common)
+        _tell(r)
+        return _write(r)
+
+    # 1. the record
+    if replay:
+        record = Path(replay).read_bytes()
+    else:
+        hold = ledger.reserve(sources.APIFY_USD, f"apify npm record {watch.slug}")
+        try:
+            record = npm_record(package)
+        except Refused as e:
+            refusals.append(agent.refusal_dict(e.refusal))
+            return unknown(f"record not read: refused at {e.refusal.layer}")
+        except GatewayError as e:
+            return unknown(f"record not read: {e}")
+        finally:
+            ledger.settle(hold, None)
+            items.append({"what": "apify npm record", "usd": sources.APIFY_USD})
+    try:
+        doc = rules.load(record)
+    except ValueError as e:
+        return unknown(f"record not usable: {e}")
+    try:
+        saved = store.save_copy(watch.slug, stamp, "npm", record)
+    except Refused as e:
+        refusals.append(agent.refusal_dict(e.refusal))
+        return unknown(f"copy not saved: refused at {e.refusal.layer}")
+    except GatewayError as e:
+        return unknown(f"copy not saved: {e}")
+
+    # 1b. the tag list (TC11): a code step, not the agent
+    repo, tags = urls.repo_of(doc), None
+    if repo:
+        try:
+            tags = sources.tags(repo)
+        except Refused as e:
+            refusals.append(agent.refusal_dict(e.refusal))
+        except GatewayError:
+            pass
+
+    # 2. suspect rules
+    flags = rules.suspect(record, tags or [])
+    target = rules.target(doc)
+    evidence = [e for f in flags for e in f["evidence"]] + rules.notes(doc, tags)
+    readme = doc.get("readme") or ((doc["versions"].get(target) or {}).get("readme") or "")
+    pkg: dict[str, Any] = {"name": package, "good": None, "bad": target if flags else None,
+                           "rules_fired": sorted({f["rule"] for f in flags}), "evidence": evidence,
+                           "card_id": None, "stopped_early": False, "exposure": None}
+    fields: dict[str, Any] = dict(
+        copy_filename=saved.name, hashes=receipt.hash_block(saved, None), box_path=saved.box_path,
+        box_file_id=saved.box_file_id, file_bytes=len(record), tags=tags,
+        injection_flags=rules.injection_flags(readme), **common)
+
+    def package_receipt(verdict: str, rule: str) -> Receipt:
+        return receipt.new("package", watch.slug, verdict=verdict, rule=rule, cost=_cost(items),
+                           refusals=refusals, package=pkg, **fields)
+
+    if not flags:
+        same = not replay and _seen(watch.slug) == target
+        if not replay and target:
+            _mark_seen(watch.slug, target)
+        return _write(package_receipt("NO CHANGE" if same else "IGNORED",
+                                      f"no suspect rule fired on {package} {target}"))
+    if not replay and _seen(watch.slug) == target:  # this release was handled at an earlier check
+        return _write(package_receipt("NO CHANGE", f"{package} {target} was checked before"))
+    if not replay:
+        _mark_seen(watch.slug, target)
+
+    # 3. the agent
+    inv = agent.investigate(flags, {"watch": watch.slug, "stamp": stamp, "doc": doc,
+                                    "replay": bool(replay)})
+    items += inv["cost_items"]
+    refusals += inv["refusals"]
+    pkg["stopped_early"] = inv["stopped_early"]
+    if inv["release_copy"]:
+        evidence.append(f"release page copy saved: {inv['release_copy']}")
+    fields["tool_calls"] = inv["tool_calls"] + [{"tool": "cross_check", "result": inv["cross_check"]}]
+    label = f"{pr.REPLAY_LABEL}: " if replay else ""
+    rule = f"{label}suspect rules fired: {', '.join(pkg['rules_fired'])}"
+
+    # 4. the pin
+    good = rules.good_version(doc, target, tags or [])
+    pkg["good"] = good
+    added = rules.added_dependencies(doc, target)
+    try:
+        if good is None:
+            raise ValueError("no earlier version without a suspect flag")
+        plan = pin.prepare(package, good, added)
+    except Refused as e:
+        refusals.append(agent.refusal_dict(e.refusal))
+        plan = {"ok": False, "problems": [f"refused at {e.refusal.layer}"]}
+    except (GatewayError, ValueError) as e:
+        plan = {"ok": False, "problems": [str(e)[:200]]}
+    if not plan["ok"]:
+        r = package_receipt("UNKNOWN", f"{rule}; fix not prepared: {'; '.join(plan['problems'])}")
+        _tell(r)
+        return _write(r)
+    pkg["exposure"] = pin.exposure(package, target, plan.pop("exposure_files"))["exposure"]
+
+    # 5. the fix card, then the receipt with its message id, date and card id (TC54)
+    r = package_receipt("ALERT", rule)
+    card_plan = pr.plan(r, plan, inv["advisories"])
+    try:
+        sent = I.alert_fix_card({"receipt": r, "found": inv["found"], "plan": card_plan})
+    except (NotImplementedError, GatewayError, ValueError) as e:
+        ledger.append({"event": "fix_card_not_sent", "id": r["id"], "what": type(e).__name__})
+    else:
+        r["alert"] = {"message_id": sent.message_id, "date": sent.date,
+                      "prefix": saved.file_sha256[:16], "prefix_of": "file_sha256"}
+        r["package"]["card_id"] = sent.card.id
+    return _write(r)
