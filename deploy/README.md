@@ -26,7 +26,7 @@ All inputs come from arguments or the environment. Nothing private is in these f
 
 | Input | Used by | Notes |
 |---|---|---|
-| `--sprite hack-pagelog` | all | the only accepted name; another target needs a ticket |
+| `--sprite <name>` | all | must equal TARGET in deploy/common.sh (set it to your Sprite's name) |
 | `--chat-id-file <path>` | deploy | private file with the Telegram chat id: plain text, or JSON with `telegram_chat_id`. The value goes through a pipe to `pagelog config set chat_id` on the Sprite. It goes to `pagelog config set chat_id --stdin`, so it is never printed, logged or on a command line. |
 | `DEMO_PRICING_URL` | deploy | https URL of the controlled test page. Sent on stdin (`config set <key> --stdin`) and shown only as `<DEMO_PRICING_URL>`. Later moves go through `pagelog config set`. |
 | `OPENROUTER_PRICING_URL` | deploy | https URL of the OpenRouter pricing page. Sent on stdin, shown only as `<OPENROUTER_PRICING_URL>`. |
@@ -43,7 +43,7 @@ All inputs come from arguments or the environment. Nothing private is in these f
 
 ## Watches written by `deploy.sh`
 
-`demo-pricing`, `hacksgiving`, `azure-functions` (render wait 3000 ms, region note), `openrouter-pricing`, `axios` (npm) and `pagelog-test-package-harmless` (npm). The six-hour cadence belongs to the cron job, not to `config.toml`.
+`demo-pricing`, `hacksgiving`, `azure-functions` (render wait 3000 ms, region note), `openrouter-pricing`, `axios` (npm) and `pagelog-test-package-harmless` (npm). The schedule, every three hours, belongs to the cron job, not to `config.toml`.
 
 ## Needs ticket 05d
 
@@ -75,8 +75,8 @@ The Sprite checks run the synced code, so redeploy this commit first.
 
 Each step needs the builder's yes and a line in the actions log first. Stop at the first failure.
 
-0. Prove the offline install before the policy. Run `deploy/redeploy.sh --live --sprite hack-pagelog` (offline `uv sync`), then force a rebuild of the project from the Sprite's uv cache: `sprite exec -s hack-pagelog -- bash -lc 'cd /home/sprite/pagelog-src && uv sync --locked --no-dev --offline --reinstall-package pagelog'`. Both must succeed (this covers the `uv_build` build backend). Else stop: the policy is not set. If the redeploy stops with "no installed-lock marker" (a Sprite deployed before the marker existed), run `redeploy.sh --live --sprite hack-pagelog --online` once first, then the offline redeploy.
-1. `deploy/set-dns-policy.sh --live --sprite hack-pagelog`, with its output saved as the ticket evidence.
+0. Prove the offline install before the policy. Run `deploy/redeploy.sh --live --sprite <your-sprite>` (offline `uv sync`), then force a rebuild of the project from the Sprite's uv cache: `sprite exec -s <your-sprite> -- bash -lc 'cd /home/sprite/pagelog-src && uv sync --locked --no-dev --offline --reinstall-package pagelog'`. Both must succeed (this covers the `uv_build` build backend). Else stop: the policy is not set. If the redeploy stops with "no installed-lock marker" (a Sprite deployed before the marker existed), run `redeploy.sh --live --sprite <your-sprite> --online` once first, then the offline redeploy.
+1. `deploy/set-dns-policy.sh --live --sprite <your-sprite>`, with its output saved as the ticket evidence.
 
 On the Sprite every process starts Pagelog as `.venv/bin/pagelog` or `uv run --no-sync`, never a plain `uv run`. To clear the policy, POST `{"rules": []}` (no enforcement); that needs the builder's yes too.
 
@@ -101,7 +101,7 @@ With the policy on, PyPI is denied. So `redeploy.sh` first reads the installed-l
 A runtime change with the policy on needs these steps, each with the builder's yes and a line in the actions log:
 
 1. Lift the policy: POST `{"rules": []}` to the same path (no enforcement).
-2. `deploy/redeploy.sh --live --sprite hack-pagelog --online`. It refuses to run while a policy is on.
-3. `deploy/set-dns-policy.sh --live --sprite hack-pagelog` sets the list again and proves it.
+2. `deploy/redeploy.sh --live --sprite <your-sprite> --online`. It refuses to run while a policy is on.
+3. `deploy/set-dns-policy.sh --live --sprite <your-sprite>` sets the list again and proves it.
 
 No script lifts the policy or widens the list.

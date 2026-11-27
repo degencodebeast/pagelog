@@ -1,0 +1,39 @@
+# Sample GitHub Actions workflow: start a Pagelog check every 3 hours.
+#
+# To use it, copy this file to .github/workflows/ in a repository you own, then:
+# 1. Replace https://<your-pagelog-host> with the public URL of your Pagelog service.
+# 2. Add the repository secret PAGELOG_CRON_SECRET. Pagelog keeps only its SHA-256:
+#    pipe the 64-hex SHA-256 of the same value to `pagelog secrets set cron` on the Sprite.
+#
+# POST /cron answers 202 when the job starts, 401 for a wrong secret, and 429 when
+# the same job started less than 5 minutes ago or is still running.
+
+name: pagelog-cron
+
+on:
+  schedule:
+    - cron: "17 */3 * * *"   # every 3 hours, at minute 17 (GitHub cron is UTC)
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: POST /cron
+        env:
+          PAGELOG_URL: https://<your-pagelog-host>
+          PAGELOG_CRON_SECRET: ${{ secrets.PAGELOG_CRON_SECRET }}
+        run: |
+          set -eu
+          # The header goes to curl on stdin, so the secret is not on a command line.
+          status=$(printf 'X-Pagelog-Cron: %s\n' "$PAGELOG_CRON_SECRET" |
+            curl -sS --proto '=https' --connect-timeout 10 --max-time 90 -o /dev/null \
+              -w '%{http_code}' -d '' -H @- "${PAGELOG_URL}/cron?job=check")
+          echo "job=check status=${status}"
+          if [ "$status" != "202" ]; then
+            echo "expected 202" >&2
+            exit 1
+          fi
