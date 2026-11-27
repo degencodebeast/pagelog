@@ -155,6 +155,7 @@ class Config:
     video_url: str = ""
     demo_repo: str = ""
     public_url: str = ""
+    trust_fly_client_ip: bool = False
 
 
 @dataclass(frozen=True)
