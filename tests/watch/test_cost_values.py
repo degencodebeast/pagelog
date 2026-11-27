@@ -4,7 +4,7 @@ import math
 import httpx
 import pytest
 
-from conftest import FIX, REAL_SCORE
+from watch_helpers import FIX, REAL_SCORE
 from pagelog.core import gateway
 from pagelog.watch import fetching
 

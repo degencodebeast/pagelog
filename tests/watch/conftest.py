@@ -1,3 +1,4 @@
+import importlib.util
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -9,11 +10,13 @@ from pagelog.core import clock, config, gateway, store
 from pagelog.core.interfaces import ScanResult
 from pagelog.watch import scoring
 
-FIX = Path(__file__).parent.parent / "fixtures" / "07"
+_spec = importlib.util.spec_from_file_location("watch_helpers", Path(__file__).parent / "watch_helpers.py")
+_helpers = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_helpers)
+CHAT_ID, FIX = _helpers.CHAT_ID, _helpers.FIX
+
 CONNECTIONS = json.loads((Path(__file__).parent.parent / "fixtures" / "05a" / "gateway_list.json").read_text())
 RUN_OK = json.loads((FIX / "apify_run_ok.json").read_text())
-CHAT_ID = "TEST-CHAT-ID-0000"
-REAL_SCORE = scoring.score
 
 
 class World:
