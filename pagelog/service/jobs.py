@@ -13,7 +13,7 @@ Each child runs in its own process group (session), so a kill reaches its own ch
 Jobs run in daemon threads that this module owns (`background`), not in Starlette background
 tasks, so uvicorn never waits for a job before shutdown (review D2). On a clean service stop
 (SIGTERM) the app's lifespan calls `stop_all`: it kills every running group, and each job
-thread still writes its end line (`failed`, exit "stopped") and deletes its Task before
+thread still writes its end line (`failed`, exit "stopped", unless the child exited 0) and deletes its Task before
 `stop_all` returns (it waits up to STOP_WAIT_S). If the service process itself crashes, no code runs: the child keeps running with no heartbeat, its Task
 expires within 5 minutes, and the Sprite may then pause and stop the job mid-way; its slot has
 no end line, so the next `/cron` call writes `recovered`.
@@ -131,7 +131,7 @@ def _wait(p: subprocess.Popen) -> int | str:
     try:
         code = p.wait(timeout=TIMEOUT_S)
         _kill(p)  # the job ended: anything it left running in its group goes too
-        return "stopped" if _STOPPING.is_set() else code
+        return "stopped" if _STOPPING.is_set() and code != 0 else code  # Q-13b-9 (c): exit 0 stays 0
     except subprocess.TimeoutExpired:
         _kill(p)
         p.wait()
@@ -211,7 +211,7 @@ def start(event: str, job: str, name: str, args: list[str]) -> Any:
         raise NotStarted("failed to start", str(e)) from None
 
 
-def finish(event: str, job: str, name: str, proc: Any) -> None:
+def finish(event: str, job: str, name: str, proc: Any) -> int | str:
     """Beat while the job runs, write the end line, then release the Task. The end line goes
     first, so a slow DELETE during a stop cannot lose it (N8)."""
     stop = threading.Event()
@@ -235,6 +235,7 @@ def finish(event: str, job: str, name: str, proc: Any) -> None:
         RELEASE(name)
     if raised is not None and not isinstance(raised, Exception):
         raise raised  # KeyboardInterrupt, SystemExit: after the end line (N10)
+    return code
 
 
 def run(event: str, job: str, name: str, args: list[str]) -> None:

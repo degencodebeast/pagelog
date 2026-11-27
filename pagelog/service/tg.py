@@ -72,25 +72,51 @@ def _answer(query_id: str, text: str | None = None) -> JSONResponse:
     return JSONResponse(body)
 
 
+def _reopen(card_id: str, reason: str, why: str) -> bool:
+    """Put an approved card back to `pending`, with one ledger line either way. Never after a
+    PR attempt for the card (Q-13b-9 (a)): `release.open_pr` refuses a second try, so a reopen
+    would only loop."""
+    try:
+        stop = "a PR was already attempted" if I.release_pr_attempted(card_id) else None
+    except KeyError:  # an unknown or unreadable card (L-B)
+        stop = "card unreadable"
+    if stop:
+        I.ledger_append({"event": "card_not_reopened", "card_id": card_id, "why": stop})
+        return False
+    try:
+        I.cards_reopen(card_id, reason)
+    except (ValueError, KeyError) as refused:  # for example an approved card past 24 hours
+        I.ledger_append({"event": "card_not_reopened", "card_id": card_id, "why": why,
+                         "refused": str(refused)[:200]})
+        return False
+    I.ledger_append({"event": "card_reopened", "card_id": card_id, "why": why})
+    return True
+
+
 def _approve(query_id: str, card_id: str) -> JSONResponse:
     """Start the approve job before answering, so a start failure can be told on the tap.
-    Ticket 13b wires the PR confirmation; the job calls `release.open_pr` through the CLI.
-    Not started (Q-12-13): the card goes back to `pending` and the tap says so."""
+    The job (`pagelog approve --card`) calls `release.open_pr`, which sets the card `done` and
+    sends the PR confirmation. Not started (Q-12-13): the card goes back to `pending` and the
+    tap says so."""
     name = f"pagelog-approve-{card_id}-{I.clock_stamp().lower()}"  # one Task per attempt
     try:
         proc = jobs.start("approve_job", "approve", name, ["approve", "--card", card_id])
     except jobs.NotStarted as e:
         why = f"approve job not started ({e.reason}): {e}"[:200]
-        try:
-            I.cards_reopen(card_id, e.reason)  # "missed" or "failed to start"
-        except (ValueError, KeyError) as refused:  # for example an approved card past 24 hours
-            I.ledger_append({"event": "card_not_reopened", "card_id": card_id, "why": why,
-                             "refused": str(refused)[:200]})
-            return _answer(query_id, NO_RETRY)
-        I.ledger_append({"event": "card_reopened", "card_id": card_id, "why": why})
-        return _answer(query_id, NOT_STARTED)
-    jobs.background(jobs.finish, "approve_job", "approve", name, proc)  # not a BackgroundTask (D2)
+        # "missed" or "failed to start"
+        return _answer(query_id, NOT_STARTED if _reopen(card_id, e.reason, why) else NO_RETRY)
+    jobs.background(_approve_job, name, proc, card_id)  # not a BackgroundTask (D2)
     return _answer(query_id)
+
+
+def _approve_job(name: str, proc: Any, card_id: str) -> None:
+    """Q-12-22: a failed slot (non-zero exit, the time limit, a stop) reopens the card, so a
+    second tap can try again. That is safe: `release.open_pr` resumes from the card's pin
+    branch (Q-12-12) and never makes a second branch or PR. No message is sent; the card's
+    buttons work again."""
+    code = jobs.finish("approve_job", "approve", name, proc)
+    if code != 0:
+        _reopen(card_id, "job failed", f"approve job failed (exit {code})")
 
 
 def _ignored(what: str) -> Response:
