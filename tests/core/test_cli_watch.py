@@ -81,3 +81,22 @@ def test_skeleton_check_form_still_routes(monkeypatch):
     monkeypatch.setattr(check, "main", lambda: seen.setdefault("argv", list(sys.argv)))
     assert cli.main(["check", "s", "https://e.com"]) == 0
     assert seen["argv"][1:] == ["check", "s", "https://e.com"]
+
+
+def test_config_set_stdin_sets_value_and_prints_nothing(tmp_path, monkeypatch, capsys):
+    import io
+    from pagelog.core import config
+    monkeypatch.setenv("PAGELOG_HOME", str(tmp_path))
+    monkeypatch.setattr("sys.stdin", io.StringIO("123456789\n"))
+    assert cli.main(["config", "set", "chat_id", "--stdin"]) == 0
+    assert config.load().chat_id == "123456789"
+    out = capsys.readouterr()
+    assert "123456789" not in out.out + out.err
+
+
+@pytest.mark.parametrize("stdin,extra", [("\n", []), ("", []), ("x\n", ["val"])])
+def test_config_set_stdin_refusals(stdin, extra, tmp_path, monkeypatch, capsys):
+    import io
+    monkeypatch.setenv("PAGELOG_HOME", str(tmp_path))
+    monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
+    assert cli.main(["config", "set", "chat_id", *extra, "--stdin"]) == 1

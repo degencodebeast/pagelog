@@ -81,7 +81,16 @@ def _verify(args: argparse.Namespace) -> int:
 def _config_set(args: argparse.Namespace) -> int:
     from pagelog.core import config
     try:
-        config.set_value(args.key, args.value)
+        value = args.value
+        if args.stdin:
+            if value is not None:
+                raise ValueError("give a value or --stdin, not both")
+            value = sys.stdin.readline().rstrip("\r\n")
+            if not value:
+                raise ValueError("empty value on stdin")
+        elif value is None:
+            raise ValueError("give a value or --stdin")
+        config.set_value(args.key, value)
     except ValueError as e:
         print(f"pagelog config set: {e}", file=sys.stderr)
         return 1
@@ -163,7 +172,8 @@ def build_parser() -> argparse.ArgumentParser:
     cs = s.add_subparsers(dest="config_command", metavar="action", required=True)
     c = cs.add_parser("set", help="config set <key> <value>")
     c.add_argument("key")
-    c.add_argument("value")
+    c.add_argument("value", nargs="?")
+    c.add_argument("--stdin", action="store_true", help="read the value from one stdin line")
     c.set_defaults(func=_config_set)
 
     s = sub.add_parser("secrets", help="store a secret's SHA-256")
