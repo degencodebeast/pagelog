@@ -1,0 +1,74 @@
+"""Private config file <home>/config.toml (outside the repo).
+
+Top level keys: chat_id, day_cap_usd, month_cap_usd, video_url.
+Watches are `[[watch]]` tables. Set one field with `watch.<slug>.<field>`.
+"""
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import fields
+from typing import Any
+
+import tomli_w
+
+from pagelog.core import home
+from pagelog.core.interfaces import Config, WatchConfig
+
+_TOP = {"chat_id": str, "video_url": str, "day_cap_usd": float, "month_cap_usd": float}
+_WATCH = {f.name: f.type for f in fields(WatchConfig)}
+_INT = {"render_wait_ms"}
+
+
+def path():
+    return home() / "config.toml"
+
+
+def _raw() -> dict[str, Any]:
+    try:
+        return tomllib.loads(path().read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def load() -> Config:
+    raw = _raw()
+    watches = []
+    for w in raw.get("watch", []):
+        kind = w.get("kind", "page")
+        if kind not in ("page", "npm"):
+            raise ValueError(f"watch {w.get('slug')!r}: kind must be page or npm")
+        watches.append(WatchConfig(**{k: v for k, v in w.items() if k in _WATCH}))
+    top = {k: raw[k] for k in _TOP if k in raw}
+    return Config(watches=tuple(watches), **top)
+
+
+def public_watches(cfg: Config) -> list[dict[str, Any]]:
+    """Watch fields safe to print. The chat id is never part of it."""
+    return [{f: getattr(w, f) for f in _WATCH} for w in cfg.watches]
+
+
+def set_value(key: str, value: str) -> None:
+    raw = _raw()
+    parts = key.split(".")
+    if len(parts) == 1 and key in _TOP:
+        raw[key] = _TOP[key](value)
+    elif len(parts) == 3 and parts[0] == "watch" and parts[2] in _WATCH:
+        _, slug, field = parts
+        if field == "kind" and value not in ("page", "npm"):
+            raise ValueError("kind must be page or npm")
+        watches = raw.setdefault("watch", [])
+        entry = next((w for w in watches if w.get("slug") == slug), None)
+        if entry is None:
+            entry = {"slug": slug}
+            watches.append(entry)
+        entry[field] = int(value) if field in _INT else value
+    else:
+        raise ValueError(f"unknown config key: {key}")
+    p = path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        tomli_w.dump(raw, fh)
+    os.replace(tmp, p)
