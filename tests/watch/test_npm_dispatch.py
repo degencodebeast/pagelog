@@ -63,7 +63,7 @@ def test_budget_exhausted_in_dispatch_stops_the_job(world, monkeypatch):
         raise BudgetExhausted("2026-11-29")
     monkeypatch.setattr(interfaces, "release_dispatch", broke)
     out = watch.check(None, str(REPLAY))
-    assert out == []  # axios comes first and stops the job: demo and zeta never run
+    assert out == []  # axios comes first and stops the job: demo never runs
 
 
 def _alert_line(slug, stamp):
@@ -108,3 +108,34 @@ def test_g32_a_send_after_midnight_lagos_still_counts(world, monkeypatch):
     assert watch.check("axios", str(REPLAY)) == [] and world.alerts == []
     day2 = ledger.read("2026-11-29")
     assert [e for e in day2 if e["event"] == "check_failed" and e["watch"] == "axios"]
+
+
+def _cut_off_ledger_line():
+    from pagelog.core import home
+    with open(home() / "ledger.jsonl", "a") as fh:
+        fh.write('{"utc": "2026-11-28T09:00:00+00:00", "day": "2026-11-28", "event": "al\n')
+
+
+def test_a_cut_off_ledger_line_does_not_stop_a_page_watch(world, monkeypatch):
+    config.set_value("watch.demo.url", "")  # a page that cannot be fetched gives UNKNOWN
+    monkeypatch.setattr(interfaces, "release_dispatch", lambda w, replay=None: None)
+    _cut_off_ledger_line()
+    out = watch.check("demo", None)
+    assert [r["verdict"] for r in out] == ["UNKNOWN"]
+
+
+def test_npm_raise_with_an_unreadable_ledger_gives_check_failed_and_no_second_alert(world, monkeypatch):
+    def boom(w, replay=None):
+        raise RuntimeError("bad")
+    monkeypatch.setattr(interfaces, "release_dispatch", boom)
+    _cut_off_ledger_line()
+    out = watch.check("axios", str(REPLAY))
+    assert out == [] and world.alerts == []
+
+
+def test_failed_npm_replay_receipt_says_replay_true(world, monkeypatch):
+    def boom(w, replay=None):
+        raise RuntimeError("missing file")
+    monkeypatch.setattr(interfaces, "release_dispatch", boom)
+    out = watch.check("axios", "/no/such/file.json")
+    assert out[0]["verdict"] == "UNKNOWN" and out[0]["replay"] is True
