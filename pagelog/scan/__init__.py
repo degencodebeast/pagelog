@@ -167,16 +167,17 @@ def scan_roots(home: Path, pl_home: Path, env: dict[str, str] | None = None) -> 
         counts[f"login:{kind}"] = 0
     seen: set[tuple[int, int]] = set()
     cache_root = _cache_root(pl_home)
-    targets: list[Path] = [pl_home]
+    targets: list[tuple[Path, Path | None]] = []
     for kind, p in _login_paths(home):
         if p.exists() or p.is_symlink():
             counts[f"login:{kind}"] += 1
-            targets.append(p)
-    for root in targets:
+            targets.append((p, None))  # a login path never counts as cache
+    targets.append((pl_home, cache_root))  # last: the inode dedupe keeps the login classification
+    for root, root_cache in targets:
         if not (root.exists() or root.is_symlink()):
             continue
         for f in _files(root, counts):
-            _scan_file(f, counts, seen, cache_root)
+            _scan_file(f, counts, seen, root_cache)
     for value in (env or {}).values():  # values are matched, never stored or printed
         counts["env_vars_scanned"] += 1
         if _count(value, counts):

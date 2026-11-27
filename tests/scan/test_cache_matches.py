@@ -132,3 +132,12 @@ def test_skip_counts_in_cache_equal_those_of_any_other_dir(homes, tmp_path):
     assert only_other["skipped_special"] == 2
     assert only_other["skipped_symlink"] == 2
     assert only_other["skipped_unreadable"] == 2
+
+
+def test_login_file_inside_cache_dir_is_still_a_key(homes):
+    _, pl = homes
+    home = pl / "cache" / "home"  # HOME sits under cache/
+    home.mkdir()
+    (home / ".npmrc").write_text(REAL_SK)
+    r = scan.scan_roots(home, pl, {})
+    assert r.found is True and r.counts["cache_matches"] == 0
