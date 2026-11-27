@@ -87,14 +87,24 @@ def send(result: Receipt) -> dict[str, Any]:
 def fix_card(investigation: dict[str, Any]) -> Card:
     """Create a `pending` card and send it with Approve and Decline.
 
-    `investigation`: {"receipt": the package check receipt, not written yet,
-    "found": one line of what the agent found, "plan": the PR plan for the card}.
-    The card's message id, date and prefix go into receipt["alert"], and the card id into
-    receipt["package"]["card_id"], so the caller writes the receipt after the send (G32).
+    `investigation` needs three keys (a missing one raises ValueError before any write):
+      "receipt": the package check receipt (kind `package`, with hashes.file_sha256 and a
+                 `package` object), NOT written yet;
+      "found":   one line of what the agent found;
+      "plan":    the PR plan stored on the card.
+    After the send, this function changes the receipt IN PLACE:
+      receipt["alert"] = {"message_id", "date" (Telegram's server date), "prefix" (first 16
+                          hex of file_sha256), "prefix_of": "file_sha256"}
+      receipt["package"]["card_id"] = the new card's id
+    The caller writes the receipt only after this returns (G32). A failed send writes an
+    `alert_not_sent` ledger line, leaves the receipt unchanged and raises.
     Callback data holds only the action and the one-time card id."""
+    missing = sorted({"receipt", "found", "plan"} - set(investigation))
+    if missing:
+        raise ValueError(f"fix_card: investigation is missing {', '.join(missing)}")
     r = investigation["receipt"]
     prefix = _prefix(r)
-    card = I.cards_create(r["id"], investigation.get("plan") or {})
+    card = I.cards_create(r["id"], investigation["plan"])
     markup = {"inline_keyboard": [[
         {"text": templates.APPROVE, "callback_data": f"approve:{card.id}"},
         {"text": templates.DECLINE, "callback_data": f"decline:{card.id}"},

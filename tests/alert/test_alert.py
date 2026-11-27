@@ -256,3 +256,31 @@ def test_summary_lists_review_items(rec, tmp_path):
 def test_q17_predicate_is_the_spec_rule():
     assert alert.should_send_summary([{"id": "a"}], []) is True
     assert alert.should_send_summary([], [{"event": "alert_not_sent"}]) is False
+
+
+def test_fix_card_sets_exactly_the_receipt_fields_the_caller_writes(rec):
+    r = package_receipt()
+    before = {k: v for k, v in r.items() if k not in ("alert", "package")}
+    card = alert.fix_card({"receipt": r, "found": "f", "plan": {"good": "2.4.0"}})
+    assert r["alert"] == {"message_id": 101, "date": 1764234727, "prefix": FILE_SHA[:16],
+                          "prefix_of": "file_sha256"}
+    assert r["package"] == {**package_receipt()["package"], "card_id": card.id}
+    assert {k: v for k, v in r.items() if k not in ("alert", "package")} == before
+    assert cards.get(card.id).plan == {"good": "2.4.0"}
+
+
+@pytest.mark.parametrize("key", ["receipt", "found", "plan"])
+def test_fix_card_missing_key_is_a_clear_error(rec, tmp_path, key):
+    inv = {"receipt": package_receipt(), "found": "f", "plan": {}}
+    del inv[key]
+    with pytest.raises(ValueError, match=f"missing {key}"):
+        alert.fix_card(inv)
+    assert rec.payloads == [] and not (tmp_path / "cards").exists()
+
+
+def test_fix_card_send_failure_leaves_the_receipt_unchanged(rec):
+    rec.fail = 500
+    r = package_receipt()
+    with pytest.raises(Unknown):
+        alert.fix_card({"receipt": r, "found": "f", "plan": {}})
+    assert r["alert"] is None and r["package"]["card_id"] is None
