@@ -84,8 +84,11 @@ def _write(r: Receipt) -> Receipt:
     try:
         receipt.write(r)
     except Exception as e:  # a card or alert may be out already: never send a second one
-        ledger.append({"event": "receipt_not_written", "id": r["id"], "what": type(e).__name__,
-                       "message_id": (r.get("alert") or {}).get("message_id")})
+        try:   # best effort: a broken ledger never stops dispatch from returning
+            ledger.append({"event": "receipt_not_written", "id": r["id"], "what": type(e).__name__,
+                           "message_id": (r.get("alert") or {}).get("message_id")})
+        except OSError:
+            pass
     return r
 
 
@@ -250,5 +253,12 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
         r["alert"] = {"message_id": sent.message_id, "date": sent.date,
                       "prefix": saved.file_sha256[:16], "prefix_of": "file_sha256"}
         r["package"]["card_id"] = sent.card.id
-        mark()  # only a sent card marks the release seen; a failure tries again
+        try:
+            mark()  # only a sent card marks the release seen; a failure tries again
+        except OSError as e:   # Q-13g-12: the card is out; its receipt is never skipped
+            try:   # the ledger line is best effort; the receipt is not
+                ledger.append({"event": "release_state_not_saved", "watch": watch.slug,
+                               "what": type(e).__name__})
+            except OSError:
+                pass
     return _write(r)
