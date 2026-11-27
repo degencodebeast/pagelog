@@ -12,11 +12,16 @@ from pagelog.verify import from_url
 
 FILL = "Every plan includes email support, a shared inbox, usage reports and a monthly invoice. " * 3
 PAGE_A = f"# Plans\nPrice: $20 per month\n{FILL}\n"
+CHAT = "CHAT-ID-77001"  # the chat id the conftest writes into the config
 CRON = {"X-Pagelog-Cron": "cron-secret-for-tests"}
 FIX = Path(__file__).parent / "fixtures"  # not `from conftest import`: other conftests share the name
 PRICE_EDIT = PAGE_A.replace("$20", "$30")
 COSMETIC = PAGE_A.replace("Price:", "**Price:**").replace("# Plans\n", "# Plans\n\n\n")
 REWORD = PAGE_A.replace("shared inbox", "team inbox")
+
+
+def _to_the_chat(world):
+    assert world.telegram and {p["chat_id"] for p in world.telegram} == {CHAT}
 
 
 def _first_copy(world):
@@ -38,6 +43,7 @@ def test_price_edit_gives_one_alert_with_cost_on_the_phone(world):
     r = _alert(world)
     assert r["verdict"] == "ALERT" and r["kind"] == "page"
     (text,) = world.messages()
+    _to_the_chat(world)
     assert "ALERT" in text and "demo" in text
     assert "$20" in text and "$30" in text
     assert "Cost: USD 0.0001 (Apify fetch 0.00005, OpenRouter score 0.00005)" in text
@@ -86,6 +92,7 @@ def test_daily_summary_lists_the_review(world):
     assert r["verdict"] == "REVIEW" and world.messages() == []   # REVIEW waits for the summary
     alert.daily_summary("2026-11-27")
     (text,) = world.messages()
+    _to_the_chat(world)
     assert "Daily summary 2026-11-27" in text and "1 REVIEW" in text
     assert "demo" in text and r["id"] in text
 
@@ -99,6 +106,7 @@ def test_cron_runs_the_check_and_writes_slot_records(world, client, cron_runs_ch
     slots = [(x["job"], x["status"]) for x in world.ledger() if x["event"] == "slot"]
     assert slots == [("check", "started"), ("check", "done")]
     (text,) = world.messages()
+    _to_the_chat(world)
     assert "ALERT" in text
     world.at("2026-11-27T10:02:00+00:00")                  # inside the 5 minute gap
     assert client.post("/cron", headers=CRON).status_code == 429
