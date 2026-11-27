@@ -146,15 +146,13 @@ def test_a_changed_repository_fires_repository_changed():
     assert "repository_changed" not in rules_of(rules.flags_for(same, "1.0.1", []))
 
 
-def test_a_dropped_repository_fires_the_review_rule_not_the_full_one():
-    """Q-13d-D, D1 split (13f): a dropped field fires `repository_dropped` (REVIEW only), never
-    `repository_changed`. The replay keeps 1.14.0's repository, so it fires neither."""
-    assert not {"repository_changed", "repository_dropped"} & set(
-        rules_of(rules.suspect(REPLAY.read_bytes(), AXIOS_TAGS)))
+def test_a_missing_repository_does_not_fire_d2():
+    """Q-13d-D, D2: only two named repositories that differ fire. The staged axios 1.14.1 has
+    no `repository` field and no source shows one, so the replay does not fire."""
+    assert "repository_changed" not in rules_of(rules.suspect(REPLAY.read_bytes(), AXIOS_TAGS))
     doc = pkg()
     del doc["versions"]["1.0.1"]["repository"]
-    got = rules_of(rules.flags_for(doc, "1.0.1", []))
-    assert "repository_dropped" in got and "repository_changed" not in got
+    assert "repository_changed" not in rules_of(rules.flags_for(doc, "1.0.1", []))
 
 
 # ---------- (5) version removed ----------
