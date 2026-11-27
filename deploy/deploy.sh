@@ -72,20 +72,19 @@ uv_sync
 
 # ---- 4. Connectors
 step "GET /v1/gateway/list: exactly one connection per provider (prints providers and counts only)"
-remote "$(in_code 'uv run --locked python deploy/remote_checks.py gateway')"
+remote_expect "gateway/list: PASS" "$(in_code 'uv run --locked python deploy/remote_checks.py gateway')"
 
 # ---- 5. secrets.toml
 step "create secrets.toml (empty, mode 600; kept if it exists)"
-remote "umask 077; mkdir -p $DATA_DIR; f=$DATA_DIR/secrets.toml
+remote "set -e; umask 077; mkdir -p $DATA_DIR; f=$DATA_DIR/secrets.toml
 if [ -e \"\$f\" ]; then echo 'secrets.toml exists: kept'; else : > \"\$f\"; echo 'secrets.toml created'; fi
 chmod 600 \"\$f\""
 
 # ---- 6. Watches (spec G8: 4 pages, axios, the test package; every 6 hours is the cron's job)
-step "write the G8 watches to config.toml through pagelog config set"
+step "write the G8 watches to config.toml through pagelog config set (URL inputs on stdin, never printed)"
 TEST_PKG="pagelog-test-package-harmless"
 SETS=(
   watch.demo-pricing.kind page
-  watch.demo-pricing.url "$DEMO_PRICING_URL"
   watch.hacksgiving.kind page
   watch.hacksgiving.url "https://fly.io/hacksgiving"
   watch.azure-functions.kind page
@@ -93,7 +92,6 @@ SETS=(
   watch.azure-functions.render_wait_ms 3000
   watch.azure-functions.region_note "region: not marked; prices match us-east"
   watch.openrouter-pricing.kind page
-  watch.openrouter-pricing.url "$OPENROUTER_PRICING_URL"
   watch.axios.kind npm
   watch.axios.npm_package axios
   "watch.$TEST_PKG.kind" npm
@@ -101,48 +99,65 @@ SETS=(
 )
 [ -z "${AZURE_SECTION_START:-}" ] || SETS+=(watch.azure-functions.section_start "$AZURE_SECTION_START")
 [ -z "${AZURE_SECTION_END:-}" ] || SETS+=(watch.azure-functions.section_end "$AZURE_SECTION_END")
-cmds="set -e"
+cmds=""
 for ((i = 0; i < ${#SETS[@]}; i += 2)); do
-  cmds+="; uv run --locked pagelog config set $(printf '%q %q' "${SETS[i]}" "${SETS[i+1]}")"
+  cmds+="uv run --locked pagelog config set $(printf '%q %q' "${SETS[i]}" "${SETS[i+1]}"); "
 done
 remote "$(in_code "$cmds")"
+# `config set <key> --stdin` reads one line (added by ticket 05d; this branch merges after it).
+# One sprite exec per value, so no command can read another value's line.
+printf '%s\n' "$DEMO_PRICING_URL" | remote_stdin "<DEMO_PRICING_URL>" \
+  "$(in_code 'uv run --locked pagelog config set watch.demo-pricing.url --stdin')"
+printf '%s\n' "$OPENROUTER_PRICING_URL" | remote_stdin "<OPENROUTER_PRICING_URL>" \
+  "$(in_code 'uv run --locked pagelog config set watch.openrouter-pricing.url --stdin')"
 
 # ---- 7. Chat id
-step "write chat_id to config.toml: piped from the private file, never printed or logged"
+step "write chat_id to config.toml: piped from the private file, never printed, logged or on a command line"
+CHAT_CMD="$(in_code 'uv run --locked pagelog config set chat_id --stdin')"
 if [ "$MODE" = live ]; then
-  chat_id | remote_stdin "$(in_code 'IFS= read -r v && uv run --locked pagelog config set chat_id "$v"')"
+  chat_id | remote_stdin "<chat id from --chat-id-file>" "$CHAT_CMD"
 else
-  show sprite exec "${SP[@]}" --stdin -- bash -lc "$(in_code 'IFS= read -r v && uv run --locked pagelog config set chat_id "$v"')"
+  remote_stdin "<chat id from --chat-id-file>" "$CHAT_CMD" < /dev/null
 fi
 
 # ---- 8. Free check of the config
 step "free check: core.config.load() (watch slugs and 'chat id set: yes' only)"
-remote "$(in_code 'uv run --locked python deploy/remote_checks.py config')"
+remote_expect "chat id set: yes" "$(in_code 'uv run --locked python deploy/remote_checks.py config')"
 
 # ---- 9. Sleep and wake
 WAIT="${PAGELOG_IDLE_WAIT:-90}"
 [[ "$WAIT" =~ ^[0-9]+$ ]] || die "PAGELOG_IDLE_WAIT must be whole seconds"
 step "sleep and wake: no Task holds the Sprite; it pauses when idle and wakes on the next command"
-remote 'curl -s --unix-socket /.sprite/api.sock http://sprite/v1/tasks; echo'
+remote_expect "tasks: none" 't="$(curl -sf --unix-socket /.sprite/api.sock http://sprite/v1/tasks)" || { echo "tasks: call failed"; exit 1; }
+if [ "$(printf %s "$t" | tr -d "[:space:]")" = "{\"tasks\":[]}" ]; then echo "tasks: none"; else echo "tasks: not empty (a Task holds the Sprite)"; exit 1; fi'
 show sleep "$WAIT"
 show sprite list --prefix "$SPRITE"
+echo "    (prints only the name and a running, warm or cold word, never the URL)"
 if [ "$MODE" = live ]; then
   sleep "$WAIT"
-  sprite list ${SPRITE_ORG:+-o "$SPRITE_ORG"} --prefix "$SPRITE"
+  sprite list ${SPRITE_ORG:+-o "$SPRITE_ORG"} --prefix "$SPRITE" \
+    | awk -v n="$SPRITE" 'index($0, n) { s = ""; l = tolower($0)
+        if (l ~ /running/) s = s " running"; if (l ~ /warm/) s = s " warm"; if (l ~ /cold/) s = s " cold"
+        print "  " n ":" (s == "" ? " state not shown" : s) }'
 fi
 t0=$(date +%s)
-remote 'echo "awake: $(date -u +%Y-%m-%dT%H:%M:%SZ)"'
+remote_expect "awake:" 'echo "awake: $(date -u +%Y-%m-%dT%H:%M:%SZ)"'
 [ "$MODE" = dry-run ] || echo "  wake plus one command: $(( $(date +%s) - t0 )) s"
 
 # ---- 10. Watch list
 step "pagelog watch list (no chat id; skipped as 'not built yet' until the router has it)"
-show sprite exec "${SP[@]}" -- bash -lc "$(in_code 'uv run --locked python deploy/remote_checks.py watch-list')"
-rc=0
+WL_CMD="$(in_code 'uv run --locked python deploy/remote_checks.py watch-list')"
+show sprite exec "${SP[@]}" -- bash -lc "$WL_CMD"
+echo '    (decided from the text first: "not built yet" is reported; FAIL, a traceback, no output or an error exit stops)'
 if [ "$MODE" = live ]; then
-  sprite exec "${SP[@]}" -- bash -lc "$(in_code 'uv run --locked python deploy/remote_checks.py watch-list')" || rc=$?
+  rc=0; out="$(sprite exec "${SP[@]}" -- bash -lc "$WL_CMD" 2>&1)" || rc=$?
+  echo "$out"
+  if grep -qF "not built yet" <<<"$out"; then
+    echo "  watch list: not built yet; run this step again after the router wiring lands"
+  elif [ "$rc" != 0 ] || [ -z "$out" ] || grep -qE "FAIL|Traceback" <<<"$out"; then
+    die "pagelog watch list failed"
+  fi
 fi
-[ "$rc" = 0 ] || [ "$rc" = 3 ] || die "pagelog watch list failed (exit $rc)"
-[ "$rc" = 0 ] || echo "  watch list: not built yet; run this step again after the router wiring lands"
 
 echo
 echo "deploy: done ($MODE). Steps: $STEP."
