@@ -39,7 +39,7 @@ These counts come only from receipts that exist. They are not a rate.
 
 ## Connector rights
 
-Read rights: the tag list of each watched repository, and tree and blob reads on the demo repo. Write rights: branch, commit and pull request on the demo repo only; main is blocked.
+Read rights: the tag list of each watched repository, and ref, commit, tree and blob reads on the demo repo. Write rights: branch, commit and pull request on the demo repo only; main is blocked.
 
 These are the GitHub paths that the code calls.
 

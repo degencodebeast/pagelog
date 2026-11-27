@@ -43,7 +43,7 @@ All inputs come from arguments or the environment. Nothing private is in these f
 
 ## Watches written by `deploy.sh`
 
-`demo-pricing`, `hacksgiving`, `azure-functions` (render wait 3000 ms, region note), `openrouter-pricing`, `axios` (npm) and `pagelog-test-package-harmless` (npm). The six-hour cadence belongs to the cron job, not to `config.toml`.
+`demo-pricing`, `hacksgiving`, `azure-functions` (render wait 3000 ms, region note), `openrouter-pricing`, `axios` (npm) and `pagelog-test-package-harmless` (npm). The cadence, every three hours, belongs to the cron job, not to `config.toml`.
 
 ## Needs ticket 05d
 
