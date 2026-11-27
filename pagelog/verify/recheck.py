@@ -118,9 +118,14 @@ def _package(copy: bytes, rcpt: Receipt) -> dict[str, Any]:
     saved = sorted(pkg.get("rules_fired") or [])
     if fired != saved:
         return _out("MISMATCH", f"suspect rules fired {fired}, the receipt says {saved}", rcpt)
-    # TC69: every package receipt re-checks the verdict and the pin target; without a
-    # last_seen the rules run with no walk state, so a receipt cannot pick its scope.
-    want = I.release_outcome(copy, rcpt.get("tags") or [], pkg.get("last_seen"))
+    # Q-09b-4: without a last_seen the receipt does not say which seen version it was judged
+    # against, so the verdict and the pin target cannot be recomputed. That is RECORD ONLY,
+    # never PASS (deleting the key cannot make a receipt pass; it is not judged).
+    if "last_seen" not in pkg:
+        return _out("RECORD ONLY", "copy hash and suspect rules match; verdict and good pin not "
+                    "checked: this receipt does not record the seen version it was judged against",
+                    rcpt, recorded_not_rerun=True)
+    want = I.release_outcome(copy, rcpt.get("tags") or [], pkg["last_seen"])
     got = rcpt.get("verdict")
     # Q-13d-16: only a recomputed ALERT may end as UNKNOWN, and only with the fix step
     # named as the reason ("<rules>; fix not prepared: <problems>", from dispatch) and no
