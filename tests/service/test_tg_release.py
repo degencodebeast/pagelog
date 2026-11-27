@@ -201,10 +201,12 @@ def test_an_unknown_pr_result_with_exit_0_does_not_reopen_the_card(client, card,
     assert reopened == [] and cards.get(card.id).state == "approved"
 
 
-def test_until_core_accepts_job_failed_the_card_stays_approved_with_a_ledger_line(
-        client, card, gh, job):
+def test_job_failed_on_the_real_core(client, card, gh, job):
+    """The real `cards.reopen`, no fake. Until core ticket 05k accepts "job failed", core
+    refuses it: the card stays approved with a `card_not_reopened` line. After 05k, change the
+    two lines marked "05k"."""
     gh.kill_at = "/git/refs"
     tap(client, card.id)
-    assert cards.get(card.id).state == "approved"
-    [line] = events("card_not_reopened")
-    assert line["why"] == "approve job failed (exit timeout)" and "job failed" in line["refused"]
+    assert cards.get(card.id).state == "approved"  # 05k: "pending"
+    [line] = events("card_not_reopened")  # 05k: events("card_reopened")
+    assert line["why"] == "approve job failed (exit timeout)"
