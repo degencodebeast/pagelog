@@ -321,10 +321,10 @@ def test_walk_and_removed_receipts_recheck_as_pass(demo, monkeypatch):
     gone = release.dispatch(AXIOS)
     assert gone["package"]["last_seen"]["versions"] == ["1.13.5", "1.13.6", "1.14.0", "1.14.1"]
     assert _recheck(gone)["result"] == "PASS"
-    edited = json.loads(json.dumps(gone))
-    edited["package"]["last_seen"]["flagged"] = []
-    edited["package"]["last_seen"]["versions"] = ["1.13.5", "1.13.6", "1.14.0"]
-    assert _recheck(edited)["result"] == "MISMATCH"   # the state is part of what is re-checked
+    raw = json.dumps(gone)
+    one_byte = raw.replace('"1.14.0", "1.14.1"], "flagged"', '"1.14.0", "1.14.0"], "flagged"')
+    assert len(one_byte) == len(raw) and one_byte != raw   # one byte of last_seen changed
+    assert _recheck(json.loads(one_byte))["result"] == "MISMATCH"
 
 
 def test_a_too_many_releases_receipt_rechecks_as_pass(demo):

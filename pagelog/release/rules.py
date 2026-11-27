@@ -129,6 +129,12 @@ def _has_prov(m: dict[str, Any]) -> bool:
     return bool(((m.get("dist") or {}).get("attestations") or {}).get("provenance"))
 
 
+def repository_changed(old: dict[str, Any], new: dict[str, Any]) -> bool:
+    """Q-13d-D, default D2: both versions name a repository and the two differ.
+    D1 (a missing field counts as changed) is: `return _repo(new) != _repo(old)`."""
+    return bool(_repo(new) and _repo(old)) and _repo(new) != _repo(old)
+
+
 def tag_matches(name: str, version: str, tags: list[str]) -> bool:
     return bool({version, f"v{version}", f"{name}@{version}"} & set(tags))
 
@@ -163,7 +169,7 @@ def flags_for(doc: dict[str, Any], version: str, tags: list[str],
     if _has_tp(old) and _has_prov(old) and not _has_tp(new) and not _has_prov(new):
         flag("trusted_publisher_dropped",
              [f"{prev} had a trusted publisher and provenance; {version} has neither"])
-    if _repo(new) and _repo(old) and _repo(new) != _repo(old):   # Q-13d-D, D2: both sides
+    if repository_changed(old, new):
         flag("repository_changed", [f"repository {_repo(new) or 'none'} differs from "
                                     f"{_repo(old) or 'none'} at {prev}"])
     return out
