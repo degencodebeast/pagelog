@@ -38,7 +38,8 @@ def _removed_outcome(flagged):
     doc = {"name": "pkg", "dist-tags": {"latest": "1.1.0"},
            "versions": {"1.0.0": {"name": "pkg", "version": "1.0.0"},
                         "1.1.0": {"name": "pkg", "version": "1.1.0"}}}
-    last = {"target": "1.1.0", "versions": ["1.0.0", "1.1.0", "1.2.0"], "flagged": flagged}
+    last = {"target": "1.1.0", "versions": ["1.0.0", "1.1.0", "1.2.0"], "flagged": flagged,
+            "judged": ["1.0.0", "1.1.0"]}
     return rules.outcome(doc, ["v1.0.0", "v1.1.0"], last)
 
 
