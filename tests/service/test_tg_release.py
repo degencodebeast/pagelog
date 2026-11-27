@@ -30,6 +30,15 @@ def blob_sha(text: str) -> str:
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
+def already_open(head: str, owner: str = REPO.split("/")[0]) -> bytes:
+    """GitHub's 422 reply for a second PR on one head (REST "Create a pull request")."""
+    return json.dumps({"message": "Validation Failed", "errors": [
+        {"resource": "PullRequest", "code": "custom",
+         "message": f"A pull request already exists for {owner}:{head}."}],
+        "documentation_url": "https://docs.github.com/rest/pulls/pulls#create-a-pull-request",
+        "status": "422"}).encode()
+
+
 class GitHub:
     """A small git data API: blobs, trees, commits, refs and pulls, with real blob SHA-1s.
     Also the Telegram `sendMessage` of the custom_api connection."""
@@ -43,6 +52,8 @@ class GitHub:
         self.pulls, self.sent, self.posts = [], [], []
         self.kill_at = None  # a POST path: the job dies just before that call
         self.fail_at = None  # a POST path: GitHub answers 500
+        self.kill_after = None  # a POST path: the call is done, then the job dies
+        self.pulls_reply = None  # (status, body bytes) for every POST /pulls
 
     def handle(self, req: httpx.Request) -> httpx.Response:
         path = req.url.path
@@ -80,9 +91,13 @@ class GitHub:
             self.refs[name] = body["sha"]
             return httpx.Response(201, json={"ref": body["ref"]})
         if rest == "/pulls":
+            if self.pulls_reply:
+                return httpx.Response(self.pulls_reply[0], content=self.pulls_reply[1])
             if any(p["head"] == body["head"] for p in self.pulls):
-                return httpx.Response(422, json={"message": "A pull request already exists"})
+                return httpx.Response(422, content=already_open(body["head"]))
             self.pulls.append(body)
+            if rest == self.kill_after:
+                raise Killed()
             return httpx.Response(201, json={"html_url": f"https://github.com/{REPO}/pull/{len(self.pulls)}"})
         return httpx.Response(404, json={"message": "Not Found"})
 
@@ -318,3 +333,87 @@ def test_a_pin_file_below_the_top_level_is_unknown_on_resume(client, gh, job):
     [a] = approve_receipts()
     assert a["verdict"] == "UNKNOWN" and "sub/package.json is not at the top level" in a["rule"]
     assert gh.posts == [] and gh.pulls == []
+
+
+COMPARE = f"https://github.com/{REPO}/compare/main...{BRANCH}"
+
+
+def leaked(gh, home):
+    """The 422 reply text must reach no receipt, ledger line or Telegram message."""
+    text = "".join(f.read_text() for f in home.rglob("*.json*")) + "".join(gh.sent)
+    return "Validation Failed" in text or "already exists for" in text
+
+
+def test_a_job_killed_after_the_pr_gives_pr_already_open_on_the_second_tap(
+        client, card, gh, job, home):
+    gh.kill_after = "/pulls"
+    tap(client, card.id)
+    assert len(gh.pulls) == 1 and approve_receipts() == [] and cards.get(card.id).state == "pending"
+    gh.kill_after, posts = None, len(gh.posts)
+    tap(client, card.id)
+    assert gh.posts[posts:] == ["/pulls"] and len(gh.pulls) == 1
+    [a] = approve_receipts()
+    assert a["verdict"] is None
+    assert a["rule"] == (f"PR already open: {COMPARE}; card {card.id}; "
+                         f"check receipt {card.receipt_id}")
+    assert cards.get(card.id).state == "done"
+    assert gh.sent == []  # C4: no "opened" confirmation
+    assert events("approve_job")[-1]["status"] == "done" and len(events("card_reopened")) == 1
+    assert not leaked(gh, home)
+
+
+@pytest.mark.parametrize("status,body", [
+    (422, b"A pull request already exists for example-owner:" + BRANCH.encode()),  # not JSON
+    (422, json.dumps({"message": "Validation Failed", "errors": [
+        {"resource": "PullRequest", "code": "invalid", "field": "head"}]}).encode()),
+    (422, already_open("pagelog-pin-other-9.9.9-20261127T090000Z")),  # another head
+    (422, already_open(BRANCH, owner="someone-else")),
+    (500, already_open(BRANCH))])
+def test_any_other_pulls_reply_on_resume_stays_unknown(client, card, gh, job, home, status, body):
+    gh.leave_branch(PIN)
+    gh.pulls_reply = (status, body)
+    tap(client, card.id)
+    [a] = approve_receipts()
+    assert a["verdict"] == "UNKNOWN" and "PR not opened" in a["rule"]
+    assert cards.get(card.id).state == "approved" and events("card_reopened") == []
+    assert not leaked(gh, home)
+
+
+def test_the_already_open_reply_without_a_resumed_branch_stays_unknown(client, card, gh, job, home):
+    gh.pulls_reply = (422, already_open(BRANCH))  # the branch was made in this run
+    tap(client, card.id)
+    assert approve_receipts()[0]["verdict"] == "UNKNOWN" and cards.get(card.id).state == "approved"
+    assert not leaked(gh, home)
+
+
+def test_the_already_open_reply_with_a_wrong_branch_diff_stays_unknown(client, card, gh, job, home):
+    gh.leave_branch({"package.json": "{}\n"})
+    gh.pulls_reply = (422, already_open(BRANCH))
+    tap(client, card.id)
+    [a] = approve_receipts()
+    assert a["verdict"] == "UNKNOWN" and "not the pin diff" in a["rule"] and gh.posts == []
+    assert cards.get(card.id).state == "approved"
+
+
+
+@pytest.mark.parametrize("setup", ["opened", "already open", "resume", "unknown after a call"])
+def test_pr_attempt_is_the_first_tool_call_after_any_github_call(client, card, gh, job, setup):
+    if setup == "already open":
+        gh.leave_branch(PIN)
+        gh.pulls.append({"head": BRANCH})
+    elif setup == "resume":
+        gh.leave_branch(PIN)
+    elif setup == "unknown after a call":
+        gh.fail_at = "/pulls"
+    tap(client, card.id)
+    [a] = approve_receipts()
+    assert a["tool_calls"][0] == {"tool": "pr_attempt", "card_id": card.id}
+    assert len(a["tool_calls"]) > 1 and interfaces.release_pr_attempted(card.id)
+
+
+def test_a_pr_not_tried_receipt_has_no_pr_attempt_entry(gh, card):
+    from pagelog import release
+    a = release.open_pr(card.id)  # the card is pending: refused before any call
+    assert a["rule"].startswith("PR not tried")
+    assert not any(x.get("tool") == "pr_attempt" for x in a["tool_calls"] or [])
+    assert not interfaces.release_pr_attempted(card.id)

@@ -20,6 +20,8 @@ REPLAY_LABEL = "Replay of a saved record"
 MAX_AGE_S = 24 * 3600
 BODY_EVIDENCE = 20             # evidence lines in the PR body; the rest is a count
 ATTEMPT = "pr_attempt"         # first tool_calls entry of an approve receipt that called GitHub
+BASE = "main"                  # the PR base branch
+OPEN_PREFIX = "A pull request already exists for "
 
 
 def md(text: Any, cap: int = 200) -> str:
@@ -108,7 +110,30 @@ def _leftover(get: Any, p: dict[str, Any]) -> bool:
     return True
 
 
-def _open(p: dict[str, Any], log: list[dict[str, Any]]) -> str:
+def _already_open(e: Unknown, repo: str, branch: str) -> bool:
+    """Q-13b-13..15: GitHub's 422 for a second PR on the same head. Reads `e.body` (the masked
+    reply) only here; it goes nowhere else."""
+    if e.status != 422 or not e.body:
+        return False
+    try:
+        reply = json.loads(e.body)
+    except ValueError:
+        return False
+    if not isinstance(reply, dict) or reply.get("message") != "Validation Failed" \
+            or not isinstance(reply.get("errors"), list):
+        return False
+    want = f"{OPEN_PREFIX}{repo.split('/')[0]}:{branch}"  # GitHub names the head as owner:branch
+    return any(isinstance(x, dict) and x.get("message") in (want, f"{want}.")
+               for x in reply["errors"])
+
+
+def _compare_url(repo: str, branch: str) -> str:
+    return f"https://github.com/{repo}/compare/{BASE}...{branch}"
+
+
+def _open(p: dict[str, Any], log: list[dict[str, Any]]) -> tuple[str, bool]:
+    """Returns (url, opened): the new PR's URL, or, when the card's pin branch already had its
+    PR (a job killed after the PR), the branch compare URL and False."""
     repo = sources.check_repo(p["repo"])
     if not _BRANCH.fullmatch(p["branch"]):
         raise ValueError(f"branch {p['branch']!r} does not start with pagelog-")
@@ -118,9 +143,11 @@ def _open(p: dict[str, Any], log: list[dict[str, Any]]) -> str:
         return sources.github(f"/repos/{repo}{path}", payload)
 
     def get(path: str) -> Any:
+        log.append({"tool": "github", "call": f"GET {path}"})
         return sources.github(f"/repos/{repo}{path}")
 
-    if not _leftover(get, p):  # never a second branch for one card
+    resumed = _leftover(get, p)
+    if not resumed:  # never a second branch for one card
         tree = [{"path": name, "mode": "100644", "type": "blob",
                  "sha": post("/git/blobs", {"content": text, "encoding": "utf-8"})["sha"]}
                 for name, text in sorted(p["files"].items())]
@@ -128,9 +155,14 @@ def _open(p: dict[str, Any], log: list[dict[str, Any]]) -> str:
         c = post("/git/commits", {"message": p["title"], "tree": t, "parents": [p["base_sha"]]})["sha"]
         post("/git/refs", {"ref": f"refs/heads/{p['branch']}", "sha": c})
     approved = f"Approved: {clock.now().isoformat(timespec='seconds')}"
-    pr = post("/pulls", {"title": p["title"], "head": p["branch"], "base": "main",
-                         "body": f"{p['body']}\n\n{approved}"})
-    return pr["html_url"]
+    try:
+        pr = post("/pulls", {"title": p["title"], "head": p["branch"], "base": BASE,
+                             "body": f"{p['body']}\n\n{approved}"})
+    except Unknown as e:
+        if resumed and _already_open(e, repo, p["branch"]):
+            return _compare_url(repo, p["branch"]), False
+        raise
+    return pr["html_url"], True
 
 
 def _attempted(watch: str, card_id: str) -> str | None:
@@ -193,24 +225,26 @@ def open_pr(card_id: str) -> Receipt:
     log: list[dict[str, Any]] = [{"tool": ATTEMPT, "card_id": card_id}]
     refusals: list[dict[str, Any]] = []
     try:
-        url = _open(p, log)
+        url, opened = _open(p, log)
     except Refused as e:
         refusals.append(refusal_dict(e.refusal))
         why = f"PR failed: refused at {e.refusal.layer}; PR not opened (no retry)"
     except (GatewayError, KeyError, TypeError, ValueError) as e:
         why = f"PR failed: {str(e)[:200] or type(e).__name__}; PR not opened (no retry)"
     else:
-        r = receipt.new("approve", watch, rule=f"PR opened: {url}; card {card_id}; "
+        what = "PR opened" if opened else "PR already open"
+        r = receipt.new("approve", watch, rule=f"{what}: {url}; card {card_id}; "
                         f"check receipt {card.receipt_id}", tool_calls=log, replay=replay)
         receipt.write(r)
         try:
             I.cards_decide(card_id, "done")
         except ValueError as e:
             ledger.append({"event": "card_not_done", "card_id": card_id, "what": str(e)})
-        try:
-            I.alert_confirm_pr(url)
-        except (NotImplementedError, GatewayError):
-            pass
+        if opened:  # C4: the confirmation says "opened"; an already open PR gets none
+            try:
+                I.alert_confirm_pr(url)
+            except (NotImplementedError, GatewayError):
+                pass
         return r
     r = receipt.new("approve", watch, verdict="UNKNOWN", refusals=refusals, tool_calls=log,
                     rule=f"{why}; card {card_id}; check receipt {card.receipt_id}", replay=replay)
