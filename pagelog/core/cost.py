@@ -20,13 +20,19 @@ def valid_cost(x: Any) -> float | None:
     return f + 0.0 if math.isfinite(f) and f >= 0 else None  # + 0.0 turns -0.0 into 0.0
 
 
+def valid_count(x: Any) -> int | None:
+    """A charged-event count is an int (not a bool) of 0 or more; anything else is not reported."""
+    return x if isinstance(x, int) and not isinstance(x, bool) and x >= 0 else None
+
+
 def apify_run_cost(run: dict[str, Any], cap: float) -> float | None:
     """USD from charged events times list price; None when an event has no price, a count is
-    not a finite number of 0 or more, or the cost is above `cap` (the run's own
+    not an int of 0 or more, or the cost is above `cap` (the run's own
     maxTotalChargeUsd: a correct Apify reply cannot pass it). A cost exactly at the cap is kept."""
     total = 0.0
     for name, count in (run.get("chargedEventCounts") or {}).items():
-        if name not in APIFY_PRICE or valid_cost(count) is None:
+        if name not in APIFY_PRICE or valid_count(count) is None \
+                or valid_cost(count) is None:  # valid_cost: a 400-digit int cannot become a float
             return None
         total += APIFY_PRICE[name] * count
     cost = valid_cost(round(total, 8))

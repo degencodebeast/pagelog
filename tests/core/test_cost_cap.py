@@ -59,3 +59,15 @@ def test_cost_cap_strict_counts_keep_only_non_negative_ints():
     run = {"chargedEventCounts": {"a": 3, "b": float("nan"), "c": -1, "d": True, "e": "1"}}
     assert check.strict_counts(run) == {"a": 3, "b": None, "c": None, "d": None, "e": None}
     assert check.strict_counts({}) is None
+
+
+@pytest.mark.parametrize("count", [1.5, 2.0, True, False])
+def test_cost_cap_non_integer_count_is_not_reported(count):
+    assert cost.valid_count(count) is None
+    assert cost.apify_run_cost({"chargedEventCounts": {"fetch": count}}, CAP) is None
+    assert check.strict_counts({"chargedEventCounts": {"fetch": count}}) == {"fetch": None}
+
+
+def test_cost_cap_int_count_prices_normally():
+    assert cost.valid_count(3) == 3 and interfaces.valid_count(0) == 0
+    assert cost.apify_run_cost({"chargedEventCounts": {"fetch": 2}}, CAP) == 0.003

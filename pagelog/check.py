@@ -232,13 +232,12 @@ def apify_cost(run):
 
 
 def strict_counts(run):
-    """Charged-event counts for a receipt or log: only a non-negative int stays; the rest is null,
+    """Charged-event counts for a receipt or log: only a valid count stays; the rest is null,
     so the JSON stays strict."""
     counts = run.get("chargedEventCounts")
     if not isinstance(counts, dict):
         return None
-    return {k: v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
-            for k, v in counts.items()}
+    return {k: interfaces.valid_count(v) for k, v in counts.items()}
 
 
 def validate(run, items):

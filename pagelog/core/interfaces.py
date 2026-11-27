@@ -205,6 +205,12 @@ def valid_cost(x: Any) -> float | None:
     ...
 
 
+@_forward("pagelog.core.cost", "valid_count")
+def valid_count(x: Any) -> int | None:
+    """The count when it is an int (not a bool) of 0 or more, else None (not reported)."""
+    ...
+
+
 @_forward("pagelog.core.cost", "apify_run_cost")
 def apify_run_cost(run: dict[str, Any], cap: float) -> float | None:
     """USD from an Apify run's charged events at list price; None when it cannot be priced or is
