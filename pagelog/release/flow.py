@@ -253,6 +253,9 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
         try:
             mark()  # only a sent card marks the release seen; a failure tries again
         except OSError as e:   # Q-13g-12: the card is out; its receipt is never skipped
-            ledger.append({"event": "release_state_not_saved", "watch": watch.slug,
-                           "what": type(e).__name__})
+            try:   # the ledger line is best effort; the receipt is not
+                ledger.append({"event": "release_state_not_saved", "watch": watch.slug,
+                               "what": type(e).__name__})
+            except OSError:
+                pass
     return _write(r)

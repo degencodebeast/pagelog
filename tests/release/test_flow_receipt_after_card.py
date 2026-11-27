@@ -59,3 +59,20 @@ def test_a_state_write_that_fails_before_any_card_still_raises(monkeypatch, tmp_
     with pytest.raises(FileNotFoundError):
         release.dispatch(w)
     assert not world.cards
+
+
+def test_a_receipt_is_written_even_when_the_ledger_line_also_fails(world, monkeypatch):
+    real = ledger.append
+
+    def append(event):
+        if event.get("event") == "release_state_not_saved":
+            raise PermissionError("ledger closed")
+        return real(event)
+    monkeypatch.setattr(flow, "_mark_seen", _fail)
+    monkeypatch.setattr(ledger, "append", append)
+    world.script = axios_script()
+    r = release.dispatch(AXIOS)
+    assert len(world.cards) == 1, f"cards: {len(world.cards)}"
+    receipts = store.list_receipts(10)
+    assert len(receipts) == 1, f"receipts: {len(receipts)}"
+    assert receipts[0]["id"] == r["id"]
