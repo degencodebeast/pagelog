@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from release_world import DEMO, REPLAY, TESTPKG
+from release_world import DEMO, REPLAY, TESTPKG, text
 from pagelog import release
 from pagelog.core import config, store
 from pagelog.core.interfaces import WatchConfig
@@ -281,3 +281,39 @@ def test_the_walk_gives_the_same_flags_and_pin_target_as_the_slow_path():
                             if rules._repo(doc["versions"][v]) else None)
         assert rules.flags_for(doc, v, tags) == slow, v
         assert rules.flags_for(doc, v, tags, refs=rules._refs(doc, tags)) == slow, v
+
+
+# ---------- two checks in a row (E1, E2) and the tag read ----------
+
+@pytest.mark.parametrize("switch", [(), ("repository_dropped",)], ids=["a", "b"], indirect=True)
+def test_two_checks_a_drop_then_a_new_url_fires_against_the_last_named_and_reads_the_tags(
+        world, switch, monkeypatch):
+    config.set_value("demo_repo", DEMO)
+    doc = json.loads(TESTPKG.read_text())
+    base = doc["versions"]["1.0.0"]
+    doc["versions"] = {"1.0.0": base, "1.0.1": {**base, "version": "1.0.1"}}
+    world.record, world.tags = doc, TAGS + ["v1.0.2", "v1.0.3"]
+    _state({"target": "1.0.1", "rules": [], "versions": ["1.0.0", "1.0.1"], "flagged": []})
+    drop = {**base, "version": "1.0.2"}
+    del drop["repository"]
+    doc["versions"]["1.0.2"] = drop
+    doc["dist-tags"]["latest"] = "1.0.2"
+    r1 = release.dispatch(W)
+    assert r1["verdict"] == "REVIEW" and r1["package"]["rules_fired"] == ["repository_dropped"]
+    world.calls.clear()
+    doc["versions"]["1.0.3"] = {**drop, "version": "1.0.3", "repository": "github:attacker1/pagelog-test-package"}
+    doc["dist-tags"]["latest"] = "1.0.3"
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T10:40:00Z")
+    world.script = [text("1.0.3 changes the repository.", 1)]
+    r2 = release.dispatch(W)
+    assert r2["package"]["rules_fired"] == ["repository_changed"]
+    assert any("example-owner/pagelog-test-package" in c and "/tags" in c for c in world.calls)
+    ev = r2["package"]["evidence"]
+    assert any("differs from example-owner/pagelog-test-package at 1.0.1" in e for e in ev)
+
+
+def test_host_case_a_tree_path_and_a_trailing_space_still_name_the_github_repository():
+    for raw in ("https://GitHub.com/A/B", "https://github.com/A/B/tree/main", "git+https://github.com/A/B.git ",
+                "https://github.com/A/B/"):
+        assert rules._repo({"repository": raw}) == "A/B", raw
+        assert rules._key({"repository": raw}) == rules._key({"repository": "github:a/b"})

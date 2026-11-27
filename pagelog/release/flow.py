@@ -118,11 +118,10 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
         return unknown(f"copy not saved: {e}")
 
     # 1b. the tag list (TC11): a code step, not the agent. The repository comes from the
-    # previous version's manifest: the release under check is the attacker's input.
+    # reference version's manifest (`rules.tag_repo`): the release under check is the attacker's input.
     last = None if replay else _seen(watch.slug)
     target = rules.target(doc)
-    prev = rules.base(doc, last)
-    repo, tags = (urls.repo_of(doc["versions"][prev]) if prev else None), None
+    repo, tags = rules.tag_repo(doc, last), None
     if repo:
         try:
             tags = sources.tags(repo)

@@ -148,6 +148,8 @@ def _norm(m: dict[str, Any]) -> tuple[str, str] | None:
     elif u.split(":", 1)[0] in _HOSTS and ":" in u:
         host, path = _HOSTS[u.split(":", 1)[0]], u.split(":", 1)[1]
     path = path.strip("/")
+    if host == "github.com" and path.count("/") > 1:   # a /tree/main or /issues path
+        path = "/".join(path.split("/")[:2])
     path = path[:-4] if path.endswith(".git") else path
     return (host, path) if host and path else ("", clean(raw, 120))
 
@@ -331,6 +333,16 @@ def new_versions(doc: dict[str, Any], last: dict[str, Any] | None) -> list[str]:
     """Versions published since the last check, lowest first; [] with no state."""
     seen = last.get("versions") if isinstance(last, dict) else None
     return [x for x in releases(doc) if x not in seen] if isinstance(seen, list) else []
+
+
+def tag_repo(doc: dict[str, Any], last: dict[str, Any] | None) -> str | None:
+    """The GitHub `owner/repo` the tag list is read from: the reference of the target (the last
+    earlier version that named a repository and has no full-level flag; the tag rule needs the
+    tags, so it is not counted here). Never the target's own repository. None with no clean base."""
+    v = target(doc)
+    ref = _refs(doc, []).get(v) if v and base(doc, last) else None
+    from pagelog.release import urls
+    return urls.repo_of(ref[1]) if ref else None
 
 
 def base(doc: dict[str, Any], last: dict[str, Any] | None) -> str | None:
