@@ -148,22 +148,34 @@ def _window(day: str) -> list[dict[str, Any]]:
     return [e for e in lines if lo <= datetime.fromisoformat(e["utc"]) < hi]
 
 
+def _lagos_day(line: dict[str, Any]) -> str:
+    return datetime.fromisoformat(line["utc"]).astimezone(_LAGOS).date().isoformat()
+
+
 def daily_summary(day: str) -> None:
-    """The 19:00 Lagos summary for `day` (`YYYY-MM-DD`): REVIEW receipts and messages not sent
-    in the 24 hours before 19:00 Lagos of `day`, read from the ledger."""
+    """The 19:00 Lagos summary for `day` (`YYYY-MM-DD`), read from the ledger for the 24 hours
+    before 19:00 Lagos of `day`. It is sent when the window holds a REVIEW receipt, an
+    `alert_not_sent` line, a missed check slot or a `check_skipped` line (Q17); else it logs
+    `summary` sent false. A failed summary send (`alert_not_sent` for the summary, or a missed
+    summary slot) is no trigger and not counted: the text names it as "earlier summary not
+    sent: <day>" (a missed slot has no `day`, so the Lagos date of its `utc` is used)."""
     lines = _window(day)
     reviews = [_review_receipt(e) for e in lines
                if e.get("event") == "receipt" and e.get("verdict") == "REVIEW"]
-    # a failed send of the summary itself is logged but is no trigger and is not counted
     not_sent = [e for e in lines
                 if e.get("event") == "alert_not_sent" and e.get("what") != "summary"]
     earlier = [e for e in lines
                if e.get("event") == "alert_not_sent" and e.get("what") == "summary"]
-    missed = [e for e in lines if e.get("event") == "slot" and e.get("status") == "missed"]
+    earlier += [{"day": _lagos_day(e)} for e in lines
+                if e.get("event") == "slot" and e.get("status") == "missed"
+                and e.get("job") == "summary"]
+    missed = [e for e in lines if e.get("event") == "slot" and e.get("status") == "missed"
+              and e.get("job") == "check"]
     skipped = [e for e in lines if e.get("event") == "check_skipped"]
     failed = sum(1 for e in lines if e.get("event") == "check_failed")
     if not should_send_summary(reviews, not_sent, missed, skipped):
         I.ledger_append({"event": "summary", "day": day, "sent": False, "why": "summary empty"})
         return None
-    _sent("summary", templates.summary(day, reviews, not_sent, failed, len(missed), len(skipped), earlier), {"day": day})
+    text = templates.summary(day, reviews, not_sent, failed, len(missed), len(skipped), earlier)
+    _sent("summary", text, {"day": day})
     return None
