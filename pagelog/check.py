@@ -368,11 +368,12 @@ def check_once(slug, url, prev, budget, io, log):
         budget.reserve(SCORER_RESERVE_USD, "scorer call")
         s = io.score(url, removed, added)
         score, reason = s["score"], s["reason"]
-        budget.add(s["cost_usd"] if s["cost_usd"] is not None else SCORER_RESERVE_USD)
-        cost += s["cost_usd"] if s["cost_usd"] is not None else SCORER_RESERVE_USD
+        scorer_cost = interfaces.valid_cost(s["cost_usd"])
+        budget.add(scorer_cost if scorer_cost is not None else SCORER_RESERVE_USD)
+        cost += scorer_cost if scorer_cost is not None else SCORER_RESERVE_USD
         log("score", score=score, reason=reason, requested_model=SCORER_MODEL,
             routed_model=s["model"], provider=s.get("provider"), usage=s.get("usage"),
-            cost_usd=s["cost_usd"])
+            cost_usd=scorer_cost)
     except Stop as e:
         log("score", ok=False, error=str(e), cost_usd=None)
     # 6. verdict
@@ -471,8 +472,10 @@ class GatewayIO:
             raise Stop(f"scorer reply not a valid score: {e!r}: UNKNOWN")
         usage = r.get("usage") or {}
         return {"score": score, "reason": out["reason"], "model": r.get("model"),
-                "provider": r.get("provider"), "cost_usd": usage.get("cost"),
-                "usage": {k: usage.get(k) for k in ("prompt_tokens", "completion_tokens", "cost")}}
+                "provider": r.get("provider"), "cost_usd": interfaces.valid_cost(usage.get("cost")),
+                "usage": {"prompt_tokens": usage.get("prompt_tokens"),
+                          "completion_tokens": usage.get("completion_tokens"),
+                          "cost": interfaces.valid_cost(usage.get("cost"))}}
 
     def send(self, text):
         with open(CHAT_ID_FILE) as fh:

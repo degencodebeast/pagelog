@@ -110,3 +110,43 @@ def test_cost_cap_bad_usage_total_is_null_in_the_log_and_the_receipt(bad, monkey
     io.save("s", "https://x/", run, GOOD_ITEM, "x" * 500, 200)
     assert receipts[0]["apify_usage_total_usd"] is None
     json.dumps(receipts[0], allow_nan=False)
+
+
+class ScoringIO(IO):
+    def __init__(self, run, cost):
+        super().__init__(run)
+        self.cost = cost
+
+    def save(self, *a):
+        r = super().save(*a)
+        r["hashes"]["body_sha256"] = {"value": "new"}
+        return r
+
+    def score(self, url, removed, added):
+        return {"score": 0, "reason": "r", "model": "m", "cost_usd": self.cost}
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -1.0, True, "1"])
+def test_cost_cap_bad_scorer_cost_settles_at_the_scorer_hold(bad):
+    import hashlib
+    run = {"id": "R", "status": "SUCCEEDED", "defaultDatasetId": "D", "chargedEventCounts": {"fetch": 1}}
+    prev = {"box_path": "p", "box_file_id": "1", "body": "old",
+            "body_sha256": hashlib.sha256(b"old").hexdigest()}
+    budget, logs = check.Budget(0.0), []
+    check.check_once("s", "https://x/", prev, budget, ScoringIO(run, bad),
+                     lambda step, **f: logs.append((step, f)))
+    total = next(f["check_cost_usd"] for step, f in logs if step == "verdict")
+    assert next(f for step, f in logs if step == "score")["cost_usd"] is None
+    assert total == budget.spent == round(0.0015 + check.SCORER_RESERVE_USD, 8)
+    for step, fields in logs:
+        json.dumps(fields, allow_nan=False)
+
+
+def test_cost_cap_good_scorer_cost_is_kept():
+    import hashlib
+    run = {"id": "R", "status": "SUCCEEDED", "defaultDatasetId": "D", "chargedEventCounts": {"fetch": 1}}
+    prev = {"box_path": "p", "box_file_id": "1", "body": "old",
+            "body_sha256": hashlib.sha256(b"old").hexdigest()}
+    budget = check.Budget(0.0)
+    check.check_once("s", "https://x/", prev, budget, ScoringIO(run, 0.0002), lambda *a, **k: None)
+    assert budget.spent == round(0.0015 + 0.0002, 8)
