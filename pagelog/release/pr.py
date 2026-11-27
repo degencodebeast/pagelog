@@ -50,7 +50,7 @@ def quote(advisory: dict[str, Any]) -> str:
 
 def body(r: Receipt, advisories: list[dict[str, Any]]) -> str:
     """Built by code from receipt fields only."""
-    pkg = {**r["package"], "evidence": [e for e in r["package"]["evidence"] if not e.startswith(("tags read:", "tag list not used:"))]}
+    pkg = {**r["package"], "evidence": [e for e in r["package"]["evidence"] if not (re.fullmatch(r"tags read: \d+ pages, \d+ tags", e) or e == "tag list not used: too many tags (more than 2000)")]}
     file_hash = ((r.get("hashes") or {}).get("file_sha256") or {}).get("value")
     lines = [REPLAY_LABEL, ""] if r.get("replay") else []
     lines += [claim_safe(x).replace("@", "\uff20") for x in [
