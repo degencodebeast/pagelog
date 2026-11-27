@@ -464,8 +464,14 @@ def release_open_pr(card_id: str) -> Receipt:
     ...
 
 
-@_forward("pagelog.release", "breach_check")
-def release_breach_check() -> Receipt:
+@_forward("pagelog.scan.breach", "policy_exit")
+def scan_policy_exit() -> int:
+    """DNS policy state of this machine: 0 on, 1 off, 2 unknown."""
+    ...
+
+
+@_forward("pagelog.scan.breach", "run")
+def scan_breach_check(policy_exit_code: int) -> Receipt:
     """The scripted assumed-breach check; writes its own `breach` receipt."""
     ...
 

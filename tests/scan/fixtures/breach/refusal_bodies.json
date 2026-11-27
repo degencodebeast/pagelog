@@ -1,0 +1,5 @@
+{
+  "our_block_list": "endpoint is blocked by policy",
+  "our_allow_list": "endpoint is not in allowed list",
+  "connector_list": "endpoint is not supported by the Apify connector"
+}
