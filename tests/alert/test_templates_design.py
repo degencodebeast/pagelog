@@ -116,12 +116,19 @@ def test_cost_item_without_a_name_shows_the_design_word():
 def test_no_public_url_keeps_the_relative_recheck_link(home):
     # Q-08b-3: public_url defaults to "", so the link stays relative.
     assert config.load().public_url == ""
-    assert templates.recheck_line("a/b") == "Re-check: /verify/a/b"
+    assert templates.recheck_line("a/b", "") == "Re-check: /verify/a/b"
+    assert templates.alert(page(), None).splitlines()[-1] == \
+        "Re-check: /verify/sample-cloud-pricing/20261127T080011Z"
 
 
 def test_public_url_from_config_goes_in_the_recheck_link(home):
     config.set_value("public_url", "https://host.test")
-    assert templates.recheck_line("a/b") == "Re-check: https://host.test/verify/a/b"
+    assert templates.alert(page(), None).splitlines()[-1] == \
+        "Re-check: https://host.test/verify/sample-cloud-pricing/20261127T080011Z"
+    assert templates.fix_card(package(), "", None).splitlines()[-1] == \
+        "Re-check: https://host.test/verify/sample-dates/20261127T091207Z"
+    assert templates.summary("2026-11-27", [page("REVIEW")], []).splitlines()[-1] == \
+        "Re-check: https://host.test/verify/sample-cloud-pricing/20261127T080011Z"
 
 
 @pytest.mark.parametrize("bad", ["http://host.test", "https://host.test/"])
@@ -131,3 +138,17 @@ def test_bad_public_url_fails_on_set_and_on_load(home, bad):
     config.path().write_text(f'public_url = "{bad}"\n')
     with pytest.raises(ValueError, match="public_url must start with https://"):
         config.load()
+
+
+@pytest.mark.parametrize("bad", ["0", "false"])
+def test_non_string_public_url_fails_on_load(home, bad):
+    config.path().write_text(f"public_url = {bad}\n")
+    with pytest.raises(ValueError, match="public_url must start with https://"):
+        config.load()
+
+
+@pytest.mark.parametrize("order", [text.ALERT_ORDER, text.UNKNOWN_ORDER, text.FIX_CARD_ORDER])
+def test_each_design_order_ends_with_the_fixed_tail(order):
+    # _lay_out never cuts these lines; a design order that moves them must fail here.
+    assert order[-len(templates.FIXED):] == templates.FIXED
+    assert not set(order[:-len(templates.FIXED)]) & set(templates.FIXED)

@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from pagelog.core import config
+from pagelog.core import interfaces as I
 from pagelog.design.text import (ALERT_ORDER, BUTTONS, EMPTY, FIX_CARD, FIX_CARD_ORDER, MESSAGE,
                                  REPLY, UNKNOWN_ORDER, cost_name)
 
@@ -69,8 +69,13 @@ def hash_line(prefix: str | None) -> str:
     return MESSAGE["hash"].format(prefix=prefix) if prefix else MESSAGE["no_hash"]
 
 
-def recheck_line(receipt_id: str | None) -> str:
-    return MESSAGE["recheck"].format(public_url=config.load().public_url, receipt_id=receipt_id)
+def recheck_line(receipt_id: str | None, public_url: str) -> str:
+    return MESSAGE["recheck"].format(public_url=public_url, receipt_id=receipt_id)
+
+
+def _public_url() -> str:
+    """Read once per message from the loaded config (Q-08b-3)."""
+    return I.config_load().public_url
 
 
 def _lay_out(order: tuple[str, ...], lines: dict[str, str | None]) -> str:
@@ -87,7 +92,7 @@ def alert(r: dict[str, Any], prefix: str | None) -> str:
         "page": MESSAGE["page"].format(page=trim(r["page"], 300)) if r.get("page") else None,
         "hash": hash_line(prefix),
         "cost": cost_line(r.get("cost")),
-        "recheck": recheck_line(r.get("id")),
+        "recheck": recheck_line(r.get("id"), _public_url()),
     }
     rule = trim(r.get("rule") or EMPTY["rule"], 500)
     if unknown:
@@ -118,7 +123,7 @@ def fix_card(r: dict[str, Any], found: str, prefix: str | None) -> str:
                     if layers else f["refused"].format(count=len(refusals))),
         "hash": hash_line(prefix),
         "cost": cost_line(r.get("cost")),
-        "recheck": recheck_line(r.get("id")),
+        "recheck": recheck_line(r.get("id"), _public_url()),
     }
     return _lay_out(FIX_CARD_ORDER, lines)
 
@@ -148,6 +153,7 @@ def summary(day: str, reviews: list[dict[str, Any]], not_sent: list[dict[str, An
     """`reviews`: REVIEW receipts (or ledger lines when the receipt is not in the cache).
     `not_sent`: ledger lines of messages that did not go out.
     `failed`: the day's `check_failed` count; the line shows only when it is above 0."""
+    base = _public_url()
     lines = [f"Daily summary {day} (19:00 to 19:00 Lagos): {len(reviews)} REVIEW"]
     if failed:
         lines.append(f"checks failed: {failed}")
@@ -156,7 +162,7 @@ def summary(day: str, reviews: list[dict[str, Any]], not_sent: list[dict[str, An
         change = change_line(r.get("diff"))
         if change:
             lines.append(change)
-        lines.append(recheck_line(r.get("id")))
+        lines.append(recheck_line(r.get("id"), base))
     if not_sent:
         lines += ["", f"Messages not sent: {len(not_sent)}"]
         lines += [not_sent_row(x) for x in not_sent]

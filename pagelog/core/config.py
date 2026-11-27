@@ -30,9 +30,9 @@ def check_repo(repo: str) -> str:
     return repo
 
 
-def check_public_url(url: str) -> str:
+def check_public_url(url: object) -> str:
     """"" (relative Re-check links) or an https:// base URL with no trailing slash."""
-    if url and (not isinstance(url, str) or not url.startswith("https://") or url.endswith("/")):
+    if not isinstance(url, str) or (url and (not url.startswith("https://") or url.endswith("/"))):
         raise ValueError(f"public_url must start with https:// and have no trailing slash: {url!r}")
     return url
 
