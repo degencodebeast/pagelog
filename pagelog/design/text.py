@@ -117,9 +117,11 @@ PAGE = {
         ("What a hash proves.", "The copy you download matches the 16-hex hash prefix sent "
          "in its alert. Telegram's server timestamp on that alert shows when the hash "
          "existed."),
-        ("What a suspect release means.", "Four code rules flag a release: no matching tag, "
-         "a new dependency, a new install script, or a dropped trusted publisher. A flag "
-         "claims only what its rule found."),
+        ("What a suspect release means.", "Code rules flag a release that adds a dependency, "
+         "adds or changes an install script, drops its trusted publisher, has no matching "
+         "git tag, or changes its repository. A dropped repository field asks for a "
+         "review, never an alert alone. A removed version asks for a review, or an alert "
+         "when Pagelog had flagged that version. A flag claims only what its rule found."),
         ("", "Every cost names its vendor."),
         ("", "Replays are labelled."),
     ),
