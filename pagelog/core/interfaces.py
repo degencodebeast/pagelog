@@ -154,6 +154,7 @@ class Config:
     month_cap_usd: float = 3.00
     video_url: str = ""
     demo_repo: str = ""
+    public_url: str = ""
 
 
 @dataclass(frozen=True)
