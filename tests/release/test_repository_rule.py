@@ -755,3 +755,22 @@ def test_a_normal_repository_move_stays_full_level_whatever_the_takeover_level(m
     doc = _series_doc([("1.0.0", A), ("1.0.1", A), ("1.0.2", B)])
     out = rules.outcome(doc, [f"v1.0.{i}" for i in range(3)])
     assert out["fired"] == ["repository_changed"] and out["verdict"] == "ALERT" and out["bad"] == "1.0.2"
+
+
+def test_the_takeover_level_does_not_depend_on_the_evidence_text(monkeypatch):
+    """Q-13f-18 (c): `check` names the takeover flags in `soft_fires`; the text is not read."""
+    monkeypatch.setattr(rules, "TAKEOVER_LEVEL", "REVIEW")
+    real = rules._takeover
+
+    def reworded(doc, v):
+        out = real(doc, v)
+        for f in out:
+            f["evidence"] = ["something else entirely"]
+        return out
+    monkeypatch.setattr(rules, "_takeover", reworded)
+    doc = _series_doc([("1.0.0", A), ("1.0.1", A), ("1.0.2", B), ("1.0.3", B)])
+    out = rules.outcome(doc, [f"v1.0.{i}" for i in range(4)])
+    assert out["flags"][0]["evidence"] == ["something else entirely"] and out["verdict"] == "REVIEW"
+    soft: set[int] = set()
+    rules.check(doc, [], None, None, soft)
+    assert soft == {0}

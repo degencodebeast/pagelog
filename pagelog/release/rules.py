@@ -25,18 +25,10 @@ RULES = ("no_matching_tag", "new_dependency", "new_install_script", "trusted_pub
          "repository_changed", "repository_dropped", "version_removed")
 SOFT = ("version_removed", "repository_dropped")   # REVIEW only, never ALERT by themselves
 # Q-13f-18, a builder question (TC71): the level of a first check whose base already moved the
-# repository (a `repository_changed` flag with the evidence of `_takeover`): "ALERT" or "REVIEW".
-# This is the one place to change it. Only that flag is soft at REVIEW, never a normal one.
+# repository (a `repository_changed` flag built by `_takeover`): "ALERT" or "REVIEW". This is the
+# one place to change it. `check` names the takeover flags in its `soft_fires` set (indexes into
+# the flags it returns); only they are soft at REVIEW, never a normal repository_changed.
 TAKEOVER_LEVEL = "ALERT"
-_TAKEOVER_MARK = ", before the first check; "
-
-
-def _is_takeover(f: dict[str, Any]) -> bool:
-    return f["rule"] == "repository_changed" and _TAKEOVER_MARK in f["evidence"][0]
-
-
-def _soft(f: dict[str, Any]) -> bool:
-    return f["rule"] in SOFT or (TAKEOVER_LEVEL == "REVIEW" and _is_takeover(f))
 # Q-13f-3, default (b): a version flagged only by these rules is not added to `flagged`, so it can
 # be the walk base and the good pin target. Option (a) (it is flagged) is: `DROP_ALONE = ()`.
 DROP_ALONE = ("repository_dropped",)
@@ -350,15 +342,21 @@ def _state(last: Any) -> dict[str, Any] | None:
 
 
 def check(doc: dict[str, Any], tags: list[str],
-          last: dict[str, Any] | None = None, watch: str | None = None) -> list[dict[str, Any]]:
+          last: dict[str, Any] | None = None, watch: str | None = None,
+          soft_fires: set[int] | None = None) -> list[dict[str, Any]]:
     """The flags of one check. `last` is the state of the last live check:
     {"target", "versions", "flagged"}; None (or no `versions`, or a malformed state) means no
-    state."""
+    state. `soft_fires`, if given, is filled with the indexes of the takeover flags."""
     last = _state(last)
     v = target(doc)
     seen = last.get("versions") if isinstance(last, dict) else None
     if not isinstance(seen, list):
-        return (flags_for(doc, v, tags, watch=watch) + _takeover(doc, v)) if v else []
+        if not v:
+            return []
+        out, tk = flags_for(doc, v, tags, watch=watch), _takeover(doc, v)
+        if soft_fires is not None:
+            soft_fires.update(range(len(out), len(out) + len(tk)))
+        return out + tk
     name = doc.get("name") if isinstance(doc.get("name"), str) else ""
     flagged = set(last.get("flagged") or [])
     gone = [{"rule": "version_removed", "package": name, "version": x, "previous": None,
@@ -517,8 +515,9 @@ def outcome(doc: dict[str, Any], tags: list[str],
     as UNKNOWN "fix not prepared"). `seen`: nothing new, nothing gone, and the same target and
     rules as the pointer (`state_rules`). `stopped`: the UNKNOWN text, or None."""
     last = _state(last)
+    soft_fires: set[int] = set()
     try:
-        flags, stopped = check(doc, tags, last, watch), None
+        flags, stopped = check(doc, tags, last, watch, soft_fires), None
     except TooManyReleases as e:
         flags, stopped = [], str(e)
     gone = [f["version"] for f in flags if f["rule"] == "version_removed"]
@@ -531,7 +530,8 @@ def outcome(doc: dict[str, Any], tags: list[str],
             stopped += "; tag rule not run: no judged repository to read tags from"
     fired = sorted({f["rule"] for f in flags})
     suspects = [f["version"] for f in flags if f["rule"] not in ("version_removed",) + DROP_ALONE]
-    full = [f["version"] for f in flags if not _soft(f)]   # SOFT rules never give ALERT alone
+    full = [f["version"] for i, f in enumerate(flags)
+            if f["rule"] not in SOFT and not (TAKEOVER_LEVEL == "REVIEW" and i in soft_fires)]   # SOFT rules never give ALERT alone
     bad = max(full, key=semver_key) if full else None
     before = set((last or {}).get("flagged") or [])
     v = target(doc)
@@ -550,8 +550,8 @@ def outcome(doc: dict[str, Any], tags: list[str],
         else None
     pin_note = None
     if not isinstance((last or {}).get("versions"), list) and v:   # Q-13f-11: a first check
-        for f in flags:
-            if f["rule"] == "repository_changed" and not _is_takeover(f):
+        for i, f in enumerate(flags):
+            if f["rule"] == "repository_changed" and i not in soft_fires:
                 f["evidence"] = [f"repository differs between {f['previous']} and {f['version']}; "
                                  "Pagelog has not judged either one"]
         b = previous(doc, v)
