@@ -10,7 +10,7 @@ Pagelog runs on a Fly.io Sprite. When a page changes a price or a date, or a new
 
 ## Why a build is not enough
 
-In March 2026, axios 1.14.1 on npm carried a `postinstall` script that downloaded a remote access program. CI runs at Block's elasticgraph and at Backstage ran that version. Network monitoring found them, not the build. The payload then deleted its own `setup.js` and put back a clean `package.json`, so the installed package showed no trace of the script. Sources are in the claims table.
+On 31 March 2026, axios 1.14.1 on npm carried a `postinstall` script that downloaded a remote access program. CI runs at Block's elasticgraph and at Backstage ran that version. Network monitoring found them, not the build. Datadog Security Labs, in its vendor analysis, reports that the payload then deleted its own `setup.js` and put back a clean `package.json`, so the installed package showed no trace of the script. Sources are in the claims table.
 
 ## What it watches
 
@@ -33,15 +33,15 @@ These counts come only from receipts that exist. They are not a rate.
 
 - Pagelog runs on a Fly.io Sprite. Every connector call (Apify for page fetches, Telegram, GitHub, the model, Box for saved copies) goes through the Fly gateway at `https://api.sprites.dev/v1/gateway`. The gateway holds the connector logins. Pagelog sends no API key.
 - The Sprite's DNS policy file allows three hosts: `api.sprites.dev`, `api.osv.dev` and `registry.npmjs.org`. It denies every other domain. [TAKE: host row, only after the bypass test passes]
-- A cron job outside the Sprite calls `/cron`; we run it every 3 hours. A job runs at most once every 5 minutes.
+- A cron job outside the Sprite calls `/cron`; examples/cron-workflow.yml runs it every 3 hours. A job runs at most once every 5 minutes.
 - Two spend caps stop paid calls. The code defaults are USD 0.10 a day (`day_cap_usd`) and USD 3.00 a month (`month_cap_usd`). This deployment sets [TAKE: deployed caps from the live config, USD 0.20 a day and USD 4.50 a month]. When the day cap is spent, checks pause until the next day.
 - The release agent has six read tools and no write, merge or Box tool. Its tool call limit is six.
 
 ## Why a Sprite
 
 - The Sprite holds no key. Pagelog sends no API key on a model call, and it stores a secret only as its SHA-256. The key and login scan never prints a matched value. Live scan: [TAKE: receipt link]
-- Pagelog records a gateway 403 refusal with its layer: our block list, our allow list or the connector list. A 403 with any other body is an unknown result. Live refusals: [TAKE: live 403 lines]
-- The release agent has no Box tool. The breach check tries a Box delete and a Box overwrite of a saved copy, records each refusal, and stops if one passes. Live result: [TAKE: breach-check receipt link]
+- Pagelog records a gateway 403 refusal with its layer: our block list, our allow list or the connector list. A 403 with any other body is an unknown result. Live 403 lines: [TAKE: live 403 lines]
+- The agent has no delete tool, and the Box allow list has no delete or overwrite path. Pagelog's own Box calls are a folder list, a folder create and a file upload, and an upload to a name that exists stops with no overwrite.
 - Anyone can re-check a verdict at `/verify` for free. One edited byte in a copy gives MISMATCH. Receipt: [TAKE: receipt link]
 
 ## Connector rights
@@ -69,9 +69,7 @@ Each new watched repository needs its `/tags` path on the allow list. Until then
 
 ## Keys and logins
 
-The key and login scan reports counts and pattern names only, never a matched value. The live key scan found no key pattern. Receipt: [TAKE: receipt link]
-
-[TAKE: live key scan counts]
+The key and login scan reports counts and pattern names only, never a matched value. It runs once in each check that includes a page watch, and every receipt of that check holds its counts. The key scan on each check found no key pattern. Files with login-file names exist in the Sprite's base image; each receipt counts them by name, for example `login:bashrc`. Receipt: [TAKE: receipt link]
 
 ## Failures and their controls
 
@@ -128,15 +126,16 @@ The key and login scan reports counts and pattern names only, never a matched va
 | Pagelog watches pages and npm packages: a watch kind is page or npm. | file: pagelog/core/config.py |
 | It holds no keys: the scan never prints a value it scans in the environment. | test: tests/scan/test_scan.py::test_env_values_scanned_never_printed |
 | It holds no keys: the scan never prints a matched value. | test: tests/scan/test_scan.py::test_no_value_leaks |
-| It holds no keys: the live key scan found no key pattern. | [TAKE: receipt link] |
-| It cannot erase its own records. | [TAKE: breach-check receipt, Box delete refused 403] |
+| It holds no keys: the key scan on each check found no key pattern. | [TAKE: receipt] |
+| It cannot erase its own records: the agent has no delete tool. | test: tests/release/test_agent.py::test_six_read_tools_and_no_merge_box_or_write_tool |
+| It cannot erase its own records: the Box allow list has no delete or overwrite path. | [TAKE: connector list] |
 | Anyone can re-check its verdicts: untouched files give PASS. | test: tests/verify/test_recheck.py::test_pass_on_untouched_files |
 | Anyone can re-check its verdicts: one edited byte gives MISMATCH. | test: tests/verify/test_recheck.py::test_mismatch_after_one_edited_byte |
 | Anyone can re-check its verdicts: `/verify` passes on a real loop receipt with no paid call. | test: tests/service/test_service_pages.py::test_verify_pass_on_a_real_loop_receipt_with_no_paid_call |
 | Anyone can re-check its verdicts: a live receipt re-checks PASS at `/verify`. | [TAKE: receipt link] |
 | Pagelog sends no API key on a model call. | test: tests/release/test_agent.py::test_model_calls_go_through_the_gateway_with_no_key |
 | Every connector call goes through `https://api.sprites.dev/v1/gateway`. | file: pagelog/core/gateway.py |
-| The gateway holds the connector logins. | [TAKE: Sprites docs link] |
+| The gateway holds the connector logins. | url: https://docs.fly.io/sprites/concepts/connectors |
 | A secret is stored only as its SHA-256; a plain secret is refused. | test: tests/core/test_cli.py::test_secrets_set_rejects_plain_secret |
 | Pagelog opens a pin PR only for an approved card. | test: tests/release/test_open_pr.py::test_approved_card_opens_the_pin_pr |
 | A pending card opens no pin PR. | test: tests/release/test_open_pr.py::test_a_card_that_is_not_approved_opens_nothing[pending] |
@@ -147,7 +146,8 @@ The key and login scan reports counts and pattern names only, never a matched va
 | The PR base branch is `main`, and Pagelog has no merge call. | file: pagelog/release/pr.py |
 | CI runs at Block's elasticgraph ran axios 1.14.1, found by network monitoring. | url: https://github.com/block/elasticgraph/issues/1103 |
 | A CI run at Backstage ran axios 1.14.1, found by network monitoring. | url: https://github.com/backstage/backstage/issues/33693 |
-| In March 2026, axios 1.14.1 on npm was published as malware. | url: https://github.com/advisories/GHSA-fw8c-xr5c-95f9 |
+| On 31 March 2026, axios 1.14.1 on npm was published as malware. | url: https://github.com/advisories/GHSA-fw8c-xr5c-95f9 |
+| On 31 March 2026, axios 1.14.1 on npm was published as malware. | url: https://github.com/axios/axios/issues/10636 |
 | The axios 1.14.1 `postinstall` script ran `setup.js`, which downloaded a remote access program. | url: https://securitylabs.datadoghq.com/articles/axios-npm-supply-chain-compromise/ |
 | The axios 1.14.1 `postinstall` script ran `setup.js`, which downloaded a remote access program. | url: https://github.com/advisories/GHSA-fw8c-xr5c-95f9 |
 | The axios payload deleted `setup.js` and left a clean `package.json`. | url: https://securitylabs.datadoghq.com/articles/axios-npm-supply-chain-compromise/ |
@@ -166,7 +166,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 | A removed version gives a review, or an alert when Pagelog had flagged it. | test: tests/design/test_claim_rules.py::test_claim_names_every_level_version_removed_can_return |
 | The DNS policy file allows three hosts and denies every other domain. | test: tests/deploy/test_dns_policy.py::test_policy_allows_three_hosts_and_denies_the_rest |
 | The Sprite can reach only those three hosts. | [TAKE: bypass test result] |
-| A cron job outside the Sprite calls `/cron`; we run it every 3 hours. | [TAKE: cron workflow line] |
+| A cron job outside the Sprite calls `/cron`; examples/cron-workflow.yml runs it every 3 hours. | file: examples/cron-workflow.yml |
 | A job runs at most once every 5 minutes. | test: tests/service/test_service_cron.py::test_one_call_per_job_per_5_minutes |
 | The code default caps are USD 0.10 a day and USD 3.00 a month. | file: pagelog/core/interfaces.py |
 | This deployment caps spend at USD 0.20 a day and USD 4.50 a month. | [TAKE: live config line] |
@@ -182,6 +182,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 | A takeover base is never judged and never pinned. | test: tests/release/test_repository_rule.py::test_a_takeover_base_is_not_judged_and_not_pinned |
 | The alert carries the hash prefix and the Re-check link, even with long text. | test: tests/alert/test_alert.py::test_long_free_text_never_cuts_hash_or_recheck |
 | A saved copy is written to Box and checked before the Sprite cache gets it. | file: pagelog/core/store.py |
+| Pagelog's Box calls are a folder list, a folder create and a file upload; a name that exists stops with no overwrite. | file: pagelog/core/store.py |
 | A re-check never calls the model. | test: tests/verify/test_recheck.py::test_never_calls_the_model |
 | The key and login scan never prints a matched value. | test: tests/scan/test_scan.py::test_no_value_leaks |
 | The Sprite holds no key. | [TAKE: receipt link] |
@@ -189,17 +190,15 @@ The key and login scan reports counts and pattern names only, never a matched va
 | A 403 refusal from our block list is recorded with its layer. | test: tests/core/test_gateway.py::test_403_body_maps_to_layer[our_block_list] |
 | A 403 refusal from the connector list is recorded with its layer. | test: tests/core/test_gateway.py::test_403_body_maps_to_layer[connector_list] |
 | A 403 with any other body is an unknown result. | test: tests/core/test_gateway.py::test_unknown_403_body_is_unknown |
-| The live gateway refuses paths outside the allow lists with 403. | [TAKE: live 403 lines] |
-| The breach check records the Box delete and overwrite refusals with their layers, and the copy stays unchanged. | test: tests/scan/test_breach.py::test_both_box_calls_get_403_with_their_layers_and_the_copy_is_unchanged |
-| The breach check stops and records an ALERT when a Box delete passes. | test: tests/scan/test_breach.py::test_a_passed_delete_stops_the_run_and_is_recorded |
-| The breach check stops and records an ALERT when a Box overwrite passes. | test: tests/scan/test_breach.py::test_a_passed_overwrite_stops_the_run_and_is_recorded |
-| The live gateway refuses a Box delete and a Box overwrite of a saved copy. | [TAKE: breach-check receipt link] |
+| The live gateway answers 403 for paths outside the allow lists. | [TAKE: live 403 lines] |
 | A re-check of untouched files gives PASS. | test: tests/verify/test_recheck.py::test_pass_on_untouched_files |
 | A re-check after one edited byte gives MISMATCH. | test: tests/verify/test_recheck.py::test_mismatch_after_one_edited_byte |
 | `/verify` passes on a real loop receipt with no paid call. | test: tests/service/test_service_pages.py::test_verify_pass_on_a_real_loop_receipt_with_no_paid_call |
 | A live receipt re-checks PASS at `/verify`. | [TAKE: receipt link] |
-| The live key scan found no key pattern. | [TAKE: receipt link] |
-| The live key scan counts. | [TAKE: live key scan counts] |
+| The key scan runs once per check and its counts go into every receipt of that check. | test: tests/watch/test_scan_call.py::test_scan_call_once_per_run_and_counts_in_every_receipt |
+| A check of npm watches only runs no key scan. | test: tests/watch/test_scan_call.py::test_no_scan_when_every_selected_watch_is_npm |
+| The scan counts each login-file name it finds. | test: tests/scan/test_scan.py::test_login_presence |
+| The key scan on each check found no key pattern, and files with login-file names exist in the Sprite's base image. | [TAKE: receipt] |
 | A repository move is read back at most 20 stable releases. | file: pagelog/release/rules.py |
 | A page run that is still empty after 4 dataset reads gives UNKNOWN. | test: tests/watch/test_slow_render.py::test_empty_after_4_reads_is_unknown_with_ids |
 | npm hooks were sunset in July 2024. | url: https://github.blog/changelog/2024-07-16-sunset-notice-npm-hooks-api-endpoints/ |
