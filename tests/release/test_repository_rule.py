@@ -194,6 +194,8 @@ def test_github_owner_and_repo_ignore_case():
 
 A = "github:example-owner/pagelog-test-package"
 B = "github:attacker1/pkg"
+HINT = ("If the project announced this move (check its old repository or release notes): "
+        "pagelog watch accept-repo pagelog-test-package attacker1/pkg")
 ALLTAGS = [f"v1.0.{i}" for i in range(4)]
 
 
@@ -231,7 +233,8 @@ def test_a_none_none_b_reviews_then_nothing_then_changed_against_a(switch):
     assert got[0][:2] == ("REVIEW", ["repository_dropped"])
     assert got[1][:2] == (("IGNORED", []) if switch else ("REVIEW", ["repository_dropped"]))
     assert got[2][:2] == ("ALERT", ["repository_changed"])
-    assert got[2][2] == [["repository attacker1/pkg differs from example-owner/pagelog-test-package at 1.0.0"]]
+    assert got[2][2] == [["repository attacker1/pkg differs from example-owner/pagelog-test-package at 1.0.0",
+                          HINT]]
 
 
 @pytest.mark.parametrize("switch", [(), ("repository_dropped",)], ids=["a", "b"], indirect=True)
@@ -245,8 +248,9 @@ def test_a_b_b_fires_on_both_b_versions_each_against_a_and_the_repeat_says_still
     state = {"target": "1.0.0", "versions": ["1.0.0"], "flagged": [], "judged": ["1.0.0"]}
     flags = [f for f in rules.check(_series(A, B, B), ALLTAGS, state) if f["rule"] == "repository_changed"]
     assert [(f["version"], f["evidence"]) for f in flags] == [
-        ("1.0.1", ["repository attacker1/pkg differs from example-owner/pagelog-test-package at 1.0.0"]),
-        ("1.0.2", ["repository still attacker1/pkg, first changed in 1.0.1"])]
+        ("1.0.1", ["repository attacker1/pkg differs from example-owner/pagelog-test-package at 1.0.0",
+                   HINT]),
+        ("1.0.2", ["repository still attacker1/pkg, first changed in 1.0.1", HINT])]
 
 
 def test_the_same_repository_in_other_spellings_does_not_fire():
@@ -292,7 +296,7 @@ def test_the_reference_equals_the_slow_scan_and_check_uses_it_on_random_historie
             continue
         ref, b = _slow_reference(doc, state), rules.walk_base(doc, state)
         want = [f for x in rules.new_versions(doc, state)
-                for f in rules.flags_for(doc, x, ALLTAGS, b, None, ref)]
+                for f in rules.flags_for(doc, x, ALLTAGS, b, None, ref, "")]
         assert rules.check(doc, ALLTAGS, state) == want
 
 
@@ -663,3 +667,38 @@ def test_a_takeover_base_is_not_judged_and_not_pinned():
     assert out["verdict"] == "ALERT" and out["good"] is None and out["pin_note"] == "no judged clean version to pin"
     ok = _series_doc([("1.0.0", A), ("1.0.1", A), ("1.0.2", A)])
     assert rules.pinnable_base(ok, tags[:3], "1.0.2") == "1.0.1"
+
+
+# ---------- Q-13f-8: `accepted_repository` is read, never written by 13f ----------
+
+def _abb(accepted):
+    state = {"target": "1.0.0", "versions": ["1.0.0"], "flagged": [], "judged": ["1.0.0"]}
+    if accepted is not None:
+        state["accepted_repository"] = accepted
+    return [(f["version"], f["evidence"][0]) for f in rules.check(_series(A, B, B), ALLTAGS, state)
+            if f["rule"] == "repository_changed"]
+
+
+def test_without_accepted_repository_the_second_b_fires_with_the_still_wording():
+    got = _abb(None)
+    assert got[1] == ("1.0.2", "repository still attacker1/pkg, first changed in 1.0.1")
+
+
+@pytest.mark.parametrize("accepted", ["github:attacker1/pkg", "attacker1/pkg", "https://github.com/Attacker1/pkg.git"])
+def test_the_accepted_repository_stops_repository_changed(accepted):
+    assert _abb(accepted) == []
+
+
+@pytest.mark.parametrize("accepted", ["github:someone/else", "", "   ", 7, ["attacker1/pkg"], {"a": 1}])
+def test_another_or_malformed_accepted_repository_still_fires(accepted):
+    assert [v for v, _ in _abb(accepted)] == ["1.0.1", "1.0.2"]
+
+
+def test_a_check_keeps_an_accepted_repository_in_the_state_it_writes(world, monkeypatch):
+    config.set_value("demo_repo", DEMO)
+    world.record = _series_doc([("1.0.0", A), ("1.0.1", A)])
+    world.tags = [f"v1.0.{i}" for i in range(4)]
+    _state({"target": "1.0.0", "rules": [], "versions": ["1.0.0"], "flagged": [], "judged": ["1.0.0"],
+            "accepted_repository": "attacker1/pkg"})
+    assert release.dispatch(W)["verdict"] == "IGNORED"
+    assert _saved(world)["accepted_repository"] == "attacker1/pkg"

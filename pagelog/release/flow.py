@@ -42,12 +42,15 @@ def _seen(watch: str) -> dict[str, Any] | None:
 
 
 def _mark_seen(watch: str, version: str, fired: list[str], versions: list[str],
-               flagged: list[str], judged: list[str]) -> None:
+               flagged: list[str], judged: list[str], accepted: Any = None) -> None:
     p = _seen_path(watch)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"target": version, "rules": fired, "versions": versions,
-                               "flagged": flagged, "judged": judged}))
+    state = {"target": version, "rules": fired, "versions": versions, "flagged": flagged,
+             "judged": judged}
+    if accepted is not None:   # only kept: `pagelog watch accept-repo` (13g) is what sets it
+        state["accepted_repository"] = accepted
+    tmp.write_text(json.dumps(state))
     tmp.replace(p)
 
 
@@ -141,8 +144,9 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
     def mark() -> None:
         if may_mark:
             judged = rules.judged_now(doc, last, tags or [])   # Q-13f-11: what this check compared and judged
-            _mark_seen(watch.slug, target, rules.state_rules(doc, tags or [], flagged, judged),
-                       rules.releases(doc), flagged, judged)
+            kept = (last or {}).get("accepted_repository")
+            _mark_seen(watch.slug, target, rules.state_rules(doc, tags or [], flagged, judged, kept),
+                       rules.releases(doc), flagged, judged, kept)
     evidence = [e for f in flags for e in f["evidence"]] + rules.notes(doc, tags)
     readme = doc.get("readme") or ((doc["versions"].get(target) or {}).get("readme") or "")
     readme = readme if isinstance(readme, str) else ""

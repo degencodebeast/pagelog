@@ -252,10 +252,12 @@ def tag_matches(name: str, version: str, tags: list[str]) -> bool:
 def flags_for(doc: dict[str, Any], version: str, tags: list[str],
               prev: str | None = None,
               first: dict[str, str] | None = None,
-              ref: tuple[str, dict[str, Any], dict[str, str]] | None = None) -> list[dict[str, Any]]:
+              ref: tuple[str, dict[str, Any], dict[str, str]] | None = None,
+              accepted: str | None = None) -> list[dict[str, Any]]:
     """Flags of `version` against `prev` (default: the release just below it). `first` maps a
     dependency to the flagged release that first added it, for the "still carries" line.
-    `ref` is `reference(doc, last)` (default: the base `prev`, with no state)."""
+    `ref` is `reference(doc, last)` (default: the base `prev`, with no state). `accepted` is the
+    `_key` of the state's `accepted_repository` ("" when unset; None with no state)."""
     name = doc.get("name") if isinstance(doc.get("name"), str) else ""
     new = doc["versions"][version]
     prev = prev or previous(doc, version)
@@ -288,13 +290,17 @@ def flags_for(doc: dict[str, Any], version: str, tags: list[str],
              [f"{prev} had a trusted publisher and provenance; {version} has neither"])
     rv, rm, firsts = ref or (prev, old, {})
     repo = repository_changed(old, new, rm)
+    if repo == "changed" and accepted and _key(new) == accepted:
+        repo = None   # the builder accepted this repository (Q-13f-8): it no longer fires
     if repo == "changed":
         far = _repo(rm) and _key(rm) != _key(new)   # differs from the reference, else from the base
         at, other = (rv, rm) if far else (prev, old)
         fv = firsts.get(_key(new), version)   # the first release after the reference with this URL
         flag("repository_changed", [
             f"repository still {_repo(new)}, first changed in {fv}" if fv != version and far else
-            f"repository {_repo(new)} differs from {_repo(other)} at {at}"])
+            f"repository {_repo(new)} differs from {_repo(other)} at {at}"]
+            + ([f"If the project announced this move (check its old repository or release notes): "
+                f"pagelog watch accept-repo {name} {_repo(new)}"] if accepted is not None else []))
     elif repo == "dropped":
         flag("repository_dropped", [f"repository dropped: {prev} named {_repo(old)}, "
                                     f"{version} names none"])
@@ -344,10 +350,12 @@ def check(doc: dict[str, Any], tags: list[str],
         for d in _deps(doc["versions"][fv]):
             first.setdefault(d, fv)
     ref = reference(doc, last)   # once for the walk
+    acc = last.get("accepted_repository")   # read only; a value that is not a string is ignored
+    accepted = _key({"repository": acc}) if isinstance(acc, str) and acc.strip() else ""
     if not new:
-        return (flags_for(doc, v, tags, _below(doc, last, v), first, ref) if v else []) + gone
+        return (flags_for(doc, v, tags, _below(doc, last, v), first, ref, accepted) if v else []) + gone
     b = walk_base(doc, last)
-    return [f for x in new for f in flags_for(doc, x, tags, b, first, ref)] + gone
+    return [f for x in new for f in flags_for(doc, x, tags, b, first, ref, accepted)] + gone
 
 
 def _below(doc: dict[str, Any], last: dict[str, Any], v: str) -> str | None:
@@ -528,13 +536,15 @@ def outcome(doc: dict[str, Any], tags: list[str],
 
 
 def state_rules(doc: dict[str, Any], tags: list[str], flagged: list[str],
-                judged: list[str] | None = None) -> list[str]:
+                judged: list[str] | None = None, accepted: Any = None) -> list[str]:
     """The rules the pointer keeps: what the next check with nothing new and nothing gone
     gives, so a check with a walk and one without share one key (one card per target)."""
     v = target(doc)
     state = {"target": v, "versions": releases(doc), "flagged": flagged}
     if judged is not None:
         state["judged"] = judged
+    if accepted is not None:
+        state["accepted_repository"] = accepted
     return sorted({f["rule"] for f in check(doc, tags, state)}) if v else []
 
 
