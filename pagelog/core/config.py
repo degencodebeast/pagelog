@@ -1,12 +1,13 @@
 """Private config file <home>/config.toml (outside the repo).
 
-Top level keys: chat_id, day_cap_usd, month_cap_usd, video_url.
+Top level keys: chat_id, day_cap_usd, month_cap_usd, video_url, demo_repo.
 Watches are `[[watch]]` tables. Set one field with `watch.<slug>.<field>`.
 """
 from __future__ import annotations
 
 import math
 import os
+import re
 import tomllib
 from dataclasses import fields
 from typing import Any
@@ -16,9 +17,11 @@ import tomli_w
 from pagelog.core import home
 from pagelog.core.interfaces import Config, WatchConfig
 
-_TOP = {"chat_id": str, "video_url": str, "day_cap_usd": float, "month_cap_usd": float}
+_TOP = {"chat_id": str, "video_url": str, "day_cap_usd": float, "month_cap_usd": float,
+        "demo_repo": str}
 _WATCH = {f.name: f.type for f in fields(WatchConfig)}
 _INT = {"render_wait_ms"}
+_REPO = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
 
 
 def path():
@@ -54,6 +57,8 @@ def set_value(key: str, value: str) -> None:
     parts = key.split(".")
     if len(parts) == 1 and key in _TOP:
         raw[key] = _TOP[key](value)
+        if key == "demo_repo" and not _REPO.fullmatch(value):
+            raise ValueError("demo_repo must look like owner/name (letters, digits, . _ -)")
         if _TOP[key] is float and not (math.isfinite(raw[key]) and raw[key] >= 0):
             raise ValueError(f"{key} must be a finite number, 0 or more")
     elif len(parts) == 3 and parts[0] == "watch" and parts[2] in _WATCH:
