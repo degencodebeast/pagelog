@@ -68,6 +68,7 @@ class World:
         self.alerts: list[dict[str, Any]] = []
         self.confirmed: list[str] = []
         self.pulls: list[dict[str, Any]] = []
+        self.telegram: list[dict[str, Any]] = []
         self._runs: dict[str, tuple[str, str]] = {}
         monkeypatch.setenv("PAGELOG_HOME", str(home))
         monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T09:40:00Z")
@@ -113,6 +114,10 @@ class World:
             if not self.script:
                 return httpx.Response(500, text="no scripted reply")
             return httpx.Response(200, json=self.script.pop(0))
+        if "/gateway/custom_api/" in path:  # Telegram Bot API, recorded reply shape
+            self.telegram.append(json.loads(req.content))
+            return httpx.Response(200, json={"ok": True, "result": {
+                "message_id": 900 + len(self.telegram), "date": 1795859100}})
         if "/gateway/apify/" in path:
             return self.apify(req)
         if "/gateway/github/" in path:

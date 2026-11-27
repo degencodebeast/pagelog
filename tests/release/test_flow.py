@@ -144,3 +144,23 @@ def test_fix_card_not_built_still_writes_the_receipt(world, monkeypatch):
     r = replay(world)
     assert r["verdict"] == "ALERT" and r["alert"] is None and r["package"]["card_id"] is None
     assert saved(r)["id"] == r["id"]
+
+
+def test_real_alert_fix_card_through_a_recorded_telegram_transport(world, monkeypatch):
+    """Ticket 08's fix_card (through interfaces), with Telegram played by the fake transport."""
+    from pagelog import alert
+    from pagelog.core import config, interfaces
+    config.set_value("chat_id", "TEST-CHAT-ID-0000")
+    monkeypatch.setattr(interfaces, "alert_fix_card", alert.fix_card)
+    r = replay(world)
+    assert len(world.telegram) == 1
+    sent = world.telegram[0]
+    assert sent["text"].startswith("Replay of a saved record")
+    assert sent["link_preview_options"] == {"is_disabled": True}
+    cid = r["package"]["card_id"]
+    assert sent["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == f"approve:{cid}"
+    assert r["alert"] == {"message_id": 901, "date": 1795859100,
+                          "prefix": r["hashes"]["file_sha256"]["value"][:16], "prefix_of": "file_sha256"}
+    assert cards.get(cid).receipt_id == r["id"]
+    assert saved(r)["alert"]["message_id"] == 901
+    assert "malicious" not in sent["text"].lower()
