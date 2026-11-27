@@ -303,3 +303,38 @@ def test_accept_repo_on_a_watch_with_no_state_does_not_silence_an_install_script
     before = tells()
     release.dispatch(w)
     assert without >= 1 and tells() - before == without
+
+
+# ---------- Q-13g-13 ----------
+
+def test_approve_refuses_a_version_only_a_soft_rule_flags():
+    """1.0.1 drops the repository field: repository_dropped is soft (a review, never an alert)."""
+    _save(_doc(("1.0.0", A), ("1.0.1", None)))
+    with pytest.raises(ValueError, match="flagged"):
+        approve.approve("w", "1.0.1")
+    assert not flow._seen_path("w").exists() and _events("watch_approve") == []
+    approve.approve("w", "1.0.0")
+    assert _state()["flagged"] == []   # soft-only versions stay out of `flagged`: they stay quiet
+
+
+def _two_version_state(**extra):
+    _save(_doc(("1.0.0", A), ("1.0.1", A)))
+    flow._seen_path("w").parent.mkdir(parents=True, exist_ok=True)
+    flow._seen_path("w").write_text(json.dumps({"target": "1.0.1", "rules": [], "versions": ["1.0.0", "1.0.1"],
+                                                "flagged": [], "judged": [], **extra}))
+
+
+def test_a_check_that_read_before_an_approve_keeps_the_approved_version():
+    _two_version_state()
+    approve.approve("w", "1.0.0")   # between the check's read and its write
+    flow._mark_seen("w", "1.0.1", [], ["1.0.0", "1.0.1"], [], ["1.0.1"])   # the check's own list
+    assert _state()["judged"] == ["1.0.0", "1.0.1"]
+
+
+def test_a_check_that_read_before_an_accept_repo_keeps_the_accepted_repository():
+    _two_version_state()
+    approve.accept_repo("w", "real/pkg")
+    flow._mark_seen("w", "1.0.1", [], ["1.0.0", "1.0.1"], [], ["1.0.1"])           # read before: none
+    assert _state()["accepted_repository"] == "real/pkg"
+    flow._mark_seen("w", "1.0.1", [], ["1.0.0", "1.0.1"], [], ["1.0.1"], "old/one")  # an older value
+    assert _state()["accepted_repository"] == "real/pkg"   # the stored value wins

@@ -58,16 +58,19 @@ def _latest_package(watch: str) -> dict[str, Any]:
     return {}
 
 
-def _flagged(watch: str, doc: dict[str, Any]) -> tuple[set[str], set[str]]:
-    """(every version the rules flag, the ones flagged for a reason other than the repository).
+def _flagged(watch: str, doc: dict[str, Any]) -> tuple[set[str], set[str], set[str]]:
+    """(the versions the check flags, the ones flagged for a reason other than the repository,
+    the ones any rule flags, soft rules too: approve refuses these).
     The rules run on the saved copy with the tags of the latest package receipt (none if it has
     none), plus the receipt's `bad` (Q-13g-7)."""
     pkg = _latest_package(watch)
     tags = pkg.get("tags") if isinstance(pkg.get("tags"), list) else []
     every: set[str] = set()
     other: set[str] = set()
+    anyflag: set[str] = set()
     for x in rules.releases(doc):
         for f in rules.flags_for(doc, x, tags, rules.previous(doc, x)):
+            anyflag.add(x)
             if f["rule"] in rules.SOFT:
                 continue
             every.add(x)
@@ -76,11 +79,13 @@ def _flagged(watch: str, doc: dict[str, Any]) -> tuple[set[str], set[str]]:
     v = rules.target(doc)
     if v:
         every |= set(rules.moved_versions(doc, v))
+    anyflag |= every
     bad = (pkg.get("package") or {}).get("bad")
     if isinstance(bad, str):
         every.add(bad)
         other.add(bad)
-    return every, other
+        anyflag.add(bad)
+    return every, other, anyflag
 
 
 def _state_for(watch: str, doc: dict[str, Any], for_accept: bool = False) -> dict[str, Any]:
@@ -91,7 +96,7 @@ def _state_for(watch: str, doc: dict[str, Any], for_accept: bool = False) -> dic
     raw = _raw(watch)
     if rules._state(raw):
         return dict(raw)
-    every, other = _flagged(watch, doc)
+    every, other, _ = _flagged(watch, doc)
     state: dict[str, Any] = {
         "target": rules.target(doc), "rules": [],
         "versions": [x for x in rules.releases(doc) if not (for_accept and x in other)],
@@ -121,7 +126,7 @@ def approve(watch: str, version: str) -> dict[str, Any]:
         if rules.semver_key(version) > rules.semver_key(top):
             raise ValueError(f"version {version!r} is above the last checked version; "
                              f"the highest you can approve is {top}; nothing written")
-        if version in _strings(raw.get("flagged")):
+        if version in _strings(raw.get("flagged")) or version in _flagged(watch, doc)[2]:
             raise ValueError(f"version {version!r} is flagged by Pagelog; nothing written")
         state = _state_for(watch, doc)
         if version in state["flagged"]:

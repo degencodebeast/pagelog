@@ -52,6 +52,17 @@ def _mark_seen(watch: str, version: str, fired: list[str], versions: list[str],
     if accepted is not None:   # only kept: `pagelog watch accept-repo` (13g) is what sets it
         state["accepted_repository"] = accepted
     with ledger._locked():   # the lock of `approve`: a read-modify-write there is not lost (Q-13g-10)
+        try:   # Q-13g-13: what `approve` and `accept-repo` wrote since this check read the state stays
+            stored = json.loads(p.read_text())
+        except (FileNotFoundError, ValueError):
+            stored = None
+        if isinstance(stored, dict):
+            more = [x for x in (stored.get("judged") if isinstance(stored.get("judged"), list) else []) if isinstance(x, str) and x not in judged]
+            if more:
+                state["judged"] = sorted({*judged, *more}, key=lambda x: rules.semver_key(x) or (0,))
+            kept = stored.get("accepted_repository")
+            if isinstance(kept, str) and kept.strip():
+                state["accepted_repository"] = kept
         tmp.write_text(json.dumps(state))
         tmp.replace(p)
 
