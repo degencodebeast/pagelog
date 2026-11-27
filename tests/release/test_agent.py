@@ -156,9 +156,26 @@ def test_each_model_request_is_checked_against_the_hold(world):
     world.script = [tool_use("saved_record", {"package": "axios"}, i + 1) for i in range(6)]
     for m in world.script:
         m["usage"] = {"input_tokens": 30000, "output_tokens": 300}   # USD 0.00315 a turn
-    out = agent.investigate(FLAGS, CTX)
+    # A turn cannot report more input tokens than the request had bytes, so the first request
+    # must be big enough: many flags make a long prompt.
+    big = [{**FLAGS[0], "rule": f"{FLAGS[0]['rule']}_{i}"} for i in range(600)]
+    out = agent.investigate(big, CTX)
     assert out["cost_usd"] <= agent.CAP_USD and out["stopped_early"]
-    assert len(world.model_requests) == 3
+    assert len(world.model_requests) == 2
+    assert len(out["tool_calls"]) < agent.TOOL_CALL_LIMIT           # not the tool-call limit
+    assert out["found"].startswith("agent stopped at its cap")      # the budget pre-check stopped it
+
+
+def test_a_turn_with_more_input_tokens_than_bytes_sent_is_not_reported(world):
+    """The old impossible case: a 3 KB prompt cannot have 30000 input tokens a turn."""
+    world.script = [tool_use("saved_record", {"package": "axios"}, i + 1) for i in range(6)]
+    for m in world.script:
+        m["usage"] = {"input_tokens": 30000, "output_tokens": 300}
+    out = agent.investigate(FLAGS, CTX)
+    assert len(world.model_requests) == 1 and out["stopped_early"]
+    assert out["cost_usd"] <= agent.CAP_USD
+    settle = [e for e in ledger.read(clock.lagos_day()) if e["event"] == "settle"][-1]
+    assert settle["actual_usd"] == agent.CAP_USD
 
 
 def test_a_failed_release_page_is_never_fetched_again(world):

@@ -23,7 +23,7 @@ from anthropic import omit
 
 from pagelog.core import clock, ledger, store
 from pagelog.core import interfaces as I
-from pagelog.core.interfaces import BudgetExhausted, GatewayError, Refusal, Refused
+from pagelog.core.interfaces import BudgetExhausted, GatewayError, Refusal, Refused, Unknown
 from pagelog.release import rules, sources, urls
 
 MODEL = "claude-haiku-5-5"
@@ -34,6 +34,7 @@ TOOL_CALL_LIMIT = 6
 CAP_USD = 0.01                 # per investigation
 RESULT_TOKENS = 400            # allowance for one tool result in the next model turn
 RESULT_CHARS = 1500            # tools return short, code-extracted fields
+MIN_RUN_USD = sources.APIFY_USD   # no run unless the hold left pays the whole run hold
 TOOL_USD = {"npm_record": sources.APIFY_USD, "release_page": sources.APIFY_USD}
 TOOLS = ("npm_record", "github_tags", "advisory", "release_page", "repos_using", "saved_record")
 INSTRUCTIONS = [
@@ -72,26 +73,44 @@ class Run:
     tokens_out: int = 0
     last_turn_tokens: int = 0
     model_calls: int = 0
+    usage_bad: bool = False        # a model turn reported a count that cannot be true
     stopped_early: bool = False
     release_page: str | None = None
     release_copy: str | None = None
 
     def model_usd(self) -> float:
+        if self.usage_bad:   # a turn was not reported: the investigation costs its full hold
+            return max(self.cap_usd - sum(i["usd"] for i in self.cost_items), 0.0)
         return self.tokens_in * IN_USD + self.tokens_out * OUT_USD
 
     def spent(self) -> float:
         return self.model_usd() + sum(i["usd"] for i in self.cost_items)
 
-    def note_usage(self, body: bytes) -> None:
-        try:
-            u = json.loads(body).get("usage") or {}
-        except (ValueError, AttributeError):
+    def note_usage(self, body: bytes, sent: bytes = b"", ok: bool = True) -> None:
+        """Count one model turn. A correct reply has no more output tokens than the request's own
+        `max_tokens` and no more input tokens than the request had bytes; any other count (a
+        negative, a float, a string, a bool, a huge int) makes the turn not reported. So does a
+        200 reply with no usable `usage` object. A reply that is not a 200 costs nothing."""
+        self.model_calls += 1
+        if not ok:
             return
-        i = sum(int(u.get(k) or 0) for k in
-                ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
-        o = int(u.get("output_tokens") or 0)
-        self.tokens_in, self.tokens_out, self.model_calls = self.tokens_in + i, self.tokens_out + o, \
-            self.model_calls + 1
+        try:
+            u = json.loads(body).get("usage")
+            max_out = json.loads(sent).get("max_tokens")
+        except (ValueError, AttributeError):
+            u = max_out = None
+        if not isinstance(max_out, int) or isinstance(max_out, bool) or max_out < 0:
+            max_out = MAX_TOKENS
+        cache = ("cache_creation_input_tokens", "cache_read_input_tokens")
+        got = None
+        if isinstance(u, dict) and "input_tokens" in u and "output_tokens" in u:
+            got = [I.valid_count(u["input_tokens"]), I.valid_count(u["output_tokens"]),
+                   *(0 if u.get(k) is None else I.valid_count(u.get(k)) for k in cache)]
+        if got is None or None in got or got[0] + got[2] + got[3] > len(sent) or got[1] > max_out:
+            self.usage_bad, self.last_turn_tokens = True, 0
+            return
+        i, o = got[0] + got[2] + got[3], got[1]
+        self.tokens_in, self.tokens_out = self.tokens_in + i, self.tokens_out + o
         self.last_turn_tokens = i + o
 
 
@@ -126,7 +145,8 @@ class GatewayTransport(httpx2.BaseTransport):
             run.stopped_early = True
             raise BudgetStop(f"model request {run.model_calls + 1} is past the limit of "
                              f"{MAX_MODEL_REQUESTS}")
-        if not budget_allows(run.spent(), 0.0, len(body) // 3 + 1, run.cap_usd):
+        # 1 token a byte: the most input tokens a reply may report (see note_usage)
+        if not budget_allows(run.spent(), 0.0, len(body) + 1, run.cap_usd):
             run.stopped_early = True
             raise BudgetStop(f"the next model request would pass the USD {run.cap_usd} cap")
         headers = {k: v for k, v in request.headers.items() if k.lower() not in _DROP_OUT}
@@ -135,7 +155,7 @@ class GatewayTransport(httpx2.BaseTransport):
         except Refused as e:
             self.run.refusals.append(refusal_dict(e.refusal))
             raise
-        self.run.note_usage(r.body)
+        self.run.note_usage(r.body, body, r.status == 200)
         out = {k: v for k, v in r.headers.items() if k.lower() not in _DROP_IN}
         return httpx2.Response(r.status, headers=out, content=r.body)
 
@@ -173,6 +193,15 @@ def make_tools(run: Run) -> list[Callable[..., str]]:
                 return f"not usable: {type(e).__name__}"
         return call
 
+    def run_cap() -> float:
+        """The cap of one Apify run inside this investigation: what the hold has left, at most the
+        usual 0.05. No gateway call when the hold cannot pay for the cheapest run."""
+        left = round(run.cap_usd - run.spent(), 8)
+        if left < MIN_RUN_USD:
+            raise Unknown(f"no Apify run: USD {max(left, 0)} is left of the hold, a run needs "
+                          f"USD {MIN_RUN_USD}")
+        return min(sources.MAX_CHARGE_USD, left)
+
     def _version(v: str) -> str:
         if not rules.semver_key(v):
             raise ValueError(f"not a version: {v!r}")
@@ -187,8 +216,12 @@ def make_tools(run: Run) -> list[Callable[..., str]]:
         """Read one version of an npm package from the registry (raw record). Returns its
         dependencies, install scripts, publisher, provenance and the start of its README."""
         url = f"https://registry.npmjs.org/{_package(package)}/{_version(version)}"
-        run.cost_items.append({"what": "apify npm_record", "usd": sources.APIFY_USD})
-        m = json.loads(sources.apify(url, "raw")["body"])
+        cap = run_cap()
+        cost: dict[str, Any] = {}
+        try:
+            m = json.loads(sources.apify(url, "raw", cost, cap)["body"])
+        finally:
+            run.cost_items.append({"what": "apify npm_record", "usd": sources.billed(cost)})
         readme = m.get("readme") or ""
         return {"version": m.get("version"), "dependencies": m.get("dependencies") or {},
                 "install_scripts": sorted(set(m.get("scripts") or {}) & set(rules.INSTALL_SCRIPTS)),
@@ -218,8 +251,12 @@ def make_tools(run: Run) -> list[Callable[..., str]]:
         allowed = urls.release_page_urls(run.doc or {})
         if not allowed:
             raise ValueError("no release page URL can be built from the package metadata")
-        run.cost_items.append({"what": "apify release_page", "usd": sources.APIFY_USD})
-        got = sources.apify(allowed[0], "markdown")
+        cap = run_cap()
+        cost: dict[str, Any] = {}
+        try:
+            got = sources.apify(allowed[0], "markdown", cost, cap)
+        finally:
+            run.cost_items.append({"what": "apify release_page", "usd": sources.billed(cost)})
         saved = store.save_copy(run.watch, run.stamp, "release_page",
                                 f"<!-- source: {allowed[0]} -->\n\n{got['body']}".encode())
         run.release_copy = saved.name
