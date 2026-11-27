@@ -40,6 +40,10 @@ def mask(text):
     """Hide gateway connection ids and chat ids before any text is saved."""
     text = re.sub(r"(/v1/gateway/[a-z_]+/)[A-Za-z0-9_-]+", r"\1<masked>", text)
     text = re.sub(r'("chat_id"\s*:\s*)("-?\d+"|-?\d+)', r'\1"<masked>"', text)
+    text = re.sub(r"(X-Pagelog-Cron:\s*)\S+", r"\1<masked>", text, flags=re.I)
+    key = os.environ.get("PAGELOG_CRON_KEY")
+    if key:
+        text = text.replace(key, "<masked>")
     return text
 
 
@@ -354,6 +358,26 @@ def cleanup(_args=None):
 
 # ---------- live mode (the builder starts it) ----------
 
+def live_cmd(prefix, slug):
+    """The prefix already ends in the pagelog runner (Q-04b-2); only the check args are added."""
+    return prefix + ["check", "--watch", slug]
+
+
+def live_check(prefix, slug, run=subprocess.run):
+    return run(live_cmd(prefix, slug), capture_output=True, text=True)
+
+
+def last_receipt(stdout, slug):
+    """`check --watch` prints a JSON list of receipts; take the last one of this watch (Q-04b-1)."""
+    try:
+        recs = json.loads(stdout)
+    except ValueError:
+        return {}
+    recs = [x for x in recs if isinstance(x, dict) and x.get("watch") == slug] \
+        if isinstance(recs, list) else []
+    return recs[-1] if recs else {}
+
+
 def live(args):
     if not (args.live and os.environ.get("PAGELOG_LIVE") == "1"):
         print("REFUSED: live mode makes paid calls and sends a real Telegram message.\n"
@@ -367,24 +391,19 @@ def live(args):
     slug, url = os.environ.get("PAGELOG_LIVE_SLUG"), os.environ.get("PAGELOG_LIVE_URL")
     crop = os.environ.get("PAGELOG_CROP")
     if not (prefix and slug and url and crop):
-        print("Set PAGELOG_LIVE_CMD (command prefix that runs on the Sprite), PAGELOG_LIVE_SLUG, "
-              "PAGELOG_LIVE_URL and PAGELOG_CROP (x,y,w,h of the chat area, names outside the box).\n"
+        print("Set PAGELOG_LIVE_CMD (a prefix that ends in the pagelog runner on the Sprite), "
+              "PAGELOG_LIVE_SLUG, PAGELOG_LIVE_URL and PAGELOG_CROP (x,y,w,h of the chat area, names outside the box).\n"
               "The slug must already have a baseline copy, or the first check is FIRST COPY and "
               "sends no alert. Run one check first, change the page, then run this.")
         return 2
-    r = subprocess.run(prefix + ["pagelog", "check", slug, url], capture_output=True, text=True)
+    r = live_check(prefix, slug)
     out = mask(r.stdout + r.stderr)
     with open(os.path.join(ev, "page-loop-live-log.txt"), "w") as fh:
         fh.write(out)
-    recs = []
-    for l in out.splitlines():
-        try:
-            recs.append(json.loads(l))
-        except ValueError:
-            pass
-    verdict = next((x.get("verdict") for x in recs if x.get("step") == "verdict"), None)
-    msg = next((x.get("telegram_message_id") for x in recs
-                if x.get("step") == "alert" and x.get("sent")), None)
+    rec = last_receipt(mask(r.stdout), slug)
+    verdict = rec.get("verdict")
+    msg = (rec.get("alert") or {}).get("message_id")
+    print(f"receipt {rec.get('id')}: cost total {(rec.get('cost') or {}).get('total')}")
     shot, cropped = os.path.join(ev, "telegram-full.png"), os.path.join(ev, "telegram-cropped.png")
     shot_ok = False
     try:
