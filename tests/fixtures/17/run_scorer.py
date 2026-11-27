@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import tempfile
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -48,7 +50,8 @@ def _record(case: dict[str, Any], run: int, sc: dict[str, Any], verdict: dict[st
     usage = sc.get("usage") or {}
     return {"case": case["case"], "name": case["name"], "run": run, "score": sc["score"],
             "reason": sc["reason"], "requested_model": sc["requested_model"], "model": sc["model"],
-            "provider": sc["provider"], "prompt_tokens": usage.get("prompt_tokens"),
+            "provider": sc["provider"], "cost_reported": usage.get("cost"),
+            "prompt_tokens": usage.get("prompt_tokens"),
             "completion_tokens": usage.get("completion_tokens"), "cost_usd": sc["cost_usd"],
             "verdict": verdict["verdict"], "rule": verdict["rule"],
             "error": sc["error"], "refused": sc["refusal"] is not None,
@@ -63,19 +66,31 @@ def run_all(score_fn: Callable[[dict[str, Any]], dict[str, Any]], out_dir: Path,
     out_dir.mkdir(parents=True, exist_ok=True)
     records: list[dict[str, Any]] = []
     total = 0.0
+    worst = hold_usd  # estimate for the next call: the highest real cost seen, at least the hold
     for case in load_changes():
         for run in range(1, RUNS_PER_CASE + 1):
             path = out_dir / f"case{case['case']:02d}_run{run}.json"
-            if path.exists():
-                return records, f"stop: {path.name} exists (no repeat paid run)"
-            if total + hold_usd > ceiling + 1e-9:
+            claim = path.with_name(path.name + ".pending")
+            for f in (path, claim):
+                if f.exists():
+                    return records, f"stop: {f.name} exists (no repeat paid run; check it by hand)"
+            if total + worst > ceiling + 1e-9:
                 return records, f"stop: next call could pass the ceiling (spent {total:.6f})"
+            try:
+                claim.open("x").close()  # a crash after the paid call leaves this file
+            except FileExistsError:
+                return records, f"stop: {claim.name} exists (another run is paying)"
             sc = score_fn(case["change"])  # one call, never retried
-            if sc["cost_usd"]:
-                total += sc["cost_usd"]
+            cost = sc["cost_usd"]
+            if isinstance(cost, (int, float)) and math.isfinite(cost) and cost >= 0:
+                total += cost
+                worst = max(worst, cost)
+            else:
+                total += worst
             rec = _record(case, run, sc, verdict(case["change"], sc, rules.VERSION))
             path.write_text(json.dumps(rec, indent=2) + "\n")
             records.append(rec)
+            claim.unlink()
             if sc["score"] is None or sc["error"] or sc["refusal"]:
                 return records, f"stop: case {case['case']} run {run}: {sc['error'] or 'no score'}"
     return records, "done"
@@ -102,7 +117,7 @@ def self_test() -> None:
     def ok(change):
         return {**base, "score": 1, "reason": "fake"}
     keys = {"case", "name", "run", "score", "reason", "requested_model", "model", "provider",
-            "prompt_tokens", "completion_tokens", "cost_usd", "verdict", "rule", "error",
+            "cost_reported", "prompt_tokens", "completion_tokens", "cost_usd", "verdict", "rule", "error",
             "refused", "time_utc"}
     with tempfile.TemporaryDirectory() as d:
         recs, why = run_all(ok, Path(d), scoring.HOLD_USD)
@@ -129,12 +144,52 @@ def self_test() -> None:
         def dear(change):
             return {**base, "score": 1, "reason": "x", "cost_usd": 0.004}
         recs, why = run_all(dear, Path(d), scoring.HOLD_USD)
-        assert len(recs) == 3 and "ceiling" in why, (len(recs), why)
-    print("self-test: ok (record shape, 12 runs, no repeat, stop on error, refusal and ceiling)")
+        assert len(recs) == 2 and "ceiling" in why, (len(recs), why)
+        assert sum(r["cost_usd"] for r in recs) <= CEILING_USD
+        assert recs[0]["cost_reported"] == 0.0001 and not list(Path(d).glob("*.pending"))
+    with tempfile.TemporaryDirectory() as d:  # no cost reported: assumed hold, visible as null
+        def nocost(change):
+            return {**base, "score": 1, "reason": "x", "usage": None, "cost_usd": scoring.HOLD_USD}
+        recs, why = run_all(nocost, Path(d), scoring.HOLD_USD)
+        assert len(recs) == 10 and recs[0]["cost_reported"] is None
+        assert sum(r["cost_usd"] for r in recs) <= CEILING_USD
+    with tempfile.TemporaryDirectory() as d:  # a crash after the paid call leaves a claim
+        def crash(change):
+            raise RuntimeError("settle failed")
+        try:
+            run_all(crash, Path(d), scoring.HOLD_USD)
+            raise AssertionError("crash must propagate")
+        except RuntimeError:
+            pass
+        assert [p.name for p in Path(d).glob("*.pending")] == ["case05_run1.json.pending"]
+        calls = []
+
+        def count(change):
+            calls.append(1)
+            return ok(change)
+        recs, why = run_all(count, Path(d), scoring.HOLD_USD)
+        assert not calls and "pending" in why, (calls, why)
+    with tempfile.TemporaryDirectory() as d:  # two runners at once do not pay twice
+        calls = []
+        lock = threading.Lock()
+
+        def slow(change):
+            with lock:
+                calls.append(1)
+            return {**ok(change), "cost_usd": 0.0007}
+        ts = [threading.Thread(target=run_all, args=(slow, Path(d), scoring.HOLD_USD)) for _ in range(2)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        recs = [json.loads(p.read_text()) for p in Path(d).glob("*.json")]
+        assert len(calls) <= 12 and len(recs) == len(calls)
+        assert sum(r["cost_usd"] for r in recs) <= CEILING_USD
+    print("self-test: ok (record shape, 12 runs, no repeat, stop on error, refusal and ceiling, claim after crash, two runners)")
 
 
 def main(argv: list[str]) -> int:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(allow_abbrev=False)
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--live", action="store_true")
     g.add_argument("--dry-run", action="store_true")
