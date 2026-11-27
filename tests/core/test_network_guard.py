@@ -28,15 +28,15 @@ def test_connect_ex_and_create_connection_are_guarded():
     with pytest.raises(pytest.fail.Exception, match="network call in a test: example.com"):
         s.connect_ex(("example.com", 80))
     s.close()
-    with pytest.raises(pytest.fail.Exception, match="network call in a test: "):
-        socket.create_connection(("example.com", 80), timeout=1)
+    with pytest.raises(pytest.fail.Exception, match="network call in a test: 192.0.2.1"):
+        socket.create_connection(("192.0.2.1", 80), timeout=1)
 
 
 def test_http_client_is_guarded():
     import http.client
 
-    conn = http.client.HTTPConnection("example.com", 80, timeout=1)
-    with pytest.raises(pytest.fail.Exception, match="network call in a test: "):
+    conn = http.client.HTTPConnection("192.0.2.1", 80, timeout=1)
+    with pytest.raises(pytest.fail.Exception, match="network call in a test: 192.0.2.1"):
         conn.request("GET", "/")
     conn.close()
 
