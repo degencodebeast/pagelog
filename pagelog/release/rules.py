@@ -265,10 +265,24 @@ def flags_for(doc: dict[str, Any], version: str, tags: list[str],
     return out
 
 
+def _state(last: Any) -> dict[str, Any] | None:
+    """The state of the last check, or None (the no-state path) when it is malformed: not an
+    object, `versions` not a list of strings, or `flagged` not a list of strings."""
+    if not isinstance(last, dict):
+        return None
+    for key in ("versions", "flagged"):
+        got = last.get(key)
+        if key in last and not (isinstance(got, list) and all(isinstance(x, str) for x in got)):
+            return None
+    return last
+
+
 def check(doc: dict[str, Any], tags: list[str],
           last: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """The flags of one check. `last` is the state of the last live check:
-    {"target", "versions", "flagged"}; None (or no `versions`) means no state."""
+    {"target", "versions", "flagged"}; None (or no `versions`, or a malformed state) means no
+    state."""
+    last = _state(last)
     v = target(doc)
     seen = last.get("versions") if isinstance(last, dict) else None
     if not isinstance(seen, list):
@@ -308,6 +322,7 @@ def _below(doc: dict[str, Any], last: dict[str, Any], v: str) -> str | None:
 def no_clean_base(doc: dict[str, Any], last: dict[str, Any] | None) -> bool:
     """With state: the check needs an earlier version to compare with, and every candidate
     is flagged. The check then gives UNKNOWN "no clean earlier version to compare"."""
+    last = _state(last)
     if not isinstance((last or {}).get("versions"), list):
         return False
     if new_versions(doc, last):
@@ -329,6 +344,7 @@ def walk_base(doc: dict[str, Any], last: dict[str, Any]) -> str | None:
 
 def new_versions(doc: dict[str, Any], last: dict[str, Any] | None) -> list[str]:
     """Versions published since the last check, lowest first; [] with no state."""
+    last = _state(last)
     seen = last.get("versions") if isinstance(last, dict) else None
     return [x for x in releases(doc) if x not in seen] if isinstance(seen, list) else []
 
@@ -342,6 +358,7 @@ def tag_repo(doc: dict[str, Any], last: dict[str, Any] | None) -> str | None:
     if not b:
         return None
     from pagelog.release import urls
+    last = _state(last)
     state = isinstance((last or {}).get("versions"), list)
     ref = reference(doc, last) if state else None
     return urls.repo_of(ref[1] if ref else doc["versions"][b]) if ref or not state else None
@@ -349,6 +366,7 @@ def tag_repo(doc: dict[str, Any], last: dict[str, Any] | None) -> str | None:
 
 def base(doc: dict[str, Any], last: dict[str, Any] | None) -> str | None:
     """The version the check compares with (the tag rule reads its repository)."""
+    last = _state(last)
     v = target(doc)
     if not isinstance((last or {}).get("versions"), list):
         return previous(doc, v) if v else None
@@ -410,6 +428,7 @@ def outcome(doc: dict[str, Any], tags: list[str],
     re-check both use it. `verdict` is the verdict before the pin step ("ALERT" may still end
     as UNKNOWN "fix not prepared"). `seen`: nothing new, nothing gone, and the same target and
     rules as the pointer (`state_rules`). `stopped`: the UNKNOWN text, or None."""
+    last = _state(last)
     try:
         flags, stopped = check(doc, tags, last), None
     except TooManyReleases as e:

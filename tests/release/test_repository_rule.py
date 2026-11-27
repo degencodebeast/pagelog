@@ -411,3 +411,23 @@ def test_poison_two_checks_the_low_version_first_then_the_move_with_a_bad_depend
     assert "repository_changed" in r["package"]["rules_fired"]
     assert any("example-owner/pagelog-test-package" in c for c in _tag_calls(world))
     assert r["package"]["good"] != "0.0.1"
+
+
+# ---------- a malformed state is no state ----------
+
+@pytest.mark.parametrize("bad_state", [
+    {"target": "1.0.1", "versions": ["1.0.0", {"v": "1.0.1"}], "flagged": []},
+    {"target": "1.0.1", "versions": ["1.0.0", "1.0.1"], "flagged": [["1.0.1"]]},
+    {"target": "1.0.1", "versions": ["1.0.0", 7], "flagged": []},
+    {"target": "1.0.1", "versions": "1.0.0", "flagged": []},
+    {"target": "1.0.1", "versions": ["1.0.0", "1.0.1"], "flagged": "1.0.1"},
+    ["1.0.0"],
+])
+def test_a_malformed_state_takes_the_no_state_path(bad_state):
+    doc = _series(A, A, B)
+    want = rules.outcome(doc, ALLTAGS, None)
+    assert want["fired"] == ["repository_changed"]
+    assert rules.outcome(doc, ALLTAGS, bad_state) == want
+    assert rules.check(doc, ALLTAGS, bad_state) == rules.check(doc, ALLTAGS, None)
+    assert rules.base(doc, bad_state) == "1.0.1" and rules.new_versions(doc, bad_state) == []
+    assert rules.tag_repo(doc, bad_state) == rules.tag_repo(doc, None) == "example-owner/pagelog-test-package"
