@@ -78,6 +78,15 @@ class BudgetExhausted(Exception):
         self.resumes_on = resumes_on
 
 
+class TooManyReleases(ValueError):
+    """More releases since the last check than the walk takes: the check gives UNKNOWN.
+    str(error) is the receipt's rule text."""
+
+    def __init__(self, count: int, cap: int):
+        super().__init__(f"too many releases: {count} since the last check (at most {cap})")
+        self.count, self.cap = count, cap
+
+
 @dataclass(frozen=True)
 class SavedCopy:
     name: str            # <UTC>.copy.md, <UTC>.copy.json or <UTC>.release-page.md

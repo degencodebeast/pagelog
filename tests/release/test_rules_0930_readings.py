@@ -55,7 +55,17 @@ def test_walk_takes_prereleases_the_same_way():
     last = {"target": "1.14.1", "versions": rules.releases(axios()), "flagged": ["1.14.1"]}
     flags = rules.check(doc, AXIOS_TAGS + ["v1.15.0-beta.1"], last)
     assert {(f["version"], f["previous"], f["rule"]) for f in flags} >= {
-        ("1.15.0-beta.1", "1.14.1", "new_dependency")}
+        ("1.15.0-beta.1", "1.14.0", "new_dependency")}   # base: last unflagged (Q-13d-3 b)
+
+
+def test_walk_base_is_the_last_unflagged_version_so_a_repeated_dependency_fires():
+    doc = pkg()   # 1.0.1 was flagged at the last check for its new dependency `ms`
+    doc["versions"]["1.0.2"] = {**doc["versions"]["1.0.1"], "version": "1.0.2"}
+    last = {"target": "1.0.1", "versions": ["1.0.0", "1.0.1"], "flagged": ["1.0.1"]}
+    assert rules.walk_base(doc, last) == "1.0.0"
+    dep = [f for f in rules.check(doc, [], last) if f["rule"] == "new_dependency"]
+    assert [(f["version"], f["previous"], f["evidence"]) for f in dep] == [
+        ("1.0.2", "1.0.0", ["ms@2.1.3 is new since 1.0.0"])]
 
 
 def _many(n):
@@ -337,3 +347,31 @@ def test_a_too_many_releases_receipt_rechecks_as_pass(demo):
                              "flagged": []}))
     r = release.dispatch(w)
     assert r["verdict"] == "UNKNOWN" and _recheck(r)["result"] == "PASS"
+
+
+def _too_many_receipt(world):
+    world.record = json.loads(json.dumps(_many(21)))
+    w = WatchConfig(slug="pagelog-test-package", kind="npm", npm_package="pagelog-test-package")
+    p = flow._seen_path(w.slug)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"target": "1.0.1", "rules": [], "versions": ["1.0.0", "1.0.1"],
+                             "flagged": []}))
+    return release.dispatch(w)
+
+
+def test_too_many_releases_with_another_text_rechecks_as_mismatch(demo, monkeypatch):
+    r = _too_many_receipt(demo)
+
+    def other(*a):
+        raise interfaces.TooManyReleases(22, 20)
+    monkeypatch.setattr(interfaces, "release_suspect", other)
+    assert _recheck(r)["result"] == "MISMATCH"
+
+
+def test_a_plain_value_error_with_the_same_text_rechecks_as_mismatch(demo, monkeypatch):
+    r = _too_many_receipt(demo)
+
+    def plain(*a):
+        raise ValueError(r["rule"])
+    monkeypatch.setattr(interfaces, "release_suspect", plain)
+    assert _recheck(r)["result"] == "MISMATCH"

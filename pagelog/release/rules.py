@@ -18,6 +18,8 @@ import re
 import unicodedata
 from typing import Any
 
+from pagelog.core.interfaces import TooManyReleases
+
 RULES = ("no_matching_tag", "new_dependency", "new_install_script", "trusted_publisher_dropped",
          "repository_changed", "version_removed")
 INSTALL_SCRIPTS = ("preinstall", "install", "postinstall")
@@ -175,10 +177,6 @@ def flags_for(doc: dict[str, Any], version: str, tags: list[str],
     return out
 
 
-class TooManyReleases(ValueError):
-    """More than `MAX_WALK` versions since the last check: the check gives UNKNOWN."""
-
-
 def check(doc: dict[str, Any], tags: list[str],
           last: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """The flags of one check. `last` is the state of the last live check:
@@ -196,12 +194,22 @@ def check(doc: dict[str, Any], tags: list[str],
                             key=lambda x: semver_key(x) or (0,))]
     new = new_versions(doc, last)
     if len(new) > MAX_WALK:
-        raise TooManyReleases(f"too many releases: {len(new)} since the last check "
-                              f"(at most {MAX_WALK})")
+        raise TooManyReleases(len(new), MAX_WALK)
     if not new:
         return (flags_for(doc, v, tags) if v else []) + gone
-    b = last.get("target") if last.get("target") in doc["versions"] else None
+    b = walk_base(doc, last)
     return [f for x in new for f in flags_for(doc, x, tags, b)] + gone
+
+
+def walk_base(doc: dict[str, Any], last: dict[str, Any]) -> str | None:
+    """Q-13d-3, default (b): the last unflagged version seen (not above the last target) that
+    is still in the registry; None means each new version is compared with the one below it.
+    (a) "the last target, even if flagged" is:
+    `return last.get("target") if last.get("target") in doc["versions"] else None`."""
+    flagged, top = set(last.get("flagged") or []), semver_key(last.get("target"))
+    ok = [x for x in last.get("versions") or [] if x in doc["versions"] and x not in flagged
+          and semver_key(x) and (top is None or semver_key(x) <= top)]
+    return max(ok, key=semver_key) if ok else None
 
 
 def new_versions(doc: dict[str, Any], last: dict[str, Any] | None) -> list[str]:
@@ -211,10 +219,10 @@ def new_versions(doc: dict[str, Any], last: dict[str, Any] | None) -> list[str]:
 
 
 def base(doc: dict[str, Any], last: dict[str, Any] | None) -> str | None:
-    """The version the check compares with: the last version seen when the walk runs and it
-    is still in the registry, else the release just below the target."""
-    if new_versions(doc, last) and last.get("target") in doc["versions"]:
-        return last["target"]
+    """The version the check compares with: `walk_base` when the walk runs and finds one,
+    else the release just below the target."""
+    if new_versions(doc, last) and walk_base(doc, last):
+        return walk_base(doc, last)
     v = target(doc)
     return previous(doc, v) if v else None
 

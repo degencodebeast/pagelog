@@ -107,9 +107,11 @@ def _package(copy: bytes, rcpt: Receipt) -> dict[str, Any]:
     except NotImplementedError:
         return _out("RECORD ONLY", "suspect rules not built yet: the copy hash was checked, "
                     "the rules were not replayed", rcpt, recorded_not_rerun=True)
-    except ValueError as e:  # the rules stopped, e.g. "too many releases"
+    except I.TooManyReleases as e:  # a true "too many releases" receipt stops the same way
         if str(e) == rcpt.get("rule"):
             return _out("PASS", f"copy hash matches; the rules stop as the receipt says: {e}", rcpt)
+        return _out("MISMATCH", f"suspect rules stopped: {str(e)[:200]}", rcpt)
+    except ValueError as e:
         return _out("MISMATCH", f"suspect rules stopped: {str(e)[:200]}", rcpt)
     fired = sorted({f["rule"] for f in flags})
     saved = sorted((rcpt.get("package") or {}).get("rules_fired") or [])
