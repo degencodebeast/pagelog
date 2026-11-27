@@ -88,7 +88,7 @@ _NUMBER_TOKEN = re.compile(rf"\b(?:{_NUM}|(?:{_WORD})(?=[\s-]+{_UNIT_WORDS}\b))"
 
 
 # Q-07-5: a count followed by a period. It forces ALERT only with a plan name or a price on the
-# same line; otherwise it is a counter and is ignored.
+# same line. Otherwise it does not force; it is not exempt either, so the scorer sees it (Q-07e-6).
 _COUNT_PERIOD = re.compile(
     rf"{_NUM}\s*(?:[A-Za-z\u2019'-]+\s+){{0,3}}"
     r"(?:/\s*(?:mo|month|day)|per\s+(?:month|day|mo)|a\s+(?:month|day)|(?:/\s*)?(?:daily|monthly))\b", re.I)
@@ -103,9 +103,7 @@ def _period_counter(line: str) -> bool:
 
 
 def _is_counter_line(line: str) -> bool:
-    if _COUNTER.search(line) and not _NUMBER_TOKEN.search(_COUNTER.sub("", line)):
-        return True
-    return _period_counter(line)
+    return bool(_COUNTER.search(line)) and not _NUMBER_TOKEN.search(_COUNTER.sub("", line))
 
 
 def _is_exempt(line: str) -> bool:

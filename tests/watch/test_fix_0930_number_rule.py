@@ -1,5 +1,6 @@
 """Q-07-5 narrower B: a count followed by a period forces ALERT only with a plan name or a price
-on the same line. Otherwise it is an ignored counter. Real page text (plain GET, 2026-11-27)."""
+on the same line. Otherwise it does not force and goes to the scorer. Real page text (plain GET,
+2026-11-27)."""
 from pathlib import Path
 
 import pytest
@@ -30,17 +31,17 @@ def test_postmark_free_plan_limit_fires():
     assert c["forced"]
 
 
-def test_postmark_count_with_period_and_no_plan_or_price_is_an_ignored_counter():
+def test_postmark_count_with_period_and_no_plan_or_price_does_not_force_and_is_not_exempt():
     c = classify("postmarkapp.com_pricing.txt", "sending 300,000 emails per month",
                  "sending 400,000 emails per month")
-    assert not c["forced"] and c["exempt_only"]
+    assert not c["forced"] and not c["exempt_only"]
 
 
 def test_synthetic_live_counter_does_not_fire():
     # SYNTHETIC line, not real page text (see the fixtures README)
     c = classify("synthetic_counter.txt", "12,345 requests served per day",
                  "12,399 requests served per day")
-    assert not c["forced"] and c["exempt_only"]
+    assert not c["forced"] and not c["exempt_only"]   # it goes to the scorer, not to ALERT
 
 
 @pytest.mark.parametrize("line,other", [
@@ -62,10 +63,20 @@ def test_plan_name_or_price_on_the_same_line_forces(line, other):
     ("5,000 sends monthly", "6,000 sends monthly"),
     ("5,000 sends /month", "6,000 sends /month"),
 ])
-def test_count_and_period_alone_is_a_counter(line, other):
+def test_count_and_period_alone_does_not_force_and_is_not_exempt(line, other):
     d = text.diff(line, other)
     c = text.classify(d["removed"], d["added"])
-    assert not c["forced"] and c["exempt_only"]
+    assert not c["forced"] and not c["exempt_only"]
+
+
+def test_resend_plan_limit_on_its_own_line_reaches_the_scorer(world):
+    body = (FIX / "resend.com_pricing.txt").read_text()
+    world.page(body)
+    world.run_check()
+    world.page(body.replace("3,000 emails / mo", "4,000 emails / mo", 1))
+    world.score_result = 1
+    r = world.run_check()[0]
+    assert world.score_calls and r["verdict"] == "REVIEW" and not world.alerts
 
 
 def test_cloudflare_limit_with_the_plan_word_on_another_line_is_not_forced():
