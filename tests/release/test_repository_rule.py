@@ -10,7 +10,7 @@ from release_world import DEMO, REPLAY, TESTPKG, text
 from pagelog import release
 from pagelog.core import config, store
 from pagelog.core.interfaces import WatchConfig
-from pagelog.release import flow, rules
+from pagelog.release import flow, rules, urls
 from pagelog.verify import recheck
 
 
@@ -309,6 +309,9 @@ def test_two_checks_a_drop_then_a_new_url_fires_against_the_last_named_and_reads
     assert r2["package"]["rules_fired"] == ["repository_changed"]
     assert any("example-owner/pagelog-test-package" in c and "/tags" in c for c in world.calls)
     ev = r2["package"]["evidence"]
+    assert urls.release_page_urls(doc, {"target": "1.0.2", "versions": ["1.0.0", "1.0.1", "1.0.2"],
+                                        "flagged": [] if switch else ["1.0.2"]})[0] == \
+        "https://github.com/example-owner/pagelog-test-package/releases"
     assert any("differs from example-owner/pagelog-test-package at 1.0.1" in e for e in ev)
 
 
