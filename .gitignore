@@ -1,0 +1,22 @@
+# secrets and local settings
+.env
+.env.*
+*.secret
+secrets/
+secrets.toml
+*.pem
+*.key
+.claude/settings.local.json
+.omc/
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+# node
+node_modules/
+# local run output
+cache/
+ledger.jsonl
+.DS_Store
