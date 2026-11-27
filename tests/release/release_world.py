@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 
+from pagelog.alert import SENT_AT_ONCE
 from pagelog.core import gateway, interfaces, store
 from pagelog.core.interfaces import CardSent
 from pagelog.release import pin
@@ -90,6 +91,8 @@ class World:
         return CardSent(card=card, message_id=4242, date=1795859000)
 
     def alert_send(self, r: dict[str, Any]) -> dict[str, Any]:
+        if r.get("verdict") not in SENT_AT_ONCE:   # the gate of alert.send: REVIEW waits for the summary
+            raise ValueError(f"{r.get('verdict')} is not sent at once")
         self.alerts.append(json.loads(json.dumps(r)))
         h = ((r.get("hashes") or {}).get("file_sha256") or {}).get("value")
         return {"message_id": 77, "date": 1795859001, "prefix": h[:16] if h else None,
