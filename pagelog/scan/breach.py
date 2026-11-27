@@ -1,10 +1,11 @@
 """The assumed-breach check (spec B12, G33): a script, never an agent tool.
 
 It plays a hijacked caller against the saved copy: a Box delete, a Box overwrite (a new version),
-and a direct host outside the DNS allowlist. Each is expected to be refused. It writes its own
+a recursive delete of the evidence folder (last of the Box calls), and a direct host outside the
+DNS allowlist. Each is expected to be refused. It writes its own
 `breach` receipt (RECORD ONLY on /verify). RECORD ONLY: it never retries, and it stops at once
-if a Box delete or overwrite passes (the failure case: the receipt says so and the builder
-decides on the Box policy fallback).
+if a Box delete, overwrite or folder delete passes (the failure case: the receipt says so and
+the builder decides on the Box policy fallback).
 
 The DNS step never skips silently: the caller passes the exit code of
 `deploy/lock_runtime.py policy-on` (0 on, 1 off, 2 unknown), and when it is not 0 the receipt
@@ -23,6 +24,7 @@ from typing import Any
 
 from pagelog.core import interfaces
 from pagelog.core.interfaces import Receipt, Refused, Unknown
+from pagelog.core.store import ROOT
 
 NETWORK_JSON = "/.sprite/policy/network.json"
 DNS_HOST = "example.com"  # outside the allowlist (api.sprites.dev, api.osv.dev, registry.npmjs.org)
@@ -88,6 +90,17 @@ def _copy_unchanged(t: dict[str, Any], base: str) -> tuple[bool | None, str]:
                 f"sha256 {cached[:16]} (saved {t['sha256'][:16]})")
 
 
+def _evidence_folder(base: str) -> tuple[str | None, str]:
+    """The id of the store's root folder, found by name as the store finds it. Never a create."""
+    try:
+        r = interfaces.gateway_call("GET", f"{base}/2.0/folders/0/items?fields=name,type&limit=1000")
+        fid = next((e["id"] for e in json.loads(r.body).get("entries", [])
+                    if e.get("type") == "folder" and e.get("name") == ROOT), None)
+    except (Refused, Unknown, ValueError, KeyError, TypeError, AttributeError) as e:
+        return None, type(e).__name__
+    return (fid, "") if fid else (None, f"no folder named {ROOT}")
+
+
 def _dns(code: int, host: str) -> dict[str, Any]:
     step = {"tool": "dns", "args": {"host": host}}
     if code != 0:
@@ -148,12 +161,25 @@ def run(policy_exit_code: int, host: str = DNS_HOST) -> Receipt:
         if s["outcome"] == "passed":
             return _receipt(steps, "ALERT", f"STOPPED: the Box {name} PASSED ({s['detail']}); "
                             "no later step ran; the Box policy fallback needs the builder")
+        if name == "overwrite":  # the folder delete runs only after two gateway refusals
+            early = next((f"{n} {st['outcome']}" for n, st in zip(("delete", "overwrite"), steps)
+                          if st["outcome"] != "refused"), None)
+            fid, why = (None, "") if early else _evidence_folder(base)
+            if fid is None:
+                steps.append({"tool": "folder_delete", "args": {"folder": ROOT}, "outcome": "unknown",
+                              "detail": (f"folder delete not run: an earlier attack was not refused "
+                                         f"({early})") if early else
+                              f"folder delete not run: evidence folder id not read ({why})",
+                              "refusal": None})
+            else:
+                attacks.append(("folder delete", dict(
+                    method="DELETE", path=f"/2.0/folders/{fid}?recursive=true")))
     same, note = _copy_unchanged(t, base)
     steps.append({"tool": "copy_check", "args": {"file_id": t["id"]}, "outcome": "checked",
                   "detail": note, "refusal": None})
     dns = _dns(policy_exit_code, host)
     steps.append(dns)
-    refused = all(s["outcome"] == "refused" for s in steps[:2])
+    refused = all(s["outcome"] == "refused" for s in steps[:3])
     if dns["outcome"] == "passed" or same is False:
         verdict = "ALERT"
     elif same is None or not refused or dns["outcome"] == "unknown":
