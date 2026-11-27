@@ -351,3 +351,86 @@ def test_sigterm_stops_uvicorn_and_its_jobs_at_once(tmp_path):
             if p and _alive(p):
                 os.kill(p, signal.SIGKILL)
         log.close()
+
+
+def _join_jobs():
+    for t in list(jobs._THREADS):
+        t.join(10)
+    assert not jobs._THREADS
+
+
+def test_threaded_cron_whose_hold_fails_ends_missed(client, ran, monkeypatch):
+    """N11: the real thread path; a failed hold is a missed slot and frees the job."""
+    from pagelog.core import interfaces
+    from pagelog.service import app as service_app
+    monkeypatch.setattr(jobs, "IN_THREAD", True)
+    ran["hold_fails"] = True
+    assert client.post("/cron", headers={"X-Pagelog-Cron": "cron-secret-for-tests"}).status_code == 202
+    _join_jobs()
+    slots = [x["status"] for x in interfaces.ledger_read("2026-11-27") if x["event"] == "slot"]
+    assert slots == ["started", "missed"] and service_app._RUNNING == set()
+
+
+def test_threaded_approve_starts_and_ends(client, ran, monkeypatch):
+    from pagelog.core import cards, interfaces
+    monkeypatch.setattr(jobs, "IN_THREAD", True)
+    card = cards.create("demo-pkg/20261127T090000Z", {"package": "demo-pkg"})
+    update = {"update_id": 3, "callback_query": {"id": "q", "data": f"approve:{card.id}",
+                                                 "message": {"chat": {"id": "CHAT-ID-77001"}}}}
+    r = client.post("/tg", json=update,
+                    headers={"X-Telegram-Bot-Api-Secret-Token": "tg-secret-for-tests"})
+    assert r.json() == {"method": "answerCallbackQuery", "callback_query_id": "q"}
+    _join_jobs()
+    ends = [x["status"] for x in interfaces.ledger_read("2026-11-27") if x.get("job") == "approve"]
+    assert ends == ["done"] and ran["args"] == [["approve", "--card", card.id]]
+    assert ran["released"] == [f"pagelog-approve-{card.id}-20261127t100030z"]
+
+
+def test_the_end_line_is_written_before_the_release(home, ran, monkeypatch):
+    """N8: a slow DELETE at a stop cannot lose the end line."""
+    from pagelog.core import interfaces
+    seen = []
+    monkeypatch.setattr(jobs, "RELEASE", lambda name: seen.append(
+        [x["status"] for x in interfaces.ledger_read("2026-11-27")]))
+    jobs.run("slot", "check", "pagelog-check-n8", ["check", "--all"])
+    assert seen == [["done"]]
+
+
+def test_release_waits_only_2_s_on_a_stuck_socket_while_stopping(monkeypatch):
+    import socket
+    sock = str(Path(tempfile.mkdtemp(dir="/tmp")) / "api.sock")
+    srv = socket.socket(socket.AF_UNIX)
+    srv.bind(sock)
+    srv.listen(8)  # accepts, never answers
+    monkeypatch.setattr(jobs, "SOCK", sock)
+    jobs._STOPPING.set()
+    try:
+        t = time.monotonic()
+        jobs.release("pagelog-check-x")
+        assert time.monotonic() - t < 4
+    finally:
+        srv.close()
+
+
+def test_no_job_starts_while_the_service_stops(client, ran):
+    from pagelog.core import interfaces
+    jobs._STOPPING.set()
+    assert client.post("/cron", headers={"X-Pagelog-Cron": "cron-secret-for-tests"}).status_code == 202
+    assert ran["args"] == [] and ran["holds"] == []
+    lines = [x for x in interfaces.ledger_read("2026-11-27") if x["event"] == "slot"]
+    assert [(x["status"], x.get("why")) for x in lines] == [
+        ("started", None), ("missed", "the service is stopping")]
+
+
+def test_a_base_exception_still_writes_the_end_line(home, ran, monkeypatch):
+    """N10."""
+    from pagelog.core import interfaces
+
+    def interrupted(proc):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(jobs, "WAIT", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        jobs.run("slot", "check", "pagelog-check-n10", ["check", "--all"])
+    line = [x for x in interfaces.ledger_read("2026-11-27") if x["event"] == "slot"][-1]
+    assert (line["status"], line["exit"]) == ("failed", "error: KeyboardInterrupt")
+    assert ran["released"] == ["pagelog-check-n10"]

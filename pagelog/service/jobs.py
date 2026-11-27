@@ -55,19 +55,19 @@ PAGELOG = str(Path(sys.executable).with_name("pagelog"))  # <venv>/bin/pagelog (
 
 
 class _UnixConnection(http.client.HTTPConnection):
-    def __init__(self, path: str):
-        super().__init__("sprite", timeout=10)
+    def __init__(self, path: str, timeout: float):
+        super().__init__("sprite", timeout=timeout)
         self.path = path
 
     def connect(self) -> None:
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.settimeout(10)
+        self.sock.settimeout(self.timeout)
         self.sock.connect(self.path)
 
 
-def _tasks(method: str, path: str, body: dict | None = None) -> int:
+def _tasks(method: str, path: str, body: dict | None = None, timeout: float = 10) -> int:
     """One Tasks API call. Any failure, including a reply that is not HTTP, is an OSError."""
-    conn = _UnixConnection(SOCK)
+    conn = _UnixConnection(SOCK, timeout)
     try:
         conn.request(method, path, json.dumps(body) if body is not None else None,
                      {"Content-Type": "application/json"} if body is not None else {})
@@ -97,8 +97,9 @@ def beat(name: str, stop: threading.Event) -> None:
 
 
 def release(name: str) -> None:
+    """While the service stops, a stuck socket may hold this call only 2 s (N8)."""
     try:
-        _tasks("DELETE", f"/v1/tasks/{name}")
+        _tasks("DELETE", f"/v1/tasks/{name}", timeout=2 if _STOPPING.is_set() else 10)
     except OSError:
         pass  # the hold expires on its own
 
@@ -190,8 +191,12 @@ class NotStarted(Exception):
 
 def start(event: str, job: str, name: str, args: list[str]) -> Any:
     """Hold the Task, then start `pagelog <args>`. Returns the process for `finish`.
-    No hold: status `missed`. No process: the hold is released, status `failed` with exit
-    "not started". Both raise NotStarted."""
+    No hold, or the service is stopping: status `missed`. No process: the hold is released,
+    status `failed` with exit "not started". All raise NotStarted."""
+    if _STOPPING.is_set():
+        I.ledger_append({"event": event, "job": job, "status": "missed",
+                         "why": "the service is stopping"})
+        raise NotStarted("missed", "the service is stopping")
     try:
         HOLD(name)
     except OSError as e:
@@ -207,24 +212,29 @@ def start(event: str, job: str, name: str, args: list[str]) -> Any:
 
 
 def finish(event: str, job: str, name: str, proc: Any) -> None:
-    """Beat while the job runs, release the Task, write the end line."""
+    """Beat while the job runs, write the end line, then release the Task. The end line goes
+    first, so a slow DELETE during a stop cannot lose it (N8)."""
     stop = threading.Event()
     beating = threading.Thread(target=BEAT, args=(name, stop), daemon=True)
     beating.start()
     code: int | str = "error"
+    raised: BaseException | None = None
     try:
         code = WAIT(proc)
-    except Exception as e:  # waiting failed: the slot is failed, the Task still goes
-        code = f"error: {type(e).__name__}"
+    except BaseException as e:  # waiting failed: the slot is failed, the Task still goes
+        code, raised = f"error: {type(e).__name__}", e
+    stop.set()
+    beating.join(2 if _STOPPING.is_set() else 15)  # a PUT in flight must not re-create the Task
+    try:
+        I.ledger_append({"event": event, "job": job,
+                         "status": "done" if code == 0 else "failed", "exit": code})
+        if code == "timeout":
+            I.ledger_append({"event": "job_killed", "job": job, "what":
+                             f"UNKNOWN: {job} killed at the {TIMEOUT_S / 60:g} min limit"})
     finally:
-        stop.set()
-        beating.join(15)  # a PUT in flight must not re-create the Task after the DELETE
         RELEASE(name)
-    I.ledger_append({"event": event, "job": job, "status": "done" if code == 0 else "failed",
-                     "exit": code})
-    if code == "timeout":
-        I.ledger_append({"event": "job_killed", "job": job, "what":
-                         f"UNKNOWN: {job} killed at the {TIMEOUT_S / 60:g} min limit"})
+    if raised is not None and not isinstance(raised, Exception):
+        raise raised  # KeyboardInterrupt, SystemExit: after the end line (N10)
 
 
 def run(event: str, job: str, name: str, args: list[str]) -> None:
