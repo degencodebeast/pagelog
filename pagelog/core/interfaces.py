@@ -236,7 +236,8 @@ def gateway_call(method: str, url: str, body: bytes | None = None,
 
 
 @_forward("pagelog.core.direct", "call")
-def direct_call(host: str, method: str, path: str, body: bytes | None = None) -> Response:
+def direct_call(host: str, method: str, path: str, body: bytes | None = None,
+                headers: Mapping[str, str] | None = None, timeout: float = 30) -> Response:
     """One call to a direct host (api.osv.dev, registry.npmjs.org). A DNS failure raises
     Refused with layer `dns`. Other failures as `gateway_call`."""
     ...
@@ -439,7 +440,8 @@ def release_dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
 
 
 @_forward("pagelog.release", "npm_record")
-def release_npm_record(package: str) -> bytes:
+def release_npm_record(package: str, cost: dict[str, Any] | None = None) -> bytes:
+    """`cost["usd"]` gets the run's real cost when Apify reports it."""
     ...
 
 
@@ -449,12 +451,13 @@ def release_suspect(record: bytes, tags: list[str]) -> list[dict[str, Any]]:
 
 
 @_forward("pagelog.release", "investigate")
-def release_investigate(flags: list[dict[str, Any]]) -> dict[str, Any]:
+def release_investigate(flags: list[dict[str, Any]],
+                        context: dict[str, Any] | None = None) -> dict[str, Any]:
     ...
 
 
 @_forward("pagelog.release", "prepare_pin")
-def release_prepare_pin(package: str, good: str) -> dict[str, Any]:
+def release_prepare_pin(package: str, good: str, added: list[str] | None = None) -> dict[str, Any]:
     ...
 
 
@@ -465,14 +468,16 @@ def release_open_pr(card_id: str) -> Receipt:
 
 
 @_forward("pagelog.scan.breach", "policy_exit")
-def scan_policy_exit() -> int:
-    """DNS policy state of this machine: 0 on, 1 off, 2 unknown."""
+def scan_policy_exit(network_json: str = "/.sprite/policy/network.json") -> int:
+    """DNS policy state of this machine: 0 on, 1 off, 2 unknown. `network_json` is a test seam:
+    production callers leave the default."""
     ...
 
 
 @_forward("pagelog.scan.breach", "run")
-def scan_breach_check(policy_exit_code: int) -> Receipt:
-    """The scripted assumed-breach check; writes its own `breach` receipt."""
+def scan_breach_check(policy_exit_code: int, host: str = "example.com") -> Receipt:
+    """The scripted assumed-breach check; writes its own `breach` receipt. `host` is a test seam:
+    production callers leave the default."""
     ...
 
 
