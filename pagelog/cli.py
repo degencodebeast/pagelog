@@ -110,6 +110,14 @@ def _secrets_set(args: argparse.Namespace) -> int:
     return 0
 
 
+def _scan(args: argparse.Namespace) -> int:
+    main = I.resolve("pagelog.scan", "main")
+    if main is None:
+        print("pagelog scan: not built yet", file=sys.stderr)
+        return 2
+    return main() or 0
+
+
 def _summary(args: argparse.Namespace) -> int:
     day = args.day or I.clock_now().astimezone(ZoneInfo("Africa/Lagos")).date().isoformat()
     return _run("summary", I.alert_daily_summary, day)
@@ -163,7 +171,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=_verify)
 
     s = sub.add_parser("scan", help="scan for keys and logins")
-    s.set_defaults(func=lambda a: _run("scan", I.scan_run))
+    s.set_defaults(func=_scan)
 
     s = sub.add_parser("breach-check", help="run the assumed-breach check")
     s.set_defaults(func=lambda a: _run("breach-check", I.release_breach_check))

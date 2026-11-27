@@ -100,3 +100,16 @@ def test_config_set_stdin_refusals(stdin, extra, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("PAGELOG_HOME", str(tmp_path))
     monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
     assert cli.main(["config", "set", "chat_id", *extra, "--stdin"]) == 1
+
+
+def test_scan_routes_to_scan_main(monkeypatch):
+    monkeypatch.setattr(cli.I, "resolve", lambda m, n: (lambda: 0) if (m, n) == ("pagelog.scan", "main") else None)
+    assert cli.main(["scan"]) == 0
+    monkeypatch.setattr(cli.I, "resolve", lambda m, n: (lambda: 3))
+    assert cli.main(["scan"]) == 3
+
+
+def test_scan_not_built(monkeypatch, capsys):
+    monkeypatch.setattr(cli.I, "resolve", lambda m, n: None)
+    assert cli.main(["scan"]) == 2
+    assert "not built yet" in capsys.readouterr().err

@@ -35,6 +35,7 @@ def test_unbuilt_stub_says_so(argv, capsys, monkeypatch):
         raise NotImplementedError("x")
     for name in ("scan_run", "release_breach_check", "release_open_pr", "verify_from_url", "watch_check", "watch_list"):
         monkeypatch.setattr(cli.I, name, missing)
+    monkeypatch.setattr(cli.I, "resolve", lambda module, name: None)
     assert cli.main(argv) == 2
     assert "not built yet" in capsys.readouterr().err
 
