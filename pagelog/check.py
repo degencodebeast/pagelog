@@ -333,7 +333,7 @@ def check_once(slug, url, prev, budget, io, log):
         apify_status=run["status"], http_status=status, body_chars=len(md),
         loaded_url=(item.get("fetch") or {}).get("loadedUrl"),
         charged_events=strict_counts(run),
-        usage_total_usd=run.get("usageTotalUsd"), cost_usd=run_cost)
+        usage_total_usd=interfaces.valid_cost(run.get("usageTotalUsd")), cost_usd=run_cost)
     # 2. Box copy (save: <UTC>.md + <UTC>.json, SHA-1 read-back)
     receipt = io.save(slug, url, run, item, md, status)
     box_name = receipt["box_path"]
@@ -434,7 +434,7 @@ class GatewayIO:
             "fetched_utc": now.isoformat(), "fetch_status": status, "loaded_url": loaded,
             "body_chars": len(md), "body_sha256": body_sha256,
             "apify_run": run["id"], "apify_dataset": run["defaultDatasetId"],
-            "apify_usage_total_usd": run.get("usageTotalUsd"),
+            "apify_usage_total_usd": interfaces.valid_cost(run.get("usageTotalUsd")),
             "apify_charged_events": strict_counts(run),
         })
         with open(LEDGER) as fh:

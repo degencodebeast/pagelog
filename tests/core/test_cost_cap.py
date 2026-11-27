@@ -5,6 +5,7 @@ import pytest
 
 from pagelog import check
 from pagelog.core import cost, interfaces
+from pagelog.watch import fetching
 
 CAP = 0.004
 
@@ -24,6 +25,9 @@ def test_cost_cap_cost_exactly_at_the_cap_is_kept():
 
 def test_cost_cap_normal_cost_is_exact():
     assert cost.apify_run_cost({"chargedEventCounts": {"actor-start": 1, "fetch": 1}}, CAP) == 0.00155
+
+
+GOOD_ITEM = {"fetch": {"httpStatusCode": 200, "loadedUrl": "https://x/"}, "markdown": "x" * 500}
 
 
 class IO:
@@ -71,3 +75,38 @@ def test_cost_cap_non_integer_count_is_not_reported(count):
 def test_cost_cap_int_count_prices_normally():
     assert cost.valid_count(3) == 3 and interfaces.valid_count(0) == 0
     assert cost.apify_run_cost({"chargedEventCounts": {"fetch": 2}}, CAP) == 0.003
+
+
+@pytest.mark.parametrize("counts", [[1], [], "fetch", 7])
+def test_cost_cap_counts_that_are_not_a_dict_are_not_reported(counts):
+    assert cost.apify_run_cost({"chargedEventCounts": counts}, CAP) is None
+    assert check.strict_counts({"chargedEventCounts": counts}) is None
+
+
+def test_cost_cap_each_caller_passes_its_own_cap():
+    assert check.apify_cost({"chargedEventCounts": {"fetch": 3}}) is None      # 0.0045 > 0.004
+    assert check.apify_cost({"chargedEventCounts": {"fetch": 2}}) == 0.003
+    assert fetching.run_cost({"chargedEventCounts": {"fetch": 34}}) is None    # 0.051 > 0.05
+    assert fetching.run_cost({"chargedEventCounts": {"fetch": 33}}) == 0.0495
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+def test_cost_cap_bad_usage_total_is_null_in_the_log_and_the_receipt(bad, monkeypatch, tmp_path):
+    run = {"id": "R", "status": "SUCCEEDED", "defaultDatasetId": "D", "usageTotalUsd": bad,
+           "chargedEventCounts": {"fetch": 1}}
+    logs = []
+    check.check_once("s", "https://x/", None, check.Budget(0.0), IO(run),
+                     lambda step, **f: logs.append((step, f)))
+    assert next(f for step, f in logs if step == "fetch")["usage_total_usd"] is None
+    for step, fields in logs:
+        json.dumps(fields, allow_nan=False)
+
+    ledger, receipts = tmp_path / "ledger.jsonl", []
+    ledger.write_text("{}\n")
+    monkeypatch.setattr(check, "LEDGER", str(ledger))
+    monkeypatch.setattr(check, "save", lambda box, stamp, data, receipt: receipts.append(receipt))
+    io = check.GatewayIO.__new__(check.GatewayIO)
+    io.box = None
+    io.save("s", "https://x/", run, GOOD_ITEM, "x" * 500, 200)
+    assert receipts[0]["apify_usage_total_usd"] is None
+    json.dumps(receipts[0], allow_nan=False)

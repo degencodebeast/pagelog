@@ -29,8 +29,13 @@ def apify_run_cost(run: dict[str, Any], cap: float) -> float | None:
     """USD from charged events times list price; None when an event has no price, a count is
     not an int of 0 or more, or the cost is above `cap` (the run's own
     maxTotalChargeUsd: a correct Apify reply cannot pass it). A cost exactly at the cap is kept."""
+    counts = run.get("chargedEventCounts")
+    if counts is None:
+        counts = {}
+    if not isinstance(counts, dict):
+        return None
     total = 0.0
-    for name, count in (run.get("chargedEventCounts") or {}).items():
+    for name, count in counts.items():
         if name not in APIFY_PRICE or valid_count(count) is None \
                 or valid_cost(count) is None:  # valid_cost: a 400-digit int cannot become a float
             return None
