@@ -234,7 +234,7 @@ def check(watch_id: str | None = None, replay: str | None = None) -> list[Receip
     if watch_id and not watches:
         raise ValueError(f"no watch {watch_id!r}")
     global _key_scan
-    _key_scan = _scan_once() if watches else None
+    _key_scan = _scan_once() if any(w.kind != "npm" for w in watches) else None  # npm waits
     out: list[Receipt] = []
     for w in watches:
         if w.kind == "npm":
