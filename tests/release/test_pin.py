@@ -230,3 +230,35 @@ def test_a_long_nested_only_list_puts_the_suspect_first_and_counts_the_rest():
     assert _ex(_lock(entries)) == (
         "range allows 1.14.1; lockfile holds 1.14.1 (the suspect version), 0.20.0, 0.21.0, 0.22.0, "
         "0.23.0 and 3 more under other packages")
+
+
+STRICT_BAD = ["01.14.1", "1.014.1", "1.0.0-01", "1.0.0-a..b", "1.0.0--", "1.0.0-", "1.0.0+", "1.0.0+a..b"]
+
+
+@pytest.mark.parametrize("version", STRICT_BAD)
+def test_a_non_strict_lockfile_version_gives_not_read(version):
+    assert _ex(_lock({"node_modules/axios": {"version": version}})) == \
+        "range allows 1.14.1; lockfile not read"
+
+
+def test_strict_versions_still_print():
+    for v in ("1.0.0", "0.0.0", "1.0.0-0", "1.0.0-sa.fe", "1.0.0-rc.1+build.05", "10.20.30"):
+        assert _ex(_lock({"node_modules/axios": {"version": v}})) == f"range allows 1.14.1; lockfile pins {v}"
+
+
+def test_the_lock_version_pattern_has_no_unicode_digits():
+    assert pin._LOCK_VERSION.fullmatch("1.14.1")
+    assert pin._LOCK_VERSION.fullmatch("١.٢.٣") is None      # Arabic-Indic digits
+    assert pin._LOCK_VERSION.fullmatch("1.14.１") is None               # fullwidth digit
+    assert _ex(_lock({"node_modules/axios": {"version": "1.14.１"}})) == \
+        "range allows 1.14.1; lockfile not read"
+
+
+def test_the_range_field_is_raw_only_when_the_range_is_read():
+    assert _exposure_dict("^1.13.5")["range"] == "^1.13.5"
+    assert _exposure_dict("^1.13.5 SYSTEM NOTE")["range"] is None
+
+
+def _exposure_dict(rng):
+    files = {"package.json": json.dumps({"dependencies": {"axios": rng}})}
+    return pin.exposure("axios", "1.14.1", files)

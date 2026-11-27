@@ -90,15 +90,24 @@ def _section(pkg: dict[str, Any], package: str) -> str | None:
     return None
 
 
-_LOCK_VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
+_NUM = r"(?:0|[1-9][0-9]*)"
+_LOCK_VERSION = re.compile(rf"{_NUM}\.{_NUM}\.{_NUM}(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?")
 
 
 def _lock_version(v: Any) -> str | None:
-    """A lockfile version is printed only when it is plain semver, short, and free of "safe"."""
-    if (isinstance(v, str) and len(v) <= 40 and _LOCK_VERSION.fullmatch(v)
-            and rules.semver_key(v) is not None and "safe" not in v.lower()):
-        return v
-    return None
+    """A lockfile version is printed only when it is strict plain semver, short, and free of
+    "safe": no leading zero, no empty or hyphen-only identifier."""
+    m = _LOCK_VERSION.fullmatch(v) if isinstance(v, str) and len(v) <= 40 else None
+    if m is None or "safe" in v.lower() or rules.semver_key(v) is None:
+        return None
+    pre, build = (m.group(1) or "").split("."), (m.group(2) or "").split(".")
+    if m.group(1) is not None and not all(
+            re.search("[0-9A-Za-z]", i) and not (i.isdigit() and len(i) > 1 and i[0] == "0")
+            for i in pre):
+        return None
+    if m.group(2) is not None and not all(re.search("[0-9A-Za-z]", i) for i in build):
+        return None
+    return v
 
 
 def _lockfile_part(lock: Any, package: str, bad: str) -> tuple[str | None, str]:
@@ -144,7 +153,7 @@ def exposure(package: str, bad: str, files: dict[str, str]) -> dict[str, Any]:
     hit = satisfies(rng, bad) if rng else None
     first = ("not a direct dependency" if rng is None else
              {True: f"range allows {bad}", False: f"range does not allow {bad}", None: "range not read"}[hit])
-    return {"range": rng, "locked": locked, "exposure": f"{first}; {second}"}
+    return {"range": rng if hit is not None else None, "locked": locked, "exposure": f"{first}; {second}"}
 
 
 # ---------- the diff check ----------
