@@ -145,3 +145,51 @@ def test_exposure_for_a_transitive_package_reads_the_lockfile():
 
 def test_exposure_with_an_unreadable_range_still_reads_the_lockfile():
     assert _exposure(">=1.0.0 <2", "1.14.0") == "range not read; lockfile pins 1.14.0"
+
+
+def _lock(entries):
+    return json.dumps({"lockfileVersion": 3, "packages": entries})
+
+
+def _ex(lock_text, bad="1.14.1", rng="^1.13.5"):
+    files = {"package.json": json.dumps({"dependencies": {"axios": rng}})}
+    if lock_text is not None:
+        files["package-lock.json"] = lock_text
+    return pin.exposure("axios", bad, files)["exposure"]
+
+
+NEST = "node_modules/other/node_modules/axios"
+CASES = {
+    "top only": (_lock({"node_modules/axios": {"version": "1.14.0"}}),
+                 "range allows 1.14.1; lockfile pins 1.14.0"),
+    "top plus nested suspect": (
+        _lock({"node_modules/axios": {"version": "1.14.0"}, NEST: {"version": "1.14.1"}}),
+        "range allows 1.14.1; lockfile pins 1.14.0; "
+        "lockfile also holds 1.14.1 (the suspect version) under another package"),
+    "top plus nested other": (
+        _lock({"node_modules/axios": {"version": "1.14.0"}, NEST: {"version": "0.27.2"}}),
+        "range allows 1.14.1; lockfile pins 1.14.0"),
+    "nested only": (
+        _lock({NEST: {"version": "1.14.1"}, "node_modules/a/node_modules/axios": {"version": "0.27.2"}}),
+        "range allows 1.14.1; lockfile holds 0.27.2, 1.14.1 (the suspect version) under other packages"),
+    "v1": (json.dumps({"lockfileVersion": 1, "dependencies": {"axios": {"version": "1.14.0"}}}),
+           "range allows 1.14.1; lockfile not read"),
+    "entry without version": (_lock({"node_modules/axios": {}}),
+                              "range allows 1.14.1; lockfile not read"),
+    "no entry": (_lock({"node_modules/other": {"version": "1.0.0"}}),
+                 "range allows 1.14.1; no lockfile entry"),
+    "no lockfile": (None, "range allows 1.14.1; no lockfile entry"),
+}
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_lockfile_reading(name):
+    lock_text, want = CASES[name]
+    assert _ex(lock_text) == want
+
+
+def test_never_says_safe_over_every_branch():
+    outs = [_ex(lock) for lock, _ in CASES.values()]
+    outs += [_ex(lock, rng=r) for lock, _ in CASES.values() for r in ("~1.13.5", "latest")]
+    outs.append(pin.exposure("axios", "1.14.1", {"package.json": "{}"})["exposure"])
+    assert all("safe" not in o.lower() for o in outs)
