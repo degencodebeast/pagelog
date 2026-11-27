@@ -2,6 +2,7 @@
 A fake runner stands in for the Sprite. No network, no process is started."""
 import importlib.util
 import json
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -83,7 +84,17 @@ def test_mask_without_env_key_still_masks_header(monkeypatch):
 def test_dry_output_shows_the_command(capsys):
     run = FakeRun("[]")
     V.live_check(CD_PREFIX, "azure", run=run)
-    line = "DRY: " + " ".join(run.calls[0][0])
+    line = "DRY: " + shlex.join(run.calls[0][0])
     with capsys.disabled():
         print(line)
-    assert "check --watch azure" in line
+    # quoted, so a pasted line keeps `&&` inside the bash -lc string
+    assert "'cd /home/sprite/pagelog-src && .venv/bin/pagelog \"$@\"' _ check --watch azure" in line
+
+
+def test_mask_header_stops_at_a_quote_and_the_json_still_parses(monkeypatch):
+    monkeypatch.delenv("PAGELOG_CRON_KEY", raising=False)
+    text = json.dumps([{"watch": "azure", "verdict": "ALERT", "note": "X-Pagelog-Cron: abc"}])
+    out = V.mask(text)
+    assert "abc" not in out and "X-Pagelog-Cron: <masked>" in out
+    assert json.loads(out)[0]["verdict"] == "ALERT"
+    assert V.last_receipt(out, "azure")["verdict"] == "ALERT"

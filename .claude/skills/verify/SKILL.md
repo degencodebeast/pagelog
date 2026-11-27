@@ -53,7 +53,7 @@ Default drive of the axios-replay scene (`verify.py scene axios-replay`): steps 
 
 3. Fixture drive of the shipped `release.dispatch` on the saved axios record (`replay`), the same path as `tests/release/run_replay.py`. Faked: the transport (Apify, GitHub, OSV, the model), the Box, the clock and the alert module. Real: the suspect rules, the agent loop and budget hook, the pin diff check, the receipt and the ledger. It checks the saved result, not only call counts: the receipt is kind `package` with `replay` true, verdict ALERT and the rule line that names the rules fired; the rules fired and the bad and good versions match the record; the receipt cost total is above 0 and equals the ledger settles; no seen-pointer file is written; no call reaches the Telegram gateway path and the fixture alert module makes one fix card. It prints `PASS axios-replay (default mode)`, or `FAIL axios-replay: <the first failed check>`.
 
-Live drive (builder only): it runs the ticket 15 chain, `pagelog check --watch <slug>`. Set these variables; the drive reads no others:
+Live drive (builder only): it runs the ticket 15 chain, `pagelog check --watch <slug>`. Set these variables. The drive also reads `PAGELOG_EVIDENCE` (or take `--evidence DIR`) and runs the macOS tools `screencapture` and `sips`; it reads nothing else:
 
 - `PAGELOG_LIVE=1`.
 - `PAGELOG_LIVE_CMD`: a prefix that ends in the pagelog runner on the Sprite. The helper only appends `check --watch <slug>`. Example: `sprite exec -s hack-pagelog -- bash -lc 'cd /home/sprite/pagelog-src && .venv/bin/pagelog "$@"' _` (the args land after the `_`).
