@@ -3,8 +3,6 @@ import json
 
 import pytest
 
-from pagelog.core import interfaces as I
-
 SEP = "-->\n\n"
 OLD = "# Pricing\nFree grants: 400000 GB-s per month\n"
 NEW = "# Pricing\nFree grants: 300000 GB-s per month\n"
@@ -41,28 +39,6 @@ def make_receipt(copy: bytes, previous: bytes | None, *, alert: bool = True, rul
                    "prefix_of": "file_sha256"} if alert else None),
     }
     return json.loads(json.dumps(r))
-
-
-@pytest.fixture(autouse=True)
-def watch_rules(monkeypatch):
-    """Until the watch module is merged, tiny stand-ins keep these tests runnable.
-    Once it is built, the real functions run."""
-    if I.resolve("pagelog.watch", "clean") is not None:
-        return
-    def clean(t, w):
-        if w.section_start and w.section_start in t:
-            t = t[t.index(w.section_start):]
-        return "\n".join(x.strip() for x in t.splitlines() if x.strip())
-    monkeypatch.setattr(I, "watch_clean", clean)
-    monkeypatch.setattr(I, "watch_diff", lambda o, n: {
-        "removed": [x for x in o.splitlines() if x not in n.splitlines()],
-        "added": [x for x in n.splitlines() if x not in o.splitlines()]})
-
-    def verdict(change, score, rules_version):
-        v = {2: "ALERT"}.get((score or {}).get("score"), "UNKNOWN")
-        return {"verdict": v, "rule": "number rule: a number on a unit or date line changed (code rule)"
-                if v == "ALERT" else "none"}
-    monkeypatch.setattr(I, "watch_verdict", verdict)
 
 
 @pytest.fixture
