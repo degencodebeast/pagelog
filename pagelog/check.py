@@ -228,7 +228,17 @@ def decide(score, forced):
 
 def apify_cost(run):
     """USD from charged events x list price; None if an event is not priced or a count is bad."""
-    return interfaces.apify_run_cost(run)
+    return interfaces.apify_run_cost(run, APIFY_CAP_USD)
+
+
+def strict_counts(run):
+    """Charged-event counts for a receipt or log: only a non-negative int stays; the rest is null,
+    so the JSON stays strict."""
+    counts = run.get("chargedEventCounts")
+    if not isinstance(counts, dict):
+        return None
+    return {k: v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
+            for k, v in counts.items()}
 
 
 def validate(run, items):
@@ -318,12 +328,12 @@ def check_once(slug, url, prev, budget, io, log):
         log("fetch", ok=False, apify_run=run.get("id"), apify_dataset=run.get("defaultDatasetId"),
             apify_status=run.get("status"), http_status=(first.get("fetch") or {}).get("httpStatusCode"),
             body_chars=len((first.get("markdown") or "").strip()) if first else None,
-            charged_events=run.get("chargedEventCounts"), cost_usd=run_cost, error=str(e))
+            charged_events=strict_counts(run), cost_usd=run_cost, error=str(e))
         return finish_unknown(slug, url, str(e), cost, io, log), prev
     log("fetch", ok=True, apify_run=run["id"], apify_dataset=run["defaultDatasetId"],
         apify_status=run["status"], http_status=status, body_chars=len(md),
         loaded_url=(item.get("fetch") or {}).get("loadedUrl"),
-        charged_events=run.get("chargedEventCounts"),
+        charged_events=strict_counts(run),
         usage_total_usd=run.get("usageTotalUsd"), cost_usd=run_cost)
     # 2. Box copy (save: <UTC>.md + <UTC>.json, SHA-1 read-back)
     receipt = io.save(slug, url, run, item, md, status)
@@ -426,7 +436,7 @@ class GatewayIO:
             "body_chars": len(md), "body_sha256": body_sha256,
             "apify_run": run["id"], "apify_dataset": run["defaultDatasetId"],
             "apify_usage_total_usd": run.get("usageTotalUsd"),
-            "apify_charged_events": run.get("chargedEventCounts"),
+            "apify_charged_events": strict_counts(run),
         })
         with open(LEDGER) as fh:
             return json.loads(fh.readlines()[-1])

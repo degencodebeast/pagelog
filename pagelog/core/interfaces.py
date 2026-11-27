@@ -206,8 +206,9 @@ def valid_cost(x: Any) -> float | None:
 
 
 @_forward("pagelog.core.cost", "apify_run_cost")
-def apify_run_cost(run: dict[str, Any]) -> float | None:
-    """USD from an Apify run's charged events at list price; None when it cannot be priced."""
+def apify_run_cost(run: dict[str, Any], cap: float) -> float | None:
+    """USD from an Apify run's charged events at list price; None when it cannot be priced or is
+    above `cap`, the run's own maxTotalChargeUsd."""
     ...
 
 
