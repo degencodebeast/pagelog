@@ -9,6 +9,7 @@ are never cut.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from typing import Any
 
 from pagelog.core import interfaces as I
@@ -17,6 +18,8 @@ from pagelog.design.text import (ALERT_ORDER, BUTTONS, EMPTY, FIX_CARD, FIX_CARD
 
 MAX_TEXT = 4096  # Telegram's limit for one message
 CUT_NOTE = "(cut; the full record is in the ledger)"
+NOT_SENT_ROW_CHARS = 150  # one "Not sent:" row is cut to this length
+NOT_SENT_ROWS = 20  # "Not sent:" rows in the summary; the count line keeps the full number
 _LIST_PREFIX = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 FIXED = ("hash", "cost", "recheck")  # never cut by `fit`
 
@@ -166,10 +169,16 @@ def not_sent_row(x: dict[str, Any]) -> str:
 
 
 def summary(day: str, reviews: list[dict[str, Any]], not_sent: list[dict[str, Any]],
-            failed: int = 0) -> str:
+            failed: int = 0, missed: int = 0, skipped: int = 0,
+            earlier: Sequence[dict[str, Any]] = ()) -> str:
     """`reviews`: REVIEW receipts (or ledger lines when the receipt is not in the cache).
     `not_sent`: ledger lines of messages that did not go out.
-    `failed`: the day's `check_failed` count; the line shows only when it is above 0."""
+    `failed`: the day's `check_failed` count; the line shows only when it is above 0.
+    `missed`, `skipped`: missed slots and checks skipped at the budget cap (Q17); each count
+    line follows the REVIEW list and shows only when it is above 0; `earlier`: dicts with a
+    "day" key for earlier summaries that were not sent, one line each after the counts (not
+    counted, no trigger). `not_sent` rows (at most NOT_SENT_ROWS, then "and N more") go under
+    "alerts not sent: N". The count lines are the fixed tail: a long REVIEW list is cut first."""
     base = _public_url()
     lines = [f"Daily summary {day} (19:00 to 19:00 Lagos): {len(reviews)} REVIEW"]
     if failed:
@@ -180,7 +189,17 @@ def summary(day: str, reviews: list[dict[str, Any]], not_sent: list[dict[str, An
         if change:
             lines.append(change)
         lines.append(recheck_line(r.get("id"), base))
+    tail: list[str] = []
     if not_sent:
-        lines += ["", f"Messages not sent: {len(not_sent)}"]
-        lines += [not_sent_row(x) for x in not_sent]
-    return fit(lines, [])
+        tail += ["", f"alerts not sent: {len(not_sent)}"]
+        tail += [trim(not_sent_row(x), NOT_SENT_ROW_CHARS) for x in not_sent[:NOT_SENT_ROWS]]
+        if len(not_sent) > NOT_SENT_ROWS:
+            tail.append(f"and {len(not_sent) - NOT_SENT_ROWS} more")
+    if missed:
+        tail += ["", f"missed checks: {missed}"]
+    if skipped:
+        tail += ["", f"checks skipped at the budget cap: {skipped}"]
+    if earlier:
+        tail.append("")
+        tail += [f"earlier summary not sent: {x.get('day')}" for x in earlier]
+    return fit(lines, tail)

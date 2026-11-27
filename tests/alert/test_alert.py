@@ -364,12 +364,12 @@ def test_summary_names_each_message_not_sent(rec):
     card_id = next(x["card_id"] for x in ledger.read("2026-11-27") if x.get("what") == "fix_card")
     assert "None" not in text
     assert text.splitlines()[-4:] == [
-        "Messages not sent: 3",
+        "alerts not sent: 3",
         "Not sent: PR confirmation",
         "Not sent: ALERT alert for sample-cloud-pricing/20261127T080011Z",
         f"Not sent: fix card {card_id} for sample-dates/20261127T091207Z"]
 
 
 def test_q17_predicate_is_the_spec_rule():
-    assert alert.should_send_summary([{"id": "a"}], []) is True
-    assert alert.should_send_summary([], [{"event": "alert_not_sent"}]) is False
+    assert alert.should_send_summary([{"id": "a"}], [], [], []) is True
+    assert alert.should_send_summary([], [{"event": "alert_not_sent"}], [], []) is True
