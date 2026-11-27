@@ -5,7 +5,15 @@ running"): a 5-minute expiry, refreshed every 60 seconds while the job runs, del
 If the service dies, the Task expires on its own within minutes. If the hold cannot be made,
 the job does not run: one ledger line with status `missed`, no paid call. A job that exits
 with code 0 gives `done`; a non-zero exit, a crash of the runner or the time limit gives
-`failed`. The Task is deleted in every case.
+`failed`; a job killed at its time limit also gets one line `{"event": "job_killed", "job",
+"what": "UNKNOWN: <job> killed at the 50 min limit"}` (Q-12-12). The Task is deleted in every
+case.
+
+Each child runs in its own process group (session), so a kill reaches its own children (npm).
+On a clean service stop (uvicorn shutdown) `stop_all` kills every running group. If the service
+process itself crashes, no code runs: the child keeps running with no heartbeat, its Task
+expires within 5 minutes, and the Sprite may then pause and stop the job mid-way; its slot has
+no end line, so the next `/cron` call writes `recovered`.
 
 Source, Fly.io Sprites docs, "Keeping Sprites running" (docs.fly.io/sprites/keeping-sprites-running):
 - "All Tasks API calls go to the management socket at `/.sprite/api.sock`. Plain HTTP, JSON
@@ -23,6 +31,8 @@ Source, Fly.io Sprites docs, "Keeping Sprites running" (docs.fly.io/sprites/keep
 from __future__ import annotations
 
 import http.client
+import os
+import signal
 import json
 import socket
 import subprocess
@@ -36,7 +46,7 @@ from pagelog.core import interfaces as I
 SOCK = "/.sprite/api.sock"
 EXPIRE = "5m"
 BEAT_S = 60
-TIMEOUT_S = 30 * 60  # the child is killed after this; below the docs' 1 hour task maximum
+TIMEOUT_S = 50 * 60  # Q-12-12: cron and approve jobs are killed after 50 minutes
 PAGELOG = str(Path(sys.executable).with_name("pagelog"))  # <venv>/bin/pagelog (TC60)
 
 
@@ -84,11 +94,38 @@ def release(name: str) -> None:
         pass  # the hold expires on its own
 
 
-def _child(args: list[str]) -> int | str:
+_CHILDREN: set[subprocess.Popen] = set()
+_CHILDREN_LOCK = threading.Lock()
+
+
+def _kill(p: subprocess.Popen) -> None:
     try:
-        return subprocess.run([PAGELOG, *args], timeout=TIMEOUT_S).returncode
+        os.killpg(p.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _child(args: list[str]) -> int | str:
+    p = subprocess.Popen([PAGELOG, *args], start_new_session=True)
+    with _CHILDREN_LOCK:
+        _CHILDREN.add(p)
+    try:
+        return p.wait(timeout=TIMEOUT_S)
     except subprocess.TimeoutExpired:
+        _kill(p)
+        p.wait()
         return "timeout"
+    finally:
+        with _CHILDREN_LOCK:
+            _CHILDREN.discard(p)
+
+
+def stop_all() -> None:
+    """Kill every running child group (the app calls this on shutdown)."""
+    with _CHILDREN_LOCK:
+        running = list(_CHILDREN)
+    for p in running:
+        _kill(p)
 
 
 RUN: Callable[[list[str]], int | str] = _child  # tests replace it
@@ -118,3 +155,6 @@ def run(event: str, job: str, name: str, args: list[str]) -> None:
         RELEASE(name)
     I.ledger_append({"event": event, "job": job, "status": "done" if code == 0 else "failed",
                      "exit": code})
+    if code == "timeout":
+        I.ledger_append({"event": "job_killed", "job": job, "what":
+                         f"UNKNOWN: {job} killed at the {TIMEOUT_S / 60:g} min limit"})

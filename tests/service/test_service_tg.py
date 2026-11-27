@@ -101,3 +101,32 @@ def test_no_reply_holds_the_chat_id(client, card, ran):
     for data in (f"approve:{card.id}", f"approve:{card.id}", "x"):
         assert CHAT not in tap(client, data).text
     assert all(CHAT not in json.dumps(x) for x in interfaces.ledger_read("2026-11-27"))
+
+
+def test_a_failed_tap_is_not_recorded_so_the_retry_is_handled(home, card, ran, monkeypatch):
+    from starlette.testclient import TestClient
+
+    from pagelog.service import app as service_app
+    c = TestClient(service_app.app, raise_server_exceptions=False)
+    real = interfaces.cards_decide
+
+    def broken(*a):
+        raise OSError("disk full")
+    monkeypatch.setattr(interfaces, "cards_decide", broken)
+    assert tap(c, f"decline:{card.id}", update_id=77).status_code == 500
+    monkeypatch.setattr(interfaces, "cards_decide", real)
+    r = tap(c, f"decline:{card.id}", update_id=77)
+    assert r.json()["text"] == REPLY["declined"] and cards.get(card.id).state == "declined"
+
+
+@pytest.mark.parametrize("message", ["text", 5, ["x"], {"chat": "x"}])
+def test_an_odd_message_field_is_ignored(client, card, ran, message):
+    update = {"update_id": next(_ids), "callback_query": {
+        "id": "q", "data": f"approve:{card.id}", "message": message}}
+    r = client.post("/tg", content=json.dumps(update), headers=KEY)
+    assert r.status_code == 200 and r.content == b""
+    assert cards.get(card.id).state == "pending"
+
+
+def test_a_non_object_update_is_400(client):
+    assert client.post("/tg", content=b"[1]", headers=KEY).status_code == 400

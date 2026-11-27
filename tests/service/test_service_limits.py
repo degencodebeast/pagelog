@@ -69,3 +69,12 @@ def test_check_over_the_limit_is_429(client, one_receipt):
         client.get("/", headers={"Fly-Client-IP": "203.0.113.7"})
     r = client.post("/check", data={"id": RID}, headers={"Fly-Client-IP": "203.0.113.7"})
     assert r.status_code == 429
+
+
+@pytest.mark.parametrize("rid", ["-/20261127T100000Z", "--/20261127T100000Z",
+                                 "a-/20261127T100000Z", "a--b/20261127T100000Z"])
+def test_a_watch_part_that_is_not_a_slug_is_400(client, rid, put):
+    put(receipt.new("breach", "a", stamp="20261127T100000Z"))
+    assert client.post("/check", data={"id": rid}).status_code == 400
+    assert client.get(f"/verify/{rid}").status_code == 400
+    assert client.get(f"/verify/{rid}/receipt.json").status_code == 400

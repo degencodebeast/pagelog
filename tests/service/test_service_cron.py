@@ -58,3 +58,29 @@ def test_a_slot_with_no_end_is_recovered_by_the_next_call(client, ran, monkeypat
     assert client.post("/cron", headers=KEY).status_code == 202
     assert _slots() == [("check", "started"), ("check", "recovered"), ("check", "started"),
                         ("check", "done")]
+
+
+def test_a_running_job_makes_the_next_call_busy_not_recovered(client, ran, monkeypatch):
+    from pagelog.service import app as service_app
+    interfaces.ledger_append({"event": "slot", "job": "check", "status": "started"})
+    monkeypatch.setattr(service_app, "_RUNNING", {"check"})
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-27T10:06:00+00:00")
+    assert client.post("/cron", headers=KEY).status_code == 429
+    assert _slots() == [("check", "started"), ("check", "busy")]
+    assert ran["args"] == []
+
+
+def test_the_running_mark_clears_after_the_job(client, ran, monkeypatch):
+    from pagelog.service import app as service_app
+    assert client.post("/cron", headers=KEY).status_code == 202
+    assert service_app._RUNNING == set()
+
+
+def test_a_failed_slot_is_an_end_so_no_recovered(client, ran, monkeypatch):
+    from pagelog.service import jobs
+    monkeypatch.setattr(jobs, "RUN", lambda args: 1)
+    assert client.post("/cron", headers=KEY).status_code == 202
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-27T10:06:00+00:00")
+    assert client.post("/cron", headers=KEY).status_code == 202
+    assert _slots() == [("check", "started"), ("check", "failed"),
+                        ("check", "started"), ("check", "failed")]

@@ -97,6 +97,7 @@ def test_verify_pass_on_a_real_loop_receipt_with_no_paid_call(client, loop, no_p
 def test_downloads_are_the_stored_bytes(client, loop):
     watch = loop["watch"]
     copy = client.get(f"/verify/{loop['id']}/copy")
+    assert copy.headers["x-content-type-options"] == "nosniff"
     assert copy.content == store.read_cache(watch, loop["copy_filename"])
     assert hashlib.sha256(copy.content).hexdigest() == loop["hashes"]["file_sha256"]["value"]
     prev = client.get(f"/verify/{loop['id']}/previous").content

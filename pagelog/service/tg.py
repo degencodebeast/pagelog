@@ -47,18 +47,20 @@ def _seen_path():
     return home() / "tg_seen.jsonl"
 
 
-def _first_time(update_id: int) -> bool:
-    """Record the id; False when it was seen before."""
+def _seen(update_id: int) -> bool:
     p = _seen_path()
     with _LOCK:
-        seen = {json.loads(x)["update_id"] for x in p.read_text().splitlines() if x.strip()} \
-            if p.exists() else set()
-        if update_id in seen:
-            return False
+        return p.exists() and update_id in {
+            json.loads(x)["update_id"] for x in p.read_text().splitlines() if x.strip()}
+
+
+def _record(update_id: int) -> None:
+    """Called only after the update is handled, so a failed try can come again (N1)."""
+    p = _seen_path()
+    with _LOCK:
         p.parent.mkdir(parents=True, exist_ok=True)
         with open(p, "a") as fh:
             fh.write(json.dumps({"update_id": update_id}) + "\n")
-        return True
 
 
 def _answer(query_id: str, text: str | None = None,
@@ -80,17 +82,27 @@ async def tg(request: Request) -> Response:
         return Response(status_code=401)
     try:
         update = json.loads(await request.body())
+        if not isinstance(update, dict):
+            raise TypeError
         update_id = update["update_id"]
         if not isinstance(update_id, int) or isinstance(update_id, bool):
             raise TypeError
     except (ValueError, KeyError, TypeError):
         return Response(status_code=400)
-    if not _first_time(update_id):
+    if _seen(update_id):
         return Response(status_code=200)
+    reply = _handle(update)  # an exception leaves the id unrecorded: Telegram's retry is handled
+    _record(update_id)
+    return reply
+
+
+def _handle(update: dict[str, Any]) -> Response:
     query = update.get("callback_query")
     if not isinstance(query, dict) or not isinstance(query.get("id"), str):
         return Response(status_code=200)
-    chat = ((query.get("message") or {}).get("chat") or {}).get("id")
+    message = query.get("message")
+    chat = message.get("chat") if isinstance(message, dict) else None
+    chat = chat.get("id") if isinstance(chat, dict) else None
     chat_id = I.config_load().chat_id
     if not chat_id or str(chat) != str(chat_id):
         return Response(status_code=200)

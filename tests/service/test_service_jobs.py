@@ -121,3 +121,65 @@ def test_the_child_is_killed_at_its_time_limit(monkeypatch):
     t = time.monotonic()
     assert jobs._child(["-c", "import time; time.sleep(30)"]) == "timeout"
     assert time.monotonic() - t < 10
+
+
+@pytest.fixture
+def slow_pagelog(monkeypatch, tmp_path):
+    """A fake `pagelog` that sleeps; the real child runner; fake Task hold."""
+    script = tmp_path / "pagelog"
+    script.write_text("#!/bin/sh\nsleep 30\n")
+    script.chmod(0o755)
+    released = []
+    monkeypatch.setattr(jobs, "PAGELOG", str(script))
+    monkeypatch.setattr(jobs, "HOLD", lambda name: None)
+    monkeypatch.setattr(jobs, "BEAT", lambda name, stop: None)
+    monkeypatch.setattr(jobs, "RELEASE", released.append)
+    monkeypatch.setattr(jobs, "TIMEOUT_S", 0.3)
+    return released
+
+
+def _killed_lines(job):
+    from pagelog.core import interfaces
+    lines = interfaces.ledger_read("2026-11-27")
+    return ([x for x in lines if x.get("job") == job and x.get("status") == "failed"],
+            [x for x in lines if x["event"] == "job_killed" and x["job"] == job])
+
+
+def test_a_cron_job_is_killed_at_its_limit(client, slow_pagelog):
+    assert client.post("/cron", headers={"X-Pagelog-Cron": "cron-secret-for-tests"}).status_code == 202
+    failed, killed = _killed_lines("check")
+    assert failed[0]["exit"] == "timeout" and failed[0]["event"] == "slot"
+    assert killed[0]["what"] == "UNKNOWN: check killed at the 0.005 min limit"
+    assert slow_pagelog == ["pagelog-check-20261127t100030z"]
+
+
+def test_an_approve_job_is_killed_at_its_limit(client, slow_pagelog):
+    from pagelog.core import cards
+    card = cards.create("demo-pkg/20261127T090000Z", {"package": "demo-pkg"})
+    update = {"update_id": 1, "callback_query": {"id": "q", "data": f"approve:{card.id}",
+                                                 "message": {"chat": {"id": "CHAT-ID-77001"}}}}
+    r = client.post("/tg", json=update,
+                    headers={"X-Telegram-Bot-Api-Secret-Token": "tg-secret-for-tests"})
+    assert r.status_code == 200
+    failed, killed = _killed_lines("approve")
+    assert failed[0]["event"] == "approve_job" and failed[0]["exit"] == "timeout"
+    assert killed[0]["what"].startswith("UNKNOWN: approve killed at the")
+    assert slow_pagelog == [f"pagelog-approve-{card.id}"]
+
+
+def test_the_default_limit_is_50_minutes():
+    assert jobs.TIMEOUT_S == 50 * 60
+
+
+def test_stop_all_kills_a_running_child_group(slow_pagelog, monkeypatch):
+    monkeypatch.setattr(jobs, "TIMEOUT_S", 30)
+    out = {}
+    t = threading.Thread(target=lambda: out.setdefault("code", jobs._child([])))
+    t.start()
+    for _ in range(100):
+        if jobs._CHILDREN:
+            break
+        time.sleep(0.02)
+    jobs.stop_all()
+    t.join(10)
+    assert out["code"] == -9 and not jobs._CHILDREN

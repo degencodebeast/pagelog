@@ -8,6 +8,7 @@ child jobs that do.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
@@ -100,6 +101,17 @@ def home_page(request: Request) -> Response:
     return HTMLResponse(html)
 
 
+def _valid_id(rid: str) -> bool:
+    """`<watch>/<UTC>` whose watch part is already a slug, so no two ids name one file."""
+    m = RECEIPT_ID.fullmatch(rid)
+    if not m:
+        return False
+    try:
+        return I.store_slug(m.group(1)) == m.group(1)
+    except ValueError:  # for example "-" or "--": nothing left after slugging
+        return False
+
+
 def _receipt_bytes(rid: str) -> bytes | None:
     watch, stamp = RECEIPT_ID.fullmatch(rid).groups()
     try:
@@ -116,7 +128,7 @@ async def check(request: Request) -> Response:
             rid = str(form.get("id", "")).strip()
     except Exception:  # a body the form parser refuses
         return _error(400)
-    if not RECEIPT_ID.fullmatch(rid):
+    if not _valid_id(rid):
         return _error(400)
     if _receipt_bytes(rid) is None:
         return _error(404)
@@ -143,7 +155,7 @@ def verify(request: Request) -> Response:
     if (over := _limited(request)) is not None:
         return over
     m = _VERIFY.fullmatch(request.path_params["rest"])
-    if not m:
+    if not m or not _valid_id(m.group(1)):
         return _error(400)
     rid, part = m.groups()
     raw = _receipt_bytes(rid)
@@ -169,7 +181,8 @@ def verify(request: Request) -> Response:
 def _download(data: bytes, name: str) -> Response:
     media = _MEDIA.get(os.path.splitext(name)[1], "application/octet-stream")
     return Response(data, media_type=media,
-                    headers={"Content-Disposition": f"attachment; filename=\"{name}\""})
+                    headers={"Content-Disposition": f"attachment; filename=\"{name}\"",
+                             "X-Content-Type-Options": "nosniff"})
 
 
 # ---------- /demo/pricing ----------
@@ -184,6 +197,8 @@ def demo_pricing(request: Request) -> Response:
 # ---------- /cron ----------
 
 _CRON_LOCK = threading.Lock()
+_RUNNING: set[str] = set()  # cron jobs this process is running now
+_ENDS = ("done", "missed", "failed")
 
 
 def _slots(job: str) -> list[dict[str, Any]]:
@@ -208,14 +223,24 @@ def cron(request: Request) -> Response:
         if last and now - datetime.fromisoformat(last["utc"]) < CRON_GAP:
             I.ledger_append({"event": "slot", "job": job, "status": "doubled"})
             return Response(status_code=429)
-        if last and not any(x.get("status") in ("done", "missed")
-                            for x in slots[slots.index(last) + 1:]):
+        if job in _RUNNING:  # never two runs of one job: paid calls and alerts would double
+            I.ledger_append({"event": "slot", "job": job, "status": "busy"})
+            return Response(status_code=429)
+        if last and not any(x.get("status") in _ENDS for x in slots[slots.index(last) + 1:]):
             I.ledger_append({"event": "slot", "job": job, "status": "recovered",
                              "slot_utc": last["utc"]})
         I.ledger_append({"event": "slot", "job": job, "status": "started"})
+        _RUNNING.add(job)
     name = f"pagelog-{job}-{I.clock_stamp(now).lower()}"
-    return Response(status_code=202, background=BackgroundTask(
-        jobs.run, "slot", job, name, CRON_JOBS[job]))
+    return Response(status_code=202, background=BackgroundTask(_cron_job, job, name))
+
+
+def _cron_job(job: str, name: str) -> None:
+    try:
+        jobs.run("slot", job, name, CRON_JOBS[job])
+    finally:
+        with _CRON_LOCK:
+            _RUNNING.discard(job)
 
 
 # ---------- app ----------
@@ -236,4 +261,10 @@ routes = [
     Mount("/static", app=StaticFiles(directory=CSS.with_name("static")), name="static"),
 ]
 
-app = Starlette(routes=routes, max_body_size=MAX_BODY)
+@contextlib.asynccontextmanager
+async def _lifespan(app: Starlette):
+    yield
+    jobs.stop_all()  # a clean stop kills running child jobs (N3)
+
+
+app = Starlette(routes=routes, max_body_size=MAX_BODY, lifespan=_lifespan)
