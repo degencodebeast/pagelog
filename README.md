@@ -113,7 +113,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 
 - Watch more registries, starting with crates.io for Rust. Today Pagelog watches npm only.
 - Follow npm's registry changes feed (`replicate.npmjs.com`) to catch a publish within about a minute. The cost is an always-on listener and one more allowed host. npm hooks were sunset in July 2024.
-- Read a run that is not final again at the next check.
+- Read a run that is still not final after 4 dataset reads again at the next check. Today that check gives UNKNOWN.
 - Restore a lost saved copy from Box before a new baseline.
 - Put a short hash of the decision state in the alert line.
 - A 30-day split, so a repository move long ago gets a review level.
@@ -136,6 +136,9 @@ The key and login scan reports counts and pattern names only, never a matched va
 | Every connector call goes through `https://api.sprites.dev/v1/gateway`. | file: pagelog/core/gateway.py |
 | A secret is stored only as its SHA-256; a plain secret is refused. | test: tests/core/test_cli.py::test_secrets_set_rejects_plain_secret |
 | Pagelog opens a pin PR only for an approved card. | test: tests/release/test_open_pr.py::test_approved_card_opens_the_pin_pr |
+| A pending card opens no pin PR. | test: tests/release/test_open_pr.py::test_a_card_that_is_not_approved_opens_nothing[pending] |
+| A declined card opens no pin PR. | test: tests/release/test_open_pr.py::test_a_card_that_is_not_approved_opens_nothing[declined] |
+| A card that is done opens no second pin PR. | test: tests/release/test_open_pr.py::test_a_card_that_is_not_approved_opens_nothing[done] |
 | The release agent has six read tools and no write, merge or Box tool. | test: tests/release/test_agent.py::test_six_read_tools_and_no_merge_box_or_write_tool |
 | The release agent's tool call limit is six. | test: tests/release/test_agent.py::test_tool_call_limit_is_six |
 | The PR base branch is `main`, and Pagelog has no merge call. | file: pagelog/release/pr.py |
@@ -148,7 +151,11 @@ The key and login scan reports counts and pattern names only, never a matched va
 | `pagelog-test-package-harmless` 1.0.1 was flagged live. | [TAKE: receipt link] |
 | `pagelog-test-package-harmless` 1.0.4 was not flagged live. | [TAKE: receipt link] |
 | A clean release sends no alert. | test: tests/release/test_clean_release_silent.py::test_clean_release_stays_silent |
-| Code rules flag a release that adds a dependency, adds or changes an install script, drops its trusted publisher, has no matching git tag, or changes its repository. | file: pagelog/design/text.py |
+| A release that adds a dependency and an install script, with no matching git tag, fires those three rules. | test: tests/release/test_rules.py::test_test_package_take_fires_dependency_script_and_tag |
+| A new install script always fires. | test: tests/release/test_rules_props.py::test_a_new_install_script_always_fires |
+| A changed install script fires. | test: tests/release/test_rules_0930_readings.py::test_a_changed_install_script_text_fires |
+| A dropped trusted publisher fires, on the axios 1.14.1 replay. | test: tests/release/test_rules.py::test_axios_replay_fires_three_rules_with_the_stored_flag_shape |
+| A changed repository fires. | test: tests/release/test_rules_0930_readings.py::test_a_changed_repository_fires_repository_changed |
 | A dropped repository field gives a review, never an alert alone. | test: tests/design/test_claim_rules.py::test_claim_names_the_level_repository_dropped_returns[drop_alone0] |
 | A removed version gives a review, or an alert when Pagelog had flagged it. | test: tests/design/test_claim_rules.py::test_claim_names_every_level_version_removed_can_return |
 | The DNS policy file allows three hosts and denies every other domain. | test: tests/deploy/test_dns_policy.py::test_policy_allows_three_hosts_and_denies_the_rest |
@@ -187,6 +194,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 | A live receipt re-checks PASS at `/verify`. | [TAKE: receipt link] |
 | The live key scan found no key pattern and counts one login file from the Sprite base image. | [TAKE: receipt link] |
 | A repository move is read back at most 20 stable releases. | file: pagelog/release/rules.py |
+| A page run that is still empty after 4 dataset reads gives UNKNOWN. | test: tests/watch/test_slow_render.py::test_empty_after_4_reads_is_unknown_with_ids |
 | npm hooks were sunset in July 2024. | url: https://github.blog/changelog/2024-07-16-sunset-notice-npm-hooks-api-endpoints/ |
 
 ## Credits
