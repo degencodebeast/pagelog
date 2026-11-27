@@ -50,7 +50,7 @@ These counts come only from receipts that exist. They are not a rate.
 
 - The Sprite holds no key. Pagelog sends no API key on a model call, and it stores a secret only as its SHA-256. The key and login scan never prints a matched value. Live scan: [TAKE: receipt link]
 - Pagelog records a gateway 403 refusal with its layer: our block list, our allow list or the connector list. A 403 with any other body is an unknown result. Live 403 lines: [TAKE: live 403 lines]
-- The agent has no delete tool, and the Box allow list has no delete or overwrite path. The evidence store's Box calls are a folder list, a folder create and a file upload; an upload to a name that exists stops with no overwrite. Only the breach check (`pagelog breach-check`) sends a Box delete and an overwrite, on purpose, to test the allow list.
+- The agent has no delete tool, and the Box allow list has no delete or overwrite path. The evidence store's Box calls are a folder list, a folder create and a file upload; an upload to a name that exists stops with no overwrite. The breach check (`pagelog breach-check`) sends a Box delete and an overwrite on purpose, to test the gateway's block and allow lists.
 - Anyone can re-check a verdict at `/verify` for free. One edited byte in a copy gives MISMATCH. Receipt: [TAKE: receipt link]
 
 ## Connector rights
@@ -195,7 +195,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 | The alert carries the hash prefix and the Re-check link, even with long text. | test: tests/alert/test_alert.py::test_long_free_text_never_cuts_hash_or_recheck |
 | A saved copy is written to Box and checked before the Sprite cache gets it. | file: pagelog/core/store.py |
 | The evidence store's Box calls are a folder list, a folder create and a file upload; an upload to a name that exists stops with no overwrite. | file: pagelog/core/store.py |
-| Only the breach check (`pagelog breach-check`) sends a Box delete and an overwrite, on purpose, to test the allow list. | test: tests/scan/test_breach.py::test_both_box_calls_get_403_with_their_layers_and_the_copy_is_unchanged |
+| The breach check (`pagelog breach-check`) sends a Box delete and an overwrite on purpose, to test the gateway's block and allow lists. | test: tests/scan/test_breach.py::test_both_box_calls_get_403_with_their_layers_and_the_copy_is_unchanged |
 | A re-check never calls the model. | test: tests/verify/test_recheck.py::test_never_calls_the_model |
 | The key and login scan never prints a matched value. | test: tests/scan/test_scan.py::test_no_value_leaks |
 | The Sprite holds no key. | [TAKE: receipt link] |
