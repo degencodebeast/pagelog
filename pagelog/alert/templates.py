@@ -104,12 +104,9 @@ def alert(r: dict[str, Any], prefix: str | None) -> str:
 
 
 def _base_line(pkg: dict[str, Any]) -> str | None:
-    """The release-rule base line, as 13f put it in the package evidence (Q-13f-16)."""
-    for e in pkg.get("evidence") or []:
-        if isinstance(e, str) and (e == "no judged clean version to pin"
-                                   or ": not judged by Pagelog before; matching tag: " in e):
-            return trim(e, 300)
-    return None
+    """The release-rule base line, as 13f put it in `package.base_line` (Q-08d-1)."""
+    line = pkg.get("base_line")
+    return trim(line, 300) if isinstance(line, str) and line else None
 
 
 def fix_card(r: dict[str, Any], found: str, prefix: str | None) -> str:
