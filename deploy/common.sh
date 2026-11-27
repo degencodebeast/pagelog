@@ -10,11 +10,15 @@ TARGET="hack-pagelog"   # the only Sprite these scripts deploy to; another targe
 # so a code sync can never touch config.toml, secrets.toml, cache/, ledger.jsonl or cards/.
 DATA_DIR="/home/sprite/pagelog"
 CODE_DIR="${PAGELOG_REMOTE_CODE_DIR:-/home/sprite/pagelog-src}"
+# The lock that the last good `uv sync` installed (N2). Beside the code folder, so the
+# code sync (rsync --delete) never touches it; written only after a good sync.
+installed_lock() { printf '%s.installed-uv.lock' "$CODE_DIR"; }
 NAME_RE='^[a-z0-9][a-z0-9-]*$'
 
 MODE=""          # dry-run | live
 SPRITE=""
 CHAT_ID_FILE=""
+ONLINE=""        # redeploy --online: networked uv sync, only with no DNS policy on
 STEP=0
 SP=()            # sprite CLI target flags
 WORK=""
@@ -47,6 +51,9 @@ parse_args() {  # $1 = "deploy" or "redeploy", then the script's arguments
       --chat-id-file)
         [ "$kind" = deploy ] || die "--chat-id-file is for deploy.sh only"
         CHAT_ID_FILE="${2:?--chat-id-file needs a path}"; shift 2 ;;
+      --online)
+        [ "$kind" = redeploy ] || die "--online is for redeploy.sh only"
+        ONLINE=1; shift ;;
       -h|--help) usage; exit 0 ;;
       *) usage >&2; die "unknown argument: $1" ;;
     esac
@@ -128,7 +135,17 @@ sync_code() {
   "${cmd[@]}"
 }
 
-uv_sync() {
-  step "uv sync on the Sprite (locked; uv.lock is never changed)"
-  remote "$(in_code 'uv --version; uv sync --locked')"
+uv_sync() {  # uv_sync [--offline]: runtime packages only; uv.lock is never changed (Q-11-7)
+  # --locked fails when uv.lock does not match pyproject.toml; --no-dev leaves out pytest and hypothesis.
+  # Later Sprite steps use `uv run --no-sync`, because a plain `uv run` would install the dev group.
+  # Only a good sync writes the installed-lock marker, so a failed sync keeps the old one (N2).
+  step "uv sync on the Sprite (locked, no dev group${1:+, offline: no download}), then the installed-lock marker"
+  local cmd out
+  cmd="$(in_code "uv --version; uv sync --locked --no-dev${1:+ $1}; cp uv.lock $(printf %q "$(installed_lock)"); echo 'uv sync: PASS'")"
+  show sprite exec "${SP[@]}" -- bash -lc "$cmd"
+  echo "    (pass only if the output holds: uv sync: PASS)"
+  [ "$MODE" = live ] || return 0
+  out="$(sprite exec "${SP[@]}" -- bash -lc "$cmd" 2>&1)" || true
+  echo "$out"
+  grep -qxF 'uv sync: PASS' <<<"$out" || die "uv sync failed after the code sync: the new code is on the Sprite but the venv is the old one. Do not start or restart the service; the installed-lock marker is unchanged, so the next redeploy sees the change. Fix the cause, then redeploy (builder's yes)."
 }

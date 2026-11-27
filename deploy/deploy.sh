@@ -72,7 +72,7 @@ uv_sync
 
 # ---- 4. Connectors
 step "GET /v1/gateway/list: exactly one connection per provider (prints providers and counts only)"
-remote_expect "gateway/list: PASS" "$(in_code 'uv run --locked python deploy/remote_checks.py gateway')"
+remote_expect "gateway/list: PASS" "$(in_code 'uv run --no-sync python deploy/remote_checks.py gateway')"
 
 # ---- 5. secrets.toml
 step "create secrets.toml (empty, mode 600; kept if it exists)"
@@ -101,19 +101,19 @@ SETS=(
 [ -z "${AZURE_SECTION_END:-}" ] || SETS+=(watch.azure-functions.section_end "$AZURE_SECTION_END")
 cmds=""
 for ((i = 0; i < ${#SETS[@]}; i += 2)); do
-  cmds+="uv run --locked pagelog config set $(printf '%q %q' "${SETS[i]}" "${SETS[i+1]}"); "
+  cmds+="uv run --no-sync pagelog config set $(printf '%q %q' "${SETS[i]}" "${SETS[i+1]}"); "
 done
 remote "$(in_code "$cmds")"
 # `config set <key> --stdin` reads one line (added by ticket 05d; this branch merges after it).
 # One sprite exec per value, so no command can read another value's line.
 printf '%s\n' "$DEMO_PRICING_URL" | remote_stdin "<DEMO_PRICING_URL>" \
-  "$(in_code 'uv run --locked pagelog config set watch.demo-pricing.url --stdin')"
+  "$(in_code 'uv run --no-sync pagelog config set watch.demo-pricing.url --stdin')"
 printf '%s\n' "$OPENROUTER_PRICING_URL" | remote_stdin "<OPENROUTER_PRICING_URL>" \
-  "$(in_code 'uv run --locked pagelog config set watch.openrouter-pricing.url --stdin')"
+  "$(in_code 'uv run --no-sync pagelog config set watch.openrouter-pricing.url --stdin')"
 
 # ---- 7. Chat id
 step "write chat_id to config.toml: piped from the private file, never printed, logged or on a command line"
-CHAT_CMD="$(in_code 'uv run --locked pagelog config set chat_id --stdin')"
+CHAT_CMD="$(in_code 'uv run --no-sync pagelog config set chat_id --stdin')"
 if [ "$MODE" = live ]; then
   chat_id | remote_stdin "<chat id from --chat-id-file>" "$CHAT_CMD"
 else
@@ -122,7 +122,7 @@ fi
 
 # ---- 8. Free check of the config
 step "free check: core.config.load() (watch slugs and 'chat id set: yes' only)"
-remote_expect "chat id set: yes" "$(in_code 'uv run --locked python deploy/remote_checks.py config')"
+remote_expect "chat id set: yes" "$(in_code 'uv run --no-sync python deploy/remote_checks.py config')"
 
 # ---- 9. Sleep and wake
 WAIT="${PAGELOG_IDLE_WAIT:-90}"
@@ -146,7 +146,7 @@ remote_expect "awake:" 'echo "awake: $(date -u +%Y-%m-%dT%H:%M:%SZ)"'
 
 # ---- 10. Watch list
 step "pagelog watch list (no chat id; skipped as 'not built yet' until the router has it)"
-WL_CMD="$(in_code 'uv run --locked python deploy/remote_checks.py watch-list')"
+WL_CMD="$(in_code 'uv run --no-sync python deploy/remote_checks.py watch-list')"
 show sprite exec "${SP[@]}" -- bash -lc "$WL_CMD"
 echo '    (decided from the text first: "not built yet" is reported; FAIL, a traceback, no output or an error exit stops)'
 if [ "$MODE" = live ]; then
