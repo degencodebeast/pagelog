@@ -358,6 +358,12 @@ def config_set_value(key: str, value: str) -> None:
     ...
 
 
+@_forward("pagelog.core.config", "check_repo")
+def config_check_repo(repo: str) -> str:
+    """The repo when it is a GitHub owner/name, else ValueError."""
+    ...
+
+
 @_forward("pagelog.core.config", "public_watches")
 def config_public_watches(cfg: Config) -> list[dict[str, Any]]:
     """Watch fields safe to print. The chat id is never part of it."""
