@@ -23,7 +23,6 @@ from anthropic import omit
 
 from pagelog.core import clock, ledger, store
 from pagelog.core import interfaces as I
-from pagelog.core.cost import APIFY_PRICE
 from pagelog.core.interfaces import BudgetExhausted, GatewayError, Refusal, Refused, Unknown
 from pagelog.release import rules, sources, urls
 
@@ -35,7 +34,7 @@ TOOL_CALL_LIMIT = 6
 CAP_USD = 0.01                 # per investigation
 RESULT_TOKENS = 400            # allowance for one tool result in the next model turn
 RESULT_CHARS = 1500            # tools return short, code-extracted fields
-MIN_RUN_USD = round(APIFY_PRICE["actor-start"] + APIFY_PRICE["fetch"], 8)   # cheapest run: start + one fetch
+MIN_RUN_USD = sources.APIFY_USD   # no run unless the hold left pays the whole run hold
 TOOL_USD = {"npm_record": sources.APIFY_USD, "release_page": sources.APIFY_USD}
 TOOLS = ("npm_record", "github_tags", "advisory", "release_page", "repos_using", "saved_record")
 INSTRUCTIONS = [
@@ -87,25 +86,30 @@ class Run:
     def spent(self) -> float:
         return self.model_usd() + sum(i["usd"] for i in self.cost_items)
 
-    def note_usage(self, body: bytes, sent: bytes = b"") -> None:
+    def note_usage(self, body: bytes, sent: bytes = b"", ok: bool = True) -> None:
         """Count one model turn. A correct reply has no more output tokens than the request's own
         `max_tokens` and no more input tokens than the request had bytes; any other count (a
-        negative, a float, a string, a bool, a huge int) makes the turn not reported."""
+        negative, a float, a string, a bool, a huge int) makes the turn not reported. So does a
+        200 reply with no usable `usage` object. A reply that is not a 200 costs nothing."""
         self.model_calls += 1
+        if not ok:
+            return
         try:
-            u = json.loads(body).get("usage") or {}
+            u = json.loads(body).get("usage")
             max_out = json.loads(sent).get("max_tokens")
         except (ValueError, AttributeError):
-            return
+            u = max_out = None
         if not isinstance(max_out, int) or isinstance(max_out, bool) or max_out < 0:
             max_out = MAX_TOKENS
-        keys = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
-        got = [0 if u.get(k) is None else I.valid_count(u.get(k))
-               for k in (*keys, "output_tokens")] if isinstance(u, dict) else [None]
-        if None in got or sum(got[:3]) > len(sent) or got[3] > max_out:
+        cache = ("cache_creation_input_tokens", "cache_read_input_tokens")
+        got = None
+        if isinstance(u, dict) and "input_tokens" in u and "output_tokens" in u:
+            got = [I.valid_count(u["input_tokens"]), I.valid_count(u["output_tokens"]),
+                   *(0 if u.get(k) is None else I.valid_count(u.get(k)) for k in cache)]
+        if got is None or None in got or got[0] + got[2] + got[3] > len(sent) or got[1] > max_out:
             self.usage_bad, self.last_turn_tokens = True, 0
             return
-        i, o = sum(got[:3]), got[3]
+        i, o = got[0] + got[2] + got[3], got[1]
         self.tokens_in, self.tokens_out = self.tokens_in + i, self.tokens_out + o
         self.last_turn_tokens = i + o
 
@@ -141,7 +145,8 @@ class GatewayTransport(httpx2.BaseTransport):
             run.stopped_early = True
             raise BudgetStop(f"model request {run.model_calls + 1} is past the limit of "
                              f"{MAX_MODEL_REQUESTS}")
-        if not budget_allows(run.spent(), 0.0, len(body) // 3 + 1, run.cap_usd):
+        # 1 token a byte: the most input tokens a reply may report (see note_usage)
+        if not budget_allows(run.spent(), 0.0, len(body) + 1, run.cap_usd):
             run.stopped_early = True
             raise BudgetStop(f"the next model request would pass the USD {run.cap_usd} cap")
         headers = {k: v for k, v in request.headers.items() if k.lower() not in _DROP_OUT}
@@ -150,7 +155,7 @@ class GatewayTransport(httpx2.BaseTransport):
         except Refused as e:
             self.run.refusals.append(refusal_dict(e.refusal))
             raise
-        self.run.note_usage(r.body, body)
+        self.run.note_usage(r.body, body, r.status == 200)
         out = {k: v for k, v in r.headers.items() if k.lower() not in _DROP_IN}
         return httpx2.Response(r.status, headers=out, content=r.body)
 

@@ -161,7 +161,9 @@ def test_each_model_request_is_checked_against_the_hold(world):
     big = [{**FLAGS[0], "rule": f"{FLAGS[0]['rule']}_{i}"} for i in range(600)]
     out = agent.investigate(big, CTX)
     assert out["cost_usd"] <= agent.CAP_USD and out["stopped_early"]
-    assert len(world.model_requests) == 3
+    assert len(world.model_requests) == 2
+    assert len(out["tool_calls"]) < agent.TOOL_CALL_LIMIT           # not the tool-call limit
+    assert out["found"].startswith("agent stopped at its cap")      # the budget pre-check stopped it
 
 
 def test_a_turn_with_more_input_tokens_than_bytes_sent_is_not_reported(world):

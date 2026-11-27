@@ -218,4 +218,51 @@ def test_release_cost_a_hold_below_the_cheapest_run_refuses_with_no_gateway_call
     out = tools["npm_record"](package="axios", version="1.14.1")
     assert "no Apify run" in out and len(world.calls) == before and not apify_posts(world)
     assert [i for i in run.cost_items if i["what"].startswith("apify")] == []     # nothing was spent
-    assert agent.MIN_RUN_USD == 0.00155
+    assert agent.MIN_RUN_USD == HOLD
+
+
+def test_release_cost_a_hold_of_less_than_the_run_hold_refuses_with_no_gateway_call(monkeypatch, tmp_path):
+    world, run, tools = tool_world(monkeypatch, tmp_path, 0.0019, {"fetch": 1})
+    out = tools["npm_record"](package="axios", version="1.14.1")
+    assert "no Apify run" in out and not apify_posts(world)
+    world, run, tools = tool_world(monkeypatch, tmp_path / "b", 0.002, {"fetch": 1})   # exactly the hold
+    tools["npm_record"](package="axios", version="1.14.1")
+    assert len(apify_posts(world)) == 1 and "maxTotalChargeUsd=0.002&" in apify_posts(world)[0]
+
+
+# ---------- the usage of a 200 reply ----------
+
+@pytest.mark.parametrize("reply", [b'{"usage": null}', b'{"usage": []}', b'{"content": []}',
+                                   b"not json", b"[1, 2]", b'{"usage": {}}',
+                                   b'{"usage": {"input_tokens": 5}}'])
+def test_release_cost_a_200_reply_without_usable_usage_is_not_reported(reply):
+    run = agent.Run("axios", "1.14.1", "axios", "s")
+    run.note_usage(reply, SENT)
+    assert run.usage_bad and run.spent() == 0.01 and run.model_calls == 1
+
+
+def test_release_cost_a_reply_that_is_not_a_200_costs_nothing():
+    run = agent.Run("axios", "1.14.1", "axios", "s")
+    run.note_usage(b"not json", SENT, ok=False)
+    assert not run.usage_bad and run.spent() == 0.0 and run.model_calls == 1
+
+
+def test_release_cost_a_big_request_with_the_most_input_tokens_it_may_report_stays_under_the_hold(
+        monkeypatch, tmp_path):
+    """The transport estimates 1 token a byte, the same bound note_usage accepts."""
+    import httpx
+    from pagelog.core import gateway
+    world = World(monkeypatch, tmp_path)
+    world.script = [text("done", 1)]
+    world.script[0]["usage"] = {"input_tokens": 0, "output_tokens": 1}
+    original = world.handle
+
+    def handle(req):
+        if "/gateway/anthropic/" in req.url.path:
+            world.script[0]["usage"]["input_tokens"] = len(req.content) - 50
+        return original(req)
+    monkeypatch.setattr(gateway, "TRANSPORT", httpx.MockTransport(handle))
+    big = [{**FLAGS[0], "rule": f"{FLAGS[0]['rule']}_{i}"} for i in range(1500)]
+    agent.investigate(big, CTX)
+    settle = [s for s in holds_and_settles() if s[0].startswith("agent ")]
+    assert len(settle) == 1 and settle[0][2] <= 0.01
