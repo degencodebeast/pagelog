@@ -1,0 +1,178 @@
+"""Final words from the design export, as data. Plain text, sentence case, no em dash.
+
+`MESSAGE` and `FIX_CARD` are the Telegram lines, one line per key, filled with str.format.
+`*_ORDER` give the line order of each message. A key missing from a message (`page`,
+`stopped_early`, `replay`) shows only when the receipt has that value. `PAGE` holds the words
+of `/`, `/verify` and the error pages. Verdicts and re-check results stay in capitals: they
+are fixed codes.
+"""
+from __future__ import annotations
+
+# ALERT and UNKNOWN for one check receipt.
+MESSAGE = {
+    "head": "{verdict}: {watch}",
+    "page": "Page: {page}",
+    "reason": "Reason: {reason}",
+    "changed": "Changed: {removed} to {added}{more}",
+    "removed": "Removed: {line}{more}",
+    "added": "Added: {line}{more}",
+    "more": " (+{n} more {lines})",
+    "rule": "Rule: {rule}",
+    "hash": "Hash: {prefix} (first 16 hex of the copy's SHA-256)",
+    "no_hash": "Hash: no copy",
+    "cost": "Cost: USD {total}",
+    "cost_items": "Cost: USD {total} ({items})",
+    "cost_unknown": "Cost: unknown",
+    "recheck": "Re-check: {public_url}/verify/{receipt_id}",
+}
+ALERT_ORDER = ("head", "page", "changed", "rule", "hash", "cost", "recheck")
+UNKNOWN_ORDER = ("head", "page", "reason", "hash", "cost", "recheck")
+
+FIX_CARD = {
+    "replay": "Replay of a saved record",
+    "suspect": "Suspect release: {name} {bad}",
+    "rules_fired": "Rules fired: {rules}",
+    "agent_found": "Agent found: {found}",
+    "stopped_early": "Agent stopped early at its cost cap; findings so far are above",
+    "your_repo": "Your repo: {exposure}",
+    "fix": "Fix: pin {name} to {good} (last good version)",
+    "refused": "Refused calls: {count}",
+    "refused_layers": "Refused calls: {count} ({layers})",
+}
+FIX_CARD_ORDER = ("replay", "suspect", "rules_fired", "agent_found", "stopped_early",
+                  "your_repo", "fix", "refused", "hash", "cost", "recheck")
+
+# Inline buttons under a fix card (Telegram draws them), and the replies after a tap.
+# A second tap on a used card sends no new message.
+BUTTONS = {"approve": "Approve", "decline": "Decline"}
+REPLY = {"approved": "Pin PR opened: {pr_url}", "declined": "Declined. No PR opened."}
+
+# Words a line shows when the receipt has no value.
+EMPTY = {"rule": "not stated", "rules_fired": "none", "found": "nothing",
+         "exposure": "not checked"}
+
+# Cost item names as code writes them -> the vendor-named words on screen. Exact names only,
+# so a number never names the wrong work. An item with no entry shows its raw name.
+COST_NAMES = {
+    "apify fetch": "Apify fetch",
+    "apify npm record": "Apify npm record",
+    "apify npm_record": "Apify npm record",
+    "apify release_page": "Apify release page",
+    "scorer": "OpenRouter score",
+}
+# The agent's item carries its model and token counts after this start.
+COST_NAME_STARTS = {"anthropic ": "Anthropic agent"}
+
+
+def cost_name(what: str) -> str:
+    if what in COST_NAMES:
+        return COST_NAMES[what]
+    for start, name in COST_NAME_STARTS.items():
+        if what.startswith(start):
+            return name
+    return what
+
+
+PAGE = {
+    "name": "Pagelog",
+    "footer": "Read only. No paid call runs on this page.",
+    "sample": "sample data",
+    # /
+    "sentence": ("Pagelog is a keyless agent on a Fly.io Sprite. It watches the packages and "
+                 "pages you depend on, proves what changed, and hands you the fix."),
+    "video": "Watch the 3-minute video",
+    "video_coming": "Video coming",
+    "receipts": "Latest receipts",
+    "receipts_empty": "No receipts yet.",
+    "columns": ("Verdict", "Watch", "UTC time", "Hash prefix and witness", "Cost",
+                "Re-check link"),
+    "no_verdict": "no verdict",
+    "replay": "replay",
+    "rules": "rules {rules_version}",
+    "time": "{utc} UTC",
+    "no_copy": "no copy",
+    "no_alert": "no alert sent",
+    "sent_to": "sent to Telegram at {utc} UTC",
+    "sent_no_copy": "alert sent, no copy to witness",
+    "cost_total": "USD {total}",
+    "no_paid_call": "no paid call",
+    "recheck_link": "Re-check",
+    "kinds": {"page": "page", "package": "npm package", "breach": "breach check"},
+    "form_title": "Check it yourself",
+    "form_label": "Receipt id",
+    "form_button": "Re-check",
+    "form_help": ("Paste a receipt id from the list above. The re-check is free and never "
+                  "calls the model."),
+    "claims_title": "What this proves, and what it does not",
+    "claims": (
+        ("Re-checkable.", "Anyone can re-check a receipt for free. A re-check computes the "
+         "verdict again from the saved copies, the saved score and the rules version. It "
+         "never calls the model."),
+        ("What a hash proves.", "The copy you download matches the 16-hex hash prefix sent "
+         "in its alert. Telegram's server timestamp on that alert shows when the hash "
+         "existed."),
+        ("What a suspect release means.", "Four code rules flag a release: no matching tag, "
+         "a new dependency, a new install script, or a dropped trusted publisher. A flag "
+         "claims only what its rule found."),
+        ("", "Every cost names its vendor."),
+        ("", "Replays are labelled."),
+    ),
+    # /verify
+    "back": "All receipts",
+    "result_label": "Re-check result",
+    "receipt_label": "Receipt",
+    "rule_line": "Rule: {rule}",
+    "rules_fired_line": "Rules fired: {rules}",
+    "breach_rule": "a breach check records refusals only",
+    "witness_sent": "Telegram's server timestamp, the outside witness of when this hash existed.",
+    "witness_none": "No alert, so this receipt has no outside witness.",
+    "total": "Total",
+    "PASS": "The saved copies, the saved score and rules {rules_version} give the same "
+            "verdict: {verdict}.",
+    "PASS_package": "The saved npm record and tag list give the same rules fired under rules "
+                    "{rules_version}: {rules}.",
+    "MISMATCH": "The copy does not match its hash. Reason: {reason}.",
+    "RULES CHANGED": "This check used rules {rules_version}. Today's rules are rules {today}.",
+    "today_label": "Today's result, not the receipt's verdict",
+    "today": "Today's result under rules {today}: {verdict}.",
+    "RECORD ONLY": ("This receipt has no copy. Only the record itself is checked: its own hash "
+                    "and fields match."),
+    "hashes": "Hashes",
+    "file_sha256": "file_sha256 of the copy",
+    "file_sha256_now": "file_sha256 of the copy, computed now",
+    "prefix_sent": "16-hex prefix sent in the alert",
+    "prefix_from_record": "(no alert sent; prefix shown from the record)",
+    "prefix_match": "prefix matches the copy",
+    "prefix_no_match": "prefix does not match the copy",
+    "previous_sha256": "Previous copy, body_sha256",
+    "box_sha1": "Box SHA-1",
+    "box_sha1_note": "upload check",
+    "no_copy_hashes": "No copy, so there are no copy hashes. The record's own hash and fields match.",
+    "change": "Change",
+    "removed": "Removed",
+    "added": "Added",
+    "suspect_release": "Suspect release",
+    "last_good": "Last good version",
+    "your_repo": "Your repo",
+    "refusals": "Refusals",
+    "no_refusals": "No refused calls.",
+    "refusal_fields": ("Call", "Layer", "Status", "Body"),
+    "injection_flags": "Injection flags",
+    "injection_note": "flags only; they never change the verdict",
+    "no_injection_flags": "No injection flags.",
+    "key_scan": "Key scan: {result} ({patterns} key patterns, {logins} login files)",
+    "downloads": "Downloads",
+    "download_copy": "Copy",
+    "download_previous": "Previous copy",
+    "download_receipt": "Receipt",
+    "laptop": "Re-check it on your laptop",
+    "laptop_cmd": "pagelog verify --files <copy> <previous> <receipt>",
+    # error pages
+    "400_title": "That is not a receipt id",
+    "400_body": "A receipt id looks like the ones in the list on the home page.",
+    "404_title": "No such receipt",
+    "404_body": "Check the id and try again.",
+    "429_title": "Too many requests",
+    "429_body": "Wait a minute, then try again.",
+    "error_back": "Back to all receipts",
+}
