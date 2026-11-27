@@ -119,6 +119,25 @@ def _tell(rcpt: Receipt) -> dict[str, Any] | None:
             "prefix": sent.get("prefix"), "prefix_of": sent.get("prefix_of")}
 
 
+def _sent_since(day: str, mark: int | None, slug: str) -> bool:
+    """True when an alert or a fix card for `slug` went out after ledger line `mark` (G32).
+    The alert module writes one `alert` or `fix_card` line per send, with `receipt_id`
+    `<watch>/<stamp>`. Only lines after `mark` count: an earlier run's alert hides nothing.
+    If the Lagos day changed during the dispatch, the whole new day counts too. When the ledger
+    cannot be read (no mark, or a damaged line), say True: the safe side is no second alert."""
+    if mark is None:
+        return True
+    try:
+        lines = ledger.read(day)[mark:]
+        now_day = clock.lagos_day()
+        if now_day != day:
+            lines += ledger.read(now_day)
+    except Exception:
+        return True
+    return any(e.get("event") in ("alert", "fix_card")
+               and str(e.get("receipt_id", "")).startswith(slug + "/") for e in lines)
+
+
 def _scan_once() -> dict[str, Any] | None:
     """One key scan per run (not per watch). Counts and pattern names only. Not built or any
     error: one ledger line and `key_scan: null`; the job goes on."""
@@ -231,30 +250,37 @@ def _check_one(w: WatchConfig, replay: str | None) -> Receipt:
 
 def check(watch_id: str | None = None, replay: str | None = None) -> list[Receipt]:
     """Check one watch or all. `replay` is a saved page body used instead of a fetch (the
-    receipt says `replay: true`). `npm` watches wait for release (TC22)."""
+    receipt says `replay: true`). `npm` watches go to the release flow (TC22, TC61)."""
     watches = [w for w in config.load().watches if watch_id in (None, w.slug)]
     if watch_id and not watches:
         raise ValueError(f"no watch {watch_id!r}")
     global _key_scan
-    _key_scan = _scan_once() if any(w.kind != "npm" for w in watches) else None  # npm waits
+    _key_scan = _scan_once() if any(w.kind != "npm" for w in watches) else None  # npm: no page scan
     out: list[Receipt] = []
     for w in watches:
-        if w.kind == "npm":
-            ledger.append({"event": "check_skipped", "watch": w.slug, "what": "waits for release"})
-            continue
         _sent.discard(w.slug)
+        day = clock.lagos_day()
+        mark: int | None = None
         try:
-            out.append(_check_one(w, replay))
+            if w.kind == "npm":
+                try:
+                    mark = len(ledger.read(day))
+                except Exception:  # unreadable ledger: still dispatch, see _sent_since
+                    pass
+                out.append(interfaces.release_dispatch(w, replay=replay))
+            else:
+                out.append(_check_one(w, replay))
         except BudgetExhausted as e:
             ledger.append({"event": "check_skipped", "watch": w.slug, "what": str(e)})
             break
         except Exception as e:  # one watch's bug must not stop the others
-            if w.slug in _sent:  # an alert is out: no second one
+            if w.slug in _sent or (w.kind == "npm" and _sent_since(day, mark, w.slug)):
+                # an alert is out: no second one
                 ledger.append({"event": "check_failed", "watch": w.slug, "what": type(e).__name__})
                 continue
             try:
                 out.append(_unknown(w, f"check failed: {type(e).__name__}: {e}",
-                                    {"stamp": clock.stamp(), "page": w.url,
+                                    {"stamp": clock.stamp(), "page": w.url, "replay": bool(replay),
                                      "fetched_utc": clock.now().isoformat(timespec="seconds")},
                                     [], []))
             except Exception:

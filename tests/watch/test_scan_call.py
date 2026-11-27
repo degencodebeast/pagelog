@@ -2,7 +2,7 @@ import json
 
 from conftest import FIX
 from pagelog.core import config, interfaces
-from pagelog.core.interfaces import ScanResult
+from pagelog.core.interfaces import BudgetExhausted, ScanResult
 
 BASE = (FIX / "page_base.md").read_text()
 
@@ -75,6 +75,10 @@ def test_check_through_the_real_scan_forward(world, monkeypatch, tmp_path):
 def test_no_scan_when_every_selected_watch_is_npm(world, monkeypatch):
     calls = []
     monkeypatch.setattr(interfaces, "scan_run", lambda: calls.append(1))
+
+    def stop(w, replay=None):  # a stub that ends the job with no receipt
+        raise BudgetExhausted("2026-11-29")
+    monkeypatch.setattr(interfaces, "release_dispatch", stop)
     config.set_value("watch.axios.slug", "axios")
     config.set_value("watch.axios.kind", "npm")
     assert world.run_check("axios") == [] and not calls

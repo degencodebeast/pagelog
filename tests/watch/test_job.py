@@ -39,15 +39,17 @@ def test_no_score_but_code_rule_still_decides(world):
     assert r["verdict"] == "ALERT" and "score missing" in r["rule"]
 
 
-def test_npm_watch_waits_for_release(world):
+def test_npm_watch_goes_to_the_release_flow(world, monkeypatch):
+    from pagelog.core import interfaces
+    sent = []
+    monkeypatch.setattr(interfaces, "release_dispatch",
+                        lambda w, replay=None: sent.append(w.slug) or {"watch": w.slug})
     config.set_value("watch.axios.slug", "axios")
     config.set_value("watch.axios.kind", "npm")
     config.set_value("watch.axios.npm_package", "axios")
     world.page(BASE)
     out = world.run_check(None)
-    assert [r["watch"] for r in out] == ["demo"]
-    assert any(e.get("event") == "check_skipped" and e["what"] == "waits for release"
-               and e["watch"] == "axios" for e in world.ledger())
+    assert sent == ["axios"] and "demo" in [r["watch"] for r in out]
 
 
 def test_spend_goes_through_reserve_and_failed_checks_count(world):
