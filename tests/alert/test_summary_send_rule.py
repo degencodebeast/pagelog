@@ -31,15 +31,15 @@ def test_alert_not_sent_alone_sends_summary(rec):  # noqa: F811
     _not_sent(rec)
     alert.daily_summary(DAY)
     (p,) = rec.payloads
-    assert "alerts not sent: 1" in p["text"].splitlines()
-    assert "missed checks" not in p["text"] and "budget cap" not in p["text"]
+    assert "Alerts not sent: 1" in p["text"].splitlines()
+    assert "Missed checks" not in p["text"] and "budget cap" not in p["text"]
 
 
 def test_missed_slot_alone_sends_summary(rec):  # noqa: F811
     _missed()
     alert.daily_summary(DAY)
     (p,) = rec.payloads
-    assert p["text"].splitlines()[-1] == "missed checks: 1"
+    assert p["text"].splitlines()[-1] == "Missed checks: 1"
     assert p["text"].startswith(f"Daily summary {DAY} (19:00 to 19:00 Lagos): 0 REVIEW")
 
 
@@ -47,7 +47,7 @@ def test_skipped_at_cap_alone_sends_summary(rec):  # noqa: F811
     _skipped()
     alert.daily_summary(DAY)
     (p,) = rec.payloads
-    assert p["text"].splitlines()[-1] == "checks skipped at the budget cap: 1"
+    assert p["text"].splitlines()[-1] == "Checks skipped at the budget cap: 1"
 
 
 def test_other_slot_or_status_is_not_a_missed_check(rec):  # noqa: F811
@@ -92,9 +92,9 @@ def test_earlier_summary_line_after_counts_and_not_counted(rec, monkeypatch):  #
     alert.daily_summary("2026-11-28")
     (p,) = rec.payloads
     print(p["text"])
-    assert p["text"].splitlines()[-3:] == ["missed checks: 1", "",
-                                           f"earlier summary not sent: {DAY}"]
-    assert "alerts not sent" not in p["text"]
+    assert p["text"].splitlines()[-3:] == ["Missed checks: 1", "",
+                                           f"Earlier summary not sent: {DAY}"]
+    assert "Alerts not sent" not in p["text"]
 
 
 def test_all_four_triggers(rec):  # noqa: F811
@@ -109,18 +109,18 @@ def test_all_four_triggers(rec):  # noqa: F811
     lines = p["text"].splitlines()
     assert lines[0].endswith(": 1 REVIEW")
     assert "REVIEW: sample-cloud-pricing" in lines
-    i = lines.index("alerts not sent: 1")
+    i = lines.index("Alerts not sent: 1")
     assert lines.index("REVIEW: sample-cloud-pricing") < i
-    assert lines[i:] == ["alerts not sent: 1",
+    assert lines[i:] == ["Alerts not sent: 1",
                          "Not sent: ALERT alert for sample-cloud-pricing/20261127T080011Z",
-                         "", "missed checks: 2", "", "checks skipped at the budget cap: 1"]
+                         "", "Missed checks: 2", "", "Checks skipped at the budget cap: 1"]
 
 
 def test_zero_count_lines_are_left_out(rec):  # noqa: F811
     receipt.write(page_receipt("REVIEW"))
     alert.daily_summary(DAY)
     text = rec.payloads[0]["text"]
-    for word in ("alerts not sent", "missed checks", "budget cap", "checks failed"):
+    for word in ("Alerts not sent", "Missed checks", "budget cap", "Checks failed"):
         assert word not in text
 
 
@@ -145,8 +145,8 @@ def test_missed_summary_slot_is_an_earlier_summary_not_a_missed_check(rec, monke
     alert.daily_summary(DAY)
     (p,) = rec.payloads
     print(p["text"])
-    assert p["text"].splitlines()[-3:] == ["missed checks: 1", "",
-                                           f"earlier summary not sent: {DAY}"]
+    assert p["text"].splitlines()[-3:] == ["Missed checks: 1", "",
+                                           f"Earlier summary not sent: {DAY}"]
 
 
 def test_counts_survive_the_length_cut(rec):  # noqa: F811
@@ -164,8 +164,8 @@ def test_counts_survive_the_length_cut(rec):  # noqa: F811
     text = p["text"]
     print(text[-160:], len(text))
     assert len(text) <= 4096
-    assert text.splitlines()[-3:] == ["missed checks: 1", "",
-                                      "checks skipped at the budget cap: 1"]
+    assert text.splitlines()[-3:] == ["Missed checks: 1", "",
+                                      "Checks skipped at the budget cap: 1"]
     assert text.count("REVIEW: watch-") < 14
 
 
@@ -177,7 +177,7 @@ def test_not_sent_rows_are_capped_at_twenty(rec):  # noqa: F811
     (p,) = rec.payloads
     lines = p["text"].splitlines()
     print(p["text"])
-    assert "alerts not sent: 25" in lines
+    assert "Alerts not sent: 25" in lines
     assert sum(x.startswith("Not sent:") for x in lines) == 20
     assert "and 5 more" in lines
     assert len(p["text"]) < 4096
@@ -221,4 +221,4 @@ def test_missed_summary_slot_after_2300_utc_shows_the_lagos_date(rec, monkeypatc
     alert.daily_summary("2026-11-28")
     (p,) = rec.payloads
     print(p["text"])
-    assert p["text"].splitlines()[-1] == "earlier summary not sent: 2026-11-28"
+    assert p["text"].splitlines()[-1] == "Earlier summary not sent: 2026-11-28"

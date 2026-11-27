@@ -178,11 +178,11 @@ def summary(day: str, reviews: list[dict[str, Any]], not_sent: list[dict[str, An
     line follows the REVIEW list and shows only when it is above 0; `earlier`: dicts with a
     "day" key for earlier summaries that were not sent, one line each after the counts (not
     counted, no trigger). `not_sent` rows (at most NOT_SENT_ROWS, then "and N more") go under
-    "alerts not sent: N". The count lines are the fixed tail: a long REVIEW list is cut first."""
+    "Alerts not sent: N". The count lines are the fixed tail: a long REVIEW list is cut first."""
     base = _public_url()
     lines = [f"Daily summary {day} (19:00 to 19:00 Lagos): {len(reviews)} REVIEW"]
     if failed:
-        lines.append(f"checks failed: {failed}")
+        lines.append(f"Checks failed: {failed}")
     for r in reviews:
         lines += ["", f"REVIEW: {r.get('watch') or r.get('id')}"]
         change = change_line(r.get("diff"))
@@ -191,15 +191,15 @@ def summary(day: str, reviews: list[dict[str, Any]], not_sent: list[dict[str, An
         lines.append(recheck_line(r.get("id"), base))
     tail: list[str] = []
     if not_sent:
-        tail += ["", f"alerts not sent: {len(not_sent)}"]
+        tail += ["", f"Alerts not sent: {len(not_sent)}"]
         tail += [trim(not_sent_row(x), NOT_SENT_ROW_CHARS) for x in not_sent[:NOT_SENT_ROWS]]
         if len(not_sent) > NOT_SENT_ROWS:
             tail.append(f"and {len(not_sent) - NOT_SENT_ROWS} more")
     if missed:
-        tail += ["", f"missed checks: {missed}"]
+        tail += ["", f"Missed checks: {missed}"]
     if skipped:
-        tail += ["", f"checks skipped at the budget cap: {skipped}"]
+        tail += ["", f"Checks skipped at the budget cap: {skipped}"]
     if earlier:
         tail.append("")
-        tail += [f"earlier summary not sent: {x.get('day')}" for x in earlier]
+        tail += [f"Earlier summary not sent: {x.get('day')}" for x in earlier]
     return fit(lines, tail)

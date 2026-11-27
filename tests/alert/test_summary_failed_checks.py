@@ -15,13 +15,13 @@ def test_summary_counts_failed_checks(rec):  # noqa: F811
     _failed("b")
     alert.daily_summary("2026-11-27")
     (p,) = rec.payloads
-    assert "checks failed: 2" in p["text"].splitlines()
+    assert "Checks failed: 2" in p["text"].splitlines()
 
 
 def test_summary_hides_failed_line_when_none(rec):  # noqa: F811
     receipt.write(page_receipt("REVIEW"))
     alert.daily_summary("2026-11-27")
-    assert "checks failed" not in rec.payloads[0]["text"]
+    assert "Checks failed" not in rec.payloads[0]["text"]
 
 
 def test_failed_checks_alone_do_not_send_summary(rec):  # noqa: F811

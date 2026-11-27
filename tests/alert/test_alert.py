@@ -298,7 +298,7 @@ def test_replay_and_stopped_early_lines(rec):
     alert.fix_card({"receipt": r, "found": "x", "plan": {}})
     lines = rec.payloads[0]["text"].splitlines()
     assert lines[0] == "Replay of a saved record"
-    assert lines[4] == "Agent stopped early at its cost cap; findings so far are above"
+    assert lines[4] == "The agent stopped early at its cost cap. Its findings so far are above."
 
 
 def test_confirm_pr(rec):
@@ -364,7 +364,7 @@ def test_summary_names_each_message_not_sent(rec):
     card_id = next(x["card_id"] for x in ledger.read("2026-11-27") if x.get("what") == "fix_card")
     assert "None" not in text
     assert text.splitlines()[-4:] == [
-        "alerts not sent: 3",
+        "Alerts not sent: 3",
         "Not sent: PR confirmation",
         "Not sent: ALERT alert for sample-cloud-pricing/20261127T080011Z",
         f"Not sent: fix card {card_id} for sample-dates/20261127T091207Z"]

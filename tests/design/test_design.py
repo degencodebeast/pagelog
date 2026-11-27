@@ -363,7 +363,7 @@ def test_sample_messages_match_the_export():
         "Suspect release: @sample/dates 2.4.1",
         "Rules fired: new dependency, new install script, no matching tag",
         "Agent found: no advisory at OSV for 2.4.1",
-        "Agent stopped early at its cost cap; findings so far are above",
+        "The agent stopped early at its cost cap. Its findings so far are above.",
         "Your repo: range allows 2.4.1; lockfile pins 2.4.0",
         "Fix: pin @sample/dates to 2.4.0 (last good version)",
         "Refused calls: 1 (our_allow_list)",

@@ -139,7 +139,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--all", action="store_true", help="check every watch")
     s.add_argument("--watch", metavar="ID", help="check one watch")
     s.add_argument("--replay", metavar="FIXTURE", help="use a saved fixture, no fetch")
-    s.add_argument("rest", nargs="*", help="skeleton form: <slug> <url>")
+    s.add_argument("rest", nargs="*", help="one page check: <slug> <url>")
     s.set_defaults(func=_check_route)
 
     s = sub.add_parser("budget", help="spend so far against the full-loop budget")
