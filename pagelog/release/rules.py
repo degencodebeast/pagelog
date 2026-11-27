@@ -17,6 +17,7 @@ import json
 import re
 import shlex
 import unicodedata
+from datetime import datetime
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
@@ -207,17 +208,17 @@ def _takeover(doc: dict[str, Any], v: str) -> list[dict[str, Any]]:
     predecessor: the move happened before Pagelog looked, and neither version is judged."""
     b = previous(doc, v)
     name = doc.get("name") if isinstance(doc.get("name"), str) else ""
-    for _ in range(MAX_WALK):   # SF1: walk back through stable versions; a deeper move is missed
-        pred = previous(doc, b) if b else None
-        if not pred:
-            return []
-        if _repo(doc["versions"][b]) and _repo(doc["versions"][pred]) \
-                and _key(doc["versions"][b]) != _key(doc["versions"][pred]):   # both name one (Q-13f-1)
+    walk = []   # SF1: the base and the stable versions below it, MAX_WALK deep; a deeper move is missed
+    while b and len(walk) <= MAX_WALK:
+        walk.append(b)
+        b = previous(doc, b)
+    named = [x for x in walk if _repo(doc["versions"][x])]   # a version with none is skipped (W5)
+    for x, y in zip(named, named[1:]):   # each named version against the last earlier named one
+        if _key(doc["versions"][x]) != _key(doc["versions"][y]):   # both name one (Q-13f-1)
             return [{"rule": "repository_changed", "package": name, "version": v, "previous": previous(doc, v),
-                     "evidence": [f"repository differs between {pred} and {b}, before the first check; "
+                     "evidence": [f"repository differs between {y} and {x}, before the first check; "
                                   "Pagelog has not judged either one",
-                                  f"the repository moved in {b}, {_published(doc, b)}"]}]
-        b = pred
+                                  f"the repository moved in {x}, {_published(doc, x)}"]}]
     return []
 
 
@@ -345,7 +346,14 @@ def _published(doc: dict[str, Any], version: str) -> str:
     t = doc.get("time")
     got = t.get(version) if isinstance(t, dict) else None
     m = _ISO_UTC.fullmatch(got) if isinstance(got, str) else None
-    return f"published {m.group(1)}" if m else "publish date unknown"
+    if m:
+        for fmt in ("%Y-%m-%dT%H:%M:%S.%fZ", "%Y-%m-%dT%H:%M:%SZ"):
+            try:
+                datetime.strptime(got, fmt)   # a real date and time, not just digits
+                return f"published {m.group(1)}"
+            except ValueError:
+                continue
+    return "publish date unknown"
 
 
 def _accept_hint(watch: str, repo: str) -> str:

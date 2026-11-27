@@ -892,3 +892,36 @@ def test_a_missing_time_map_or_entry_says_unknown():
     doc = _series_doc([("1.0.0", A), ("1.0.1", B), ("1.0.2", B), ("1.0.3", B)])
     doc["time"] = "not a map"
     assert rules._takeover(doc, "1.0.3")[0]["evidence"][1].endswith("publish date unknown")
+
+
+# ---------- W5: a version with no repository field does not hide a takeover ----------
+
+def test_a_bridge_version_with_no_repository_does_not_hide_the_takeover():
+    spec = [(f"1.0.{i}", A) for i in range(4)] + [("1.0.4", "")] + [(f"1.0.{i}", B) for i in range(5, 10)]
+    doc = _series_doc(spec)
+    doc["versions"]["1.0.4"].pop("repository")
+    tags = [f"v1.0.{i}" for i in range(10)]
+    out = rules.outcome(doc, tags)
+    assert out["fired"] == ["repository_changed"] and out["verdict"] == "ALERT"
+    assert out["flags"][0]["evidence"][0].startswith("repository differs between 1.0.3 and 1.0.5,")
+    assert rules.tag_repo(doc, None) is None and rules.judged_now(doc, None, tags) == []
+
+
+def test_a_none_none_b_is_a_takeover_and_a_none_a_is_not():
+    def doc_of(spec):
+        d = _series_doc(spec)
+        for v, r in spec:
+            if not r:
+                d["versions"][v].pop("repository")
+        return d
+    moved = doc_of([("1.0.0", A), ("1.0.1", ""), ("1.0.2", ""), ("1.0.3", B), ("1.0.4", B)])
+    assert rules._takeover(moved, "1.0.4")[0]["evidence"][0].startswith(
+        "repository differs between 1.0.0 and 1.0.3,")
+    back = doc_of([("1.0.0", A), ("1.0.1", ""), ("1.0.2", A), ("1.0.3", A)])
+    assert rules._takeover(back, "1.0.3") == []
+
+
+@pytest.mark.parametrize("entry", ["2026-99-99T99:99:99Z", "2026-02-30T00:00:00.000Z",
+                                   "2026-03-31T25:00:00Z", "2026-13-01T00:00:00.000Z"])
+def test_a_publish_date_that_is_not_a_real_date_says_unknown(entry):
+    assert _takeover_evidence(entry)[1] == "the repository moved in 1.0.1, publish date unknown"
