@@ -312,7 +312,9 @@ def test_a_refused_tag_read_leaves_the_release_unseen(world, monkeypatch):
     world.script = axios_script()
     r2 = release.dispatch(AXIOS)
     assert r2["verdict"] == "ALERT" and "no_matching_tag" in r2["package"]["rules_fired"]
-    assert len(world.cards) == 2
+    # Q-13f-11: the first check, with no tag list, has no tag to match: no pin, so no card then.
+    assert r1["verdict"] == "UNKNOWN" and "no judged clean version to pin" in r1["rule"]
+    assert len(world.cards) == 1
 
 
 def test_seen_is_keyed_on_the_target_and_the_rules_fired(world, monkeypatch):
@@ -342,5 +344,7 @@ def test_the_tag_rule_reads_the_repository_of_the_previous_version(world, monkey
     world.github = gh
     world.script = axios_script()
     r = release.dispatch(AXIOS)
-    assert "no_matching_tag" in r["package"]["rules_fired"]
-    assert not any("/repos/attacker1/" in c for c in world.calls)
+    # Q-13f-11 (a): on a first check the repository moved, so neither side is judged: no tag read
+    assert "repository_changed" in r["package"]["rules_fired"]
+    assert "no_matching_tag" not in r["package"]["rules_fired"]
+    assert r["tags"] is None and not any("/repos/attacker1/" in c for c in world.calls)

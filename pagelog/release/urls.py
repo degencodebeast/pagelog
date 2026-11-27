@@ -56,13 +56,12 @@ def package_name_ok(name: str) -> bool:
 
 def release_page_urls(doc: dict[str, Any], last: dict[str, Any] | None = None) -> list[str]:
     """The allowed list for `release_page`, best first. The repository comes from the manifest
-    of the version the check compares with (`rules.base`), as for the tag rule: the release
+    of the reference version (`rules.tag_repo`), as for the tag read: the release
     under check is the attacker's input. With no clean base there is no repository URL."""
     from pagelog.release import rules
     out = []
     versions = doc.get("versions") if isinstance(doc.get("versions"), dict) else {}
-    prev = rules.base(doc, last) if versions else None
-    repo = repo_of(versions[prev]) if prev else None
+    repo = rules.tag_repo(doc, last) if versions else None   # the tag read's reference (13f)
     if repo:
         out.append(f"https://github.com/{repo}/releases")
     name = doc.get("name")

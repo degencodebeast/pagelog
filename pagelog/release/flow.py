@@ -32,7 +32,7 @@ def _seen_path(watch: str) -> Path:
 
 
 def _seen(watch: str) -> dict[str, Any] | None:
-    """The last live result told for this watch: {"target", "rules", "versions", "flagged"}.
+    """The last live result told for this watch: {"target", "rules", "versions", "flagged", "judged"}.
     A pointer from before ticket 13d has no `versions`: the rules then run with no walk."""
     try:
         got = json.loads(_seen_path(watch).read_text())
@@ -42,12 +42,15 @@ def _seen(watch: str) -> dict[str, Any] | None:
 
 
 def _mark_seen(watch: str, version: str, fired: list[str], versions: list[str],
-               flagged: list[str]) -> None:
+               flagged: list[str], judged: list[str], accepted: Any = None) -> None:
     p = _seen_path(watch)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"target": version, "rules": fired, "versions": versions,
-                               "flagged": flagged}))
+    state = {"target": version, "rules": fired, "versions": versions, "flagged": flagged,
+             "judged": judged}
+    if accepted is not None:   # only kept: `pagelog watch accept-repo` (13g) is what sets it
+        state["accepted_repository"] = accepted
+    tmp.write_text(json.dumps(state))
     tmp.replace(p)
 
 
@@ -118,11 +121,10 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
         return unknown(f"copy not saved: {e}")
 
     # 1b. the tag list (TC11): a code step, not the agent. The repository comes from the
-    # previous version's manifest: the release under check is the attacker's input.
+    # reference version's manifest (`rules.tag_repo`): the release under check is the attacker's input.
     last = None if replay else _seen(watch.slug)
     target = rules.target(doc)
-    prev = rules.base(doc, last)
-    repo, tags = (urls.repo_of(doc["versions"][prev]) if prev else None), None
+    repo, tags = rules.tag_repo(doc, last), None
     if repo:
         try:
             tags = sources.tags(repo)
@@ -135,14 +137,17 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
     # The rules decide (`rules.outcome`, also used by the re-check). Seen means: nothing new,
     # nothing gone, and this target with these rules was told at a live check. A failed tag
     # read never counts as seen, so the next check reads the tags again.
-    o = rules.outcome(doc, tags or [], last)
+    o = rules.outcome(doc, tags or [], last, watch.slug)
     flags, fired, bad, flagged = o["flags"], o["fired"], o["bad"], o["flagged"]
     may_mark = not replay and target is not None and not (repo and tags is None)
 
     def mark() -> None:
         if may_mark:
-            _mark_seen(watch.slug, target, rules.state_rules(doc, tags or [], flagged),
-                       rules.releases(doc), flagged)
+            judged = rules.judged_now(doc, last, tags or [])   # Q-13f-11: what this check compared and judged
+            kept = ((rules._state(last) or {}).get("accepted_repository"))
+            kept = kept if isinstance(kept, str) and kept.strip() else None
+            _mark_seen(watch.slug, target, rules.state_rules(doc, tags or [], flagged, judged, kept),
+                       rules.releases(doc), flagged, judged, kept)
     evidence = [e for f in flags for e in f["evidence"]] + rules.notes(doc, tags)
     readme = doc.get("readme") or ((doc["versions"].get(target) or {}).get("readme") or "")
     readme = readme if isinstance(readme, str) else ""
@@ -161,17 +166,21 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
 
     if o["stopped"]:  # never marked: nothing goes unchecked, and it is never NO CHANGE
         r = package_receipt("UNKNOWN", o["stopped"])
-        _tell(r)
+        if not rules.silent_repeat(doc, last):   # Q-13f-28: a takeover already told: nothing new, say nothing
+            _tell(r)
         return _write(r)
     if not flags:
         mark()
         return _write(package_receipt(o["verdict"], f"no suspect rule fired on {package} {target}"))
     if o["seen"]:  # a card for this release and these rules went out before
         return _write(package_receipt("NO CHANGE", f"{package} {target} was checked before"))
-    if bad is None:  # only "version removed": one plain alert, no agent, no pin
-        gone = [f["version"] for f in flags]
-        r = package_receipt(o["verdict"], "version removed: "
-                            f"{', '.join(rules.clean(v, 50) for v in gone)}")
+    if bad is None:  # only SOFT rules (version removed, repository dropped, a takeover at REVIEW level): one plain alert, no agent, no pin
+        parts = [f"{label}: {', '.join(rules.clean(f['version'], 50) for f in flags if f['rule'] == rule)}"
+                 for rule, label in (("version_removed", "version removed"),
+                                     ("repository_dropped", "repository dropped"),
+                                     ("repository_changed", "repository takeover"))
+                 if any(f["rule"] == rule for f in flags)]
+        r = package_receipt(o["verdict"], "; ".join(parts))
         _tell(r)
         if r["alert"]:
             mark()
@@ -192,10 +201,12 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
     # 4. the pin
     good = o["good"]
     pkg["good"] = good
+    if o["pin_note"]:
+        evidence.append(o["pin_note"])
     added = rules.added_by(doc, flags)
     try:
         if good is None:
-            raise ValueError("no earlier version without a suspect flag")
+            raise ValueError(o["pin_note"] or "no earlier version without a suspect flag")
         plan = pin.prepare(package, good, added)
     except Refused as e:
         refusals.append(agent.refusal_dict(e.refusal))
@@ -205,6 +216,8 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
     if not plan["ok"]:
         r = package_receipt("UNKNOWN", f"{rule}; fix not prepared: {'; '.join(plan['problems'])}")
         _tell(r)
+        if may_mark and r["alert"] and o["moved"]:   # Q-13f-28: a first-check takeover, told once
+            _mark_seen(watch.slug, target, [], rules.releases(doc), o["moved"], [])
         return _write(r)
     pkg["exposure"] = pin.exposure(package, target, plan.pop("exposure_files"))["exposure"]
 
