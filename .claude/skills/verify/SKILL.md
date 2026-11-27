@@ -90,13 +90,13 @@ Run `verify.py live page-loop --live --evidence DIR`. Steps:
 4. It takes a Telegram Desktop screenshot, crops it to `PAGELOG_CROP`, and deletes the uncropped file.
 5. It prints PASS only when the receipt verdict is ALERT, the receipt `alert.message_id` is set, and the cropped screenshot exists. Any other result is FAIL with a matching exit code. The builder looks at the screenshot to confirm the text matches. The builder starts it.
 
-Live pages drive (builder only, read only, no paid call): `verify.py live pages --live --evidence DIR`. Set these variables. The drive also reads `PAGELOG_EVIDENCE` (or takes `--evidence DIR`) and `PAGELOG_CRON_KEY` for `mask()` only. It sends no header, cookie or body:
+Live pages drive (builder only, read only, no paid call): `verify.py live pages --live --evidence DIR`. Set these variables. The drive also reads `PAGELOG_EVIDENCE` (or takes `--evidence DIR`) and `PAGELOG_CRON_KEY` for `mask()` only. It sends no secret header, cookie or body:
 
 - `PAGELOG_LIVE=1`.
-- `PAGELOG_PUBLIC_URL`: the same value as the config `public_url` (`https://`, no trailing slash).
+- `PAGELOG_PUBLIC_URL`: the same value as the config `public_url`. It must be `https://` and a host with an optional port: no path, user, `?`, `#` or backslash (the `pagelog/core/config.py:24` rule without its path part). Any other value stops the drive before any GET.
 - `PAGELOG_LIVE_RECEIPT`: a receipt id `<watch>/<YYYYMMDDTHHMMSSZ>` whose re-check is PASS. A receipt with no copy re-checks as RECORD ONLY (`pagelog/verify/recheck.py:78`), so it fails here.
 
-Steps: `GET /`, then `GET /verify/<receipt>`, one plain GET each. It prints `PASS pages (live): <receipt>` only when both answer 200 and the verify page shows the result box `<div class="code">PASS</div>` (`pagelog/service/pages.py:225-226`). Else it prints `FAIL pages (live): <the first failed check>`. Offline proof: `tests/verify_helper/test_live_pages.py` points the drive at the real app through the Starlette test client.
+Steps: `GET /`, then `GET /verify/<receipt>`, one plain GET each. It never follows a redirect: any 3xx stops the drive with `FAIL pages (live): redirect <status>`. It prints `PASS pages (live): <receipt>` only when both answer 200 and the verify page shows the result box `<div class="code">PASS</div>` (`pagelog/service/pages.py:225-226`). Else it prints `FAIL pages (live): <the first failed check>`. Offline proof: `tests/verify_helper/test_live_pages.py` points the drive at the real app through the Starlette test client.
 
 ## Evidence
 

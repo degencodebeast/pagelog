@@ -20,6 +20,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 LOCK = os.path.join(ROOT, "uv.lock")
@@ -383,14 +385,24 @@ def last_receipt(stdout, slug):
 
 RECEIPT_ID = re.compile(r"[a-z0-9-]+/\d{8}T\d{6}Z")  # pagelog/service/app.py:39
 PASS_WORD = '<div class="code">PASS</div>'  # pagelog/service/pages.py:226, the result box
+# The config rule, copied because the helper does not import pagelog (pagelog/core/config.py):
+#   24: PUBLIC_URL = re.compile(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)*")
+#   36: if not isinstance(url, str) or (url and (len(url) > 200 or not PUBLIC_URL.fullmatch(url))):
+# Here the path part is dropped: the base is a host only, so no userinfo, ?, #, \ or path.
+BASE_URL = re.compile(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?")
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **kw):
+        return None  # a 3xx comes back as an HTTPError with its status; nothing is followed
 
 
 def http_get(url):
-    """One plain GET with no headers or body; an HTTP error is a status, not an exception."""
-    import urllib.error
-    import urllib.request
+    """One plain GET with no secret header, cookie or body. It never follows a redirect. An HTTP
+    error or a 3xx is a status, not an exception."""
+    opener = urllib.request.build_opener(NoRedirect)
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, method="GET"), timeout=20) as r:
+        with opener.open(urllib.request.Request(url, method="GET"), timeout=20) as r:
             return r.status, r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         return e.code, e.read().decode("utf-8", "replace")
@@ -402,8 +414,8 @@ def live_pages(args):
     ev = evidence_dir(args)
     base = os.environ.get("PAGELOG_PUBLIC_URL", "")
     rid = os.environ.get("PAGELOG_LIVE_RECEIPT", "")
-    if not (base.startswith("https://") and not base.endswith("/") and RECEIPT_ID.fullmatch(rid)):
-        print("Set PAGELOG_PUBLIC_URL (the config public_url: https://, no trailing slash) and "
+    if not (len(base) <= 200 and BASE_URL.fullmatch(base) and RECEIPT_ID.fullmatch(rid)):
+        print("Set PAGELOG_PUBLIC_URL (the config public_url: https:// and a host, no path) and "
               "PAGELOG_LIVE_RECEIPT (a receipt id <watch>/<YYYYMMDDTHHMMSSZ> whose re-check is PASS).")
         return 2
     log, checks = [], []
@@ -412,6 +424,9 @@ def live_pages(args):
         log.append(f"GET {path} -> {status}\n")
         with open(os.path.join(ev, f"pages-live-{name}.html"), "w") as fh:
             fh.write(mask(body))
+        if 300 <= status < 400:
+            checks.append((f"redirect {status}", False, path))
+            break
         checks.append((f"GET {path} is 200", status == 200, str(status)))
         if want_pass:
             checks.append((f"GET {path} shows the PASS word", PASS_WORD in body,

@@ -101,8 +101,88 @@ def test_gate_closed_refuses_before_any_get(gate, monkeypatch, capsys):
     ("https://pagelog.test/", "demo/20261127T080000Z"),
     ("https://pagelog.test", "demo/../x"),
     ("https://pagelog.test", ""),
+    ("https://u:p@pagelog.test", "demo/20261127T080000Z"),
+    ("https://pagelog.test?q=1", "demo/20261127T080000Z"),
+    ("https://pagelog.test#x", "demo/20261127T080000Z"),
+    ("https://evil.example\\@pagelog.test", "demo/20261127T080000Z"),
+    ("https://pagelog.test/x", "demo/20261127T080000Z"),
+    ("https://pagelog.test", "../demo/20261127T080000Z"),
+    ("https://pagelog.test", "demo/20261127T080000Z/../x"),
 ])
 def test_bad_url_or_receipt_stops_before_any_get(gate, monkeypatch, url, rid):
     monkeypatch.setenv("PAGELOG_PUBLIC_URL", url)
     monkeypatch.setenv("PAGELOG_LIVE_RECEIPT", rid)
     assert V.live(args()) == 2 and gate == []
+
+
+def test_bare_pass_outside_the_result_box_fails(gate, loop, no_paid, monkeypatch, capsys):
+    """A MISMATCH page from the real app (one byte of the saved copy changed) that also holds
+    the bare word PASS in its text."""
+    from pagelog.core import store
+    copy = Path(store.cache_dir(loop["watch"])) / loop["copy_filename"]
+    copy.write_bytes(copy.read_bytes() + b"x")
+    real = V.http_get
+    monkeypatch.setattr(V, "http_get", lambda url: (lambda s, b: (s, b + "<p>PASS</p>"))(*real(url)))
+    monkeypatch.setenv("PAGELOG_LIVE_RECEIPT", loop["id"])
+    assert V.live(args()) == 1
+    out = capsys.readouterr().out
+    assert out.rstrip().endswith(f"FAIL pages (live): GET /verify/{loop['id']} shows the PASS word")
+    html = (Path(V.os.environ["PAGELOG_EVIDENCE"]) / "pages-live-verify.html").read_text()
+    assert '<div class="code">MISMATCH</div>' in html and "PASS" in html
+
+
+def test_saved_pages_are_masked(gate, monkeypatch):
+    leak = '{"chat_id": 12345} https://api.sprites.dev/v1/gateway/box/AbC_123-x/2.0/folders'
+    monkeypatch.setattr(V, "http_get", lambda url: (200, leak + V.PASS_WORD))
+    monkeypatch.setenv("PAGELOG_LIVE_RECEIPT", "demo/20261127T080000Z")
+    assert V.live(args()) == 0
+    ev = Path(V.os.environ["PAGELOG_EVIDENCE"])
+    for name in ("home", "verify"):
+        text = (ev / f"pages-live-{name}.html").read_text()
+        assert "12345" not in text and "AbC_123-x" not in text
+        assert '"chat_id": "<masked>"' in text and "/v1/gateway/box/<masked>/" in text
+
+
+def test_a_redirect_fails_and_is_not_followed(gate, monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(V, "http_get", lambda url: calls.append(url) or (302, ""))
+    monkeypatch.setenv("PAGELOG_LIVE_RECEIPT", "demo/20261127T080000Z")
+    assert V.live(args()) == 1
+    assert calls == [BASE + "/"]  # stops at the first answer: no /verify GET
+    assert capsys.readouterr().out.rstrip().endswith("FAIL pages (live): redirect 302")
+
+
+def test_http_get_does_not_follow_a_302_to_another_host():
+    """Two loopback servers: the first answers 302 to the second. The second is never read."""
+    import http.server
+    import threading
+
+    hits = {"first": 0, "second": 0}
+
+    def handler(name, status, location=None):
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                hits[name] += 1
+                self.send_response(status)
+                if location:
+                    self.send_header("Location", location)
+                self.end_headers()
+                self.wfile.write(f"{name} host body".encode())
+
+            def log_message(self, *a):
+                pass
+        return H
+
+    second = http.server.HTTPServer(("127.0.0.1", 0), handler("second", 200))
+    first = http.server.HTTPServer(("127.0.0.1", 0), handler(
+        "first", 302, f"http://127.0.0.1:{second.server_port}/"))
+    for srv in (first, second):
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        status, body = V.http_get(f"http://127.0.0.1:{first.server_port}/")
+    finally:
+        for srv in (first, second):
+            srv.shutdown()
+            srv.server_close()
+    assert (status, hits) == (302, {"first": 1, "second": 0})
+    assert body == "first host body"  # the 302 body of the first server
