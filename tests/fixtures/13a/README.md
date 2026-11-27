@@ -4,11 +4,11 @@
   GHSA-fw8c-xr5c-95f9). Versions 1.13.5, 1.13.6 and 1.14.0, their `time` entries, `created`
   and the 1.14.1 `time` entry come from the real full registry record that the S7 npm run
   below fetched on 2026-11-27 (emails, maintainers and contributors removed). 1.14.1 itself
-  is gone from the registry, so its entry is staged from the incident sources: the axios
-  post-mortem (axios#10636) says 1.14.1 added `plain-crypto-js@4.2.1`; the StepSecurity
-  write-up says no tag or commit matches 1.14.1 and that it had no trusted publisher and no
-  `gitHead`. The staged dependency entry is exactly `"plain-crypto-js": "4.2.1"`, as the
-  sources show it; no range string is staged.
+  is gone from the registry, so its entry is staged from the sources below. It is the
+  `package.json` of 1.14.0 with two changes: `"plain-crypto-js": "^4.2.1"` is added to
+  `dependencies`, and the `"prepare": "husky"` script is absent. Every other `package.json`
+  field, including `repository`, equals 1.14.0. Registry metadata of 1.14.1 has no
+  `trustedPublisher` and no `gitHead`.
   `dist-tags.latest` is set to 1.14.1, as at the time of the incident.
 - `axios_tags.synthetic.json`: synthetic, labelled tag list (v1.14.0 exists, v1.14.1 does not).
 - `testpkg_record.synthetic.json`: synthetic, labelled record of the Pagelog test package
@@ -22,3 +22,17 @@
   `packages[""]`, as the demo repo has it; this is `before`. Run 2 on `before`:
   `npm install axios@1.14.0 --save-exact --package-lock-only --ignore-scripts --no-audit
   --no-fund --prefer-offline` (no network call, cache hits only); this is `after`.
+
+## Sources of the staged axios 1.14.1 entry
+
+- StepSecurity, https://www.stepsecurity.io/blog/axios-compromised-on-npm-malicious-versions-drop-remote-access-trojan
+  : the published diff of 1.14.0 to 1.14.1 (the dependency line and the removed `prepare`
+  script), and "no trustedPublisher, no gitHead".
+- https://www.derp.ca/research/axios-npm-supply-chain-rat/ : "No GitHub commit, tag, or OIDC
+  binding exists for either malicious version".
+- ReversingLabs, https://secure.software/npm/packages/axios/malware/1.14.1 : the dependency
+  and the husky removal are the sole change besides the version bump. Manifest SHA-256
+  `5e3e89c7351f385e36bb70286866a62957cc1aaab195539edb8c7bb62968a137`. This is a reference
+  only; no test checks it.
+- The axios post-mortem, axios#10636: names `plain-crypto-js@4.2.1` (the version only, not
+  the manifest line).

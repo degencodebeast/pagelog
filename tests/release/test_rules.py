@@ -20,7 +20,7 @@ def test_axios_replay_fires_three_rules_with_the_stored_flag_shape():
         assert set(f) == {"rule", "package", "version", "previous", "evidence"}
         assert (f["package"], f["version"], f["previous"]) == ("axios", "1.14.1", "1.14.0")
     dep = next(f for f in flags if f["rule"] == "new_dependency")
-    assert dep["evidence"] == ["plain-crypto-js@4.2.1 is new since 1.14.0"]
+    assert dep["evidence"] == ["plain-crypto-js@^4.2.1 is new since 1.14.0"]
 
 
 def test_test_package_take_fires_dependency_script_and_tag():

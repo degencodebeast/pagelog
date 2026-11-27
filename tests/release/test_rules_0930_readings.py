@@ -45,7 +45,7 @@ def test_walk_checks_every_version_since_the_last_check_against_the_last_version
     assert sorted({(f["version"], f["previous"]) for f in flags}) == [
         ("1.14.0", "1.13.6"), ("1.14.1", "1.13.6")]
     dep = next(f for f in flags if f["version"] == "1.14.1" and f["rule"] == "new_dependency")
-    assert dep["evidence"] == ["plain-crypto-js@4.2.1 is new since 1.13.6"]
+    assert dep["evidence"] == ["plain-crypto-js@^4.2.1 is new since 1.13.6"]
 
 
 def test_walk_takes_prereleases_the_same_way():
