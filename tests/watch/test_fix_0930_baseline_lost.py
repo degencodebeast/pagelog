@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import FIX
+from watch_helpers import FIX
 
 BASE = (FIX / "page_base.md").read_text()
 

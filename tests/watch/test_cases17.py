@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from conftest import FIX
+from watch_helpers import FIX
 
 CASES = json.loads((FIX / "cases.json").read_text())
 FAILURES = json.loads((FIX / "failure_items.json").read_text())

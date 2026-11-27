@@ -2,7 +2,7 @@
 a first check with a short page saves no baseline."""
 from pathlib import Path
 
-from conftest import FIX
+from watch_helpers import FIX
 from pagelog.watch import fetching
 
 BASE = (FIX / "page_base.md").read_text()

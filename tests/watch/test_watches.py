@@ -1,6 +1,6 @@
 import pytest
 
-from conftest import CHAT_ID
+from watch_helpers import CHAT_ID
 from pagelog import watch
 from pagelog.core import config
 from pagelog.core.interfaces import WatchConfig

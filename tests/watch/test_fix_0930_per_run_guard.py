@@ -1,7 +1,7 @@
 """TC56: the one-alert-per-watch guard lives in a per-run object, not at module level."""
 from datetime import timedelta
 
-from conftest import FIX
+from watch_helpers import FIX
 from pagelog.watch import job
 
 BASE = (FIX / "page_base.md").read_text()

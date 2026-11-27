@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import CHAT_ID, FIX, REAL_SCORE
+from watch_helpers import CHAT_ID, FIX, REAL_SCORE
 from pagelog.core import clock, config, gateway, interfaces, ledger, store
 
 BASE = (FIX / "page_base.md").read_text()

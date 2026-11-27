@@ -1,6 +1,6 @@
 import json
 
-from conftest import FIX
+from watch_helpers import FIX
 from pagelog.core import config, interfaces
 from pagelog.core.interfaces import BudgetExhausted, ScanResult
 
