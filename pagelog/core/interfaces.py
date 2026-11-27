@@ -1,0 +1,422 @@
+"""The one place where modules meet.
+
+Modules call each other only through the `*_` functions below. Each function
+forwards to the module that implements it; until that module exists the call
+raises NotImplementedError. A contract test checks that every implementation
+keeps the signature declared here.
+
+Naming: `<module>_<function>`, for example `ledger_append` forwards to
+`pagelog.core.ledger.append`. Names come from the system wiring document.
+Results of the later modules (watch, alert, release, verify) are plain dicts
+until their tickets fix richer types; a change to a signature here needs the
+controller's yes.
+"""
+from __future__ import annotations
+
+import functools
+import importlib
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Callable, Literal, Mapping
+
+# ---------- types ----------
+
+Layer = Literal["our_block_list", "our_allow_list", "connector_list", "dns"]
+Verdict = Literal["ALERT", "REVIEW", "IGNORED", "NO CHANGE", "UNKNOWN", "FIRST COPY"]
+ReceiptKind = Literal["page", "package", "unknown", "breach", "approve"]
+CopyKind = Literal["page", "npm", "release_page"]
+CardState = Literal["pending", "approved", "declined", "done"]
+WatchKind = Literal["page", "npm"]
+
+Receipt = dict[str, Any]  # receipt v3 shape, see pagelog.core.receipt
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """A call that a list refused. Goes into the receipt; never retried."""
+    layer: Layer
+    status: int | None
+    body: str
+    call: str
+
+
+@dataclass(frozen=True)
+class Response:
+    status: int
+    body: bytes
+    headers: Mapping[str, str] = field(default_factory=dict)
+
+
+class GatewayError(Exception):
+    """Base class for a call that did not give a usable answer."""
+
+
+class Refused(GatewayError):
+    def __init__(self, refusal: Refusal):
+        super().__init__(f"{refusal.layer}: {refusal.call} -> {refusal.status}")
+        self.refusal = refusal
+
+
+class Unknown(GatewayError):
+    """3xx, empty body, timeout, odd status: UNKNOWN in the receipt, no retry."""
+
+
+class NotVerified(Unknown):
+    """Box stored the copy but its SHA-1 differs from ours."""
+
+
+class BudgetExhausted(Exception):
+    """A spend cap stops the call. str(error) is the user-facing message."""
+
+    def __init__(self, resumes_on: str):
+        super().__init__(f"budget exhausted, resumes on {resumes_on}")
+        self.resumes_on = resumes_on
+
+
+@dataclass(frozen=True)
+class SavedCopy:
+    name: str            # <UTC>.copy.md, <UTC>.copy.json or <UTC>.release-page.md
+    box_path: str
+    box_file_id: str
+    box_sha1: str
+    file_sha256: str
+    cache_path: str
+
+
+@dataclass(frozen=True)
+class SavedReceipt:
+    id: str              # <watch>/<UTC>
+    name: str            # <UTC>.json
+    box_path: str
+    box_file_id: str
+    receipt_sha256: str
+    cache_path: str
+
+
+@dataclass(frozen=True)
+class Reservation:
+    id: str
+    amount_usd: float
+    what: str
+
+
+@dataclass(frozen=True)
+class Card:
+    id: str
+    state: CardState
+    receipt_id: str
+    plan: dict[str, Any]
+    created_utc: str
+    decided_utc: str | None = None
+
+
+@dataclass(frozen=True)
+class WatchConfig:
+    slug: str
+    url: str = ""
+    kind: WatchKind = "page"
+    region_note: str = ""
+    npm_package: str = ""
+    render_wait_ms: int = 0
+    section_start: str = ""
+    section_end: str = ""
+
+
+@dataclass(frozen=True)
+class Config:
+    chat_id: str = ""
+    watches: tuple[WatchConfig, ...] = ()
+    day_cap_usd: float = 0.10
+    month_cap_usd: float = 3.00
+    video_url: str = ""
+
+
+@dataclass(frozen=True)
+class ScanResult:
+    counts: dict[str, int]
+    patterns: list[str]
+    found: bool
+
+
+# ---------- forwarding ----------
+
+DECLARED: dict[str, tuple[str, str, Callable[..., Any]]] = {}
+
+
+def _forward(module: str, name: str):
+    """Mark a stub as the declared signature of `module.name` and forward calls."""
+    def decorate(stub: Callable[..., Any]) -> Callable[..., Any]:
+        @functools.wraps(stub)
+        def call(*args: Any, **kwargs: Any) -> Any:
+            try:
+                target = getattr(importlib.import_module(module), name)
+            except (ImportError, AttributeError) as e:
+                raise NotImplementedError(f"{module}.{name} is not built yet") from e
+            return target(*args, **kwargs)
+        DECLARED[stub.__name__] = (module, name, stub)
+        return call
+    return decorate
+
+
+# ---------- core: clock, rules ----------
+
+@_forward("pagelog.core.clock", "now")
+def clock_now() -> datetime:
+    """Current UTC time, timezone aware. Tests fix it with PAGELOG_NOW."""
+    ...
+
+
+@_forward("pagelog.core.clock", "stamp")
+def clock_stamp(t: datetime | None = None) -> str:
+    """UTC stamp `YYYYMMDDTHHMMSSZ` used in file names and receipt ids."""
+    ...
+
+
+# ---------- core: gateway and direct ----------
+
+@_forward("pagelog.core.gateway", "urls")
+def gateway_urls() -> dict[str, str]:
+    """Provider -> connector base URL, from GET /v1/gateway/list, once per process.
+    Not exactly one connection per provider: raises Unknown."""
+    ...
+
+
+@_forward("pagelog.core.gateway", "call")
+def gateway_call(method: str, url: str, body: bytes | None = None,
+                 headers: Mapping[str, str] | None = None, timeout: float = 200) -> Response:
+    """One call through the gateway. Never follows a 3xx, never retries.
+    403 with a known body: raises Refused. 3xx, empty body, timeout, odd status: raises Unknown."""
+    ...
+
+
+@_forward("pagelog.core.direct", "call")
+def direct_call(host: str, method: str, path: str, body: bytes | None = None) -> Response:
+    """One call to a direct host (api.osv.dev, registry.npmjs.org). A DNS failure raises
+    Refused with layer `dns`. Other failures as `gateway_call`."""
+    ...
+
+
+# ---------- core: store, receipt, ledger ----------
+
+@_forward("pagelog.core.store", "save_copy")
+def store_save_copy(watch: str, stamp: str, kind: CopyKind, data: bytes) -> SavedCopy:
+    """Write the copy to Box, check Box's SHA-1 (mismatch: raises NotVerified), then to the cache."""
+    ...
+
+
+@_forward("pagelog.core.store", "latest_copy")
+def store_latest_copy(watch: str, kind: CopyKind) -> tuple[str, bytes] | None:
+    """Newest cached copy of this kind: (file name, bytes), or None. Box is never read."""
+    ...
+
+
+@_forward("pagelog.core.store", "read_cache")
+def store_read_cache(watch: str, name: str) -> bytes:
+    ...
+
+
+@_forward("pagelog.core.store", "list_receipts")
+def store_list_receipts(limit: int) -> list[Receipt]:
+    """Latest receipts from the cache, newest first, normalised to v3."""
+    ...
+
+
+@_forward("pagelog.core.receipt", "new")
+def receipt_new(kind: ReceiptKind, watch: str, **fields: Any) -> Receipt:
+    """A v3 receipt with every key present. id is `<watch>/<UTC>`."""
+    ...
+
+
+@_forward("pagelog.core.receipt", "load")
+def receipt_load(source: bytes | str | dict[str, Any]) -> Receipt:
+    """Read receipt v1, v2 or v3 and return the v3 shape. Never rewrites the stored file."""
+    ...
+
+
+@_forward("pagelog.core.receipt", "write")
+def receipt_write(receipt: Receipt) -> SavedReceipt:
+    """Box .json, cache .json, then one ledger line. A receipt is never rewritten."""
+    ...
+
+
+@_forward("pagelog.core.ledger", "append")
+def ledger_append(event: dict[str, Any]) -> dict[str, Any]:
+    """Add one line under a file lock. Adds `utc` and `day` (Africa/Lagos date). Returns the line."""
+    ...
+
+
+@_forward("pagelog.core.ledger", "read")
+def ledger_read(day: str) -> list[dict[str, Any]]:
+    """Lines of one day (`YYYY-MM-DD`, Africa/Lagos), oldest first."""
+    ...
+
+
+@_forward("pagelog.core.ledger", "reserve")
+def ledger_reserve(amount_usd: float, what: str) -> Reservation:
+    """Hold money before a paid call. Over the day or month cap: raises BudgetExhausted."""
+    ...
+
+
+@_forward("pagelog.core.ledger", "settle")
+def ledger_settle(reservation: Reservation, actual_usd: float | None) -> None:
+    """Replace the held amount with the real cost; None keeps the held amount."""
+    ...
+
+
+# ---------- core: cards, config, secrets (built by ticket 05b) ----------
+
+@_forward("pagelog.core.cards", "get")
+def cards_get(card_id: str) -> Card:
+    ...
+
+
+@_forward("pagelog.core.cards", "create")
+def cards_create(receipt_id: str, plan: dict[str, Any]) -> Card:
+    """New card in state `pending` with a one-time id."""
+    ...
+
+
+@_forward("pagelog.core.cards", "decide")
+def cards_decide(card_id: str, decision: Literal["approved", "declined", "done"]) -> Card:
+    """One locked write. `declined` and `done` are final; a repeat raises ValueError."""
+    ...
+
+
+@_forward("pagelog.core.config", "load")
+def config_load() -> Config:
+    ...
+
+
+@_forward("pagelog.core.config", "set_value")
+def config_set_value(key: str, value: str) -> None:
+    """`pagelog config set <key> <value>`."""
+    ...
+
+
+@_forward("pagelog.core.secrets", "check")
+def secrets_check(name: str, presented: str) -> bool:
+    """True when SHA-256(presented) equals the stored hash for `name`."""
+    ...
+
+
+@_forward("pagelog.core.secrets", "set_hash")
+def secrets_set_hash(name: str, sha256_hex: str) -> None:
+    """Store a 64-hex SHA-256 only."""
+    ...
+
+
+@_forward("pagelog.cli", "main")
+def cli_main(argv: list[str] | None = None) -> int:
+    ...
+
+
+# ---------- later modules (stubs until their tickets) ----------
+
+@_forward("pagelog.scan", "run")
+def scan_run() -> ScanResult:
+    """Key and login scan. Counts and pattern names only."""
+    ...
+
+
+@_forward("pagelog.watch", "check")
+def watch_check(watch_id: str | None = None, replay: str | None = None) -> list[Receipt]:
+    """The check job: one watch or all; `replay` is a saved fixture path."""
+    ...
+
+
+@_forward("pagelog.watch", "fetch")
+def watch_fetch(watch: WatchConfig) -> dict[str, Any]:
+    ...
+
+
+@_forward("pagelog.watch", "clean")
+def watch_clean(text: str, watch: WatchConfig) -> str:
+    ...
+
+
+@_forward("pagelog.watch", "diff")
+def watch_diff(old: str, new: str) -> dict[str, list[str]]:
+    """{"removed": [...], "added": [...]}"""
+    ...
+
+
+@_forward("pagelog.watch", "score")
+def watch_score(change: dict[str, Any]) -> dict[str, Any]:
+    ...
+
+
+@_forward("pagelog.watch", "verdict")
+def watch_verdict(change: dict[str, Any], score: dict[str, Any] | None,
+                  rules_version: str) -> dict[str, Any]:
+    ...
+
+
+@_forward("pagelog.release", "dispatch")
+def release_dispatch(watch: WatchConfig) -> Receipt:
+    """Check one npm watch: tags, suspect rules, then the agent when a rule fires."""
+    ...
+
+
+@_forward("pagelog.release", "npm_record")
+def release_npm_record(package: str) -> bytes:
+    ...
+
+
+@_forward("pagelog.release", "suspect")
+def release_suspect(record: bytes, tags: list[str]) -> list[dict[str, Any]]:
+    ...
+
+
+@_forward("pagelog.release", "investigate")
+def release_investigate(flags: list[dict[str, Any]]) -> dict[str, Any]:
+    ...
+
+
+@_forward("pagelog.release", "prepare_pin")
+def release_prepare_pin(package: str, good: str) -> dict[str, Any]:
+    ...
+
+
+@_forward("pagelog.release", "open_pr")
+def release_open_pr(card_id: str) -> Receipt:
+    """Opens the pin PR; on a refusal writes its own `approve` receipt."""
+    ...
+
+
+@_forward("pagelog.release", "breach_check")
+def release_breach_check() -> Receipt:
+    """The scripted assumed-breach check; writes its own `breach` receipt."""
+    ...
+
+
+@_forward("pagelog.alert", "send")
+def alert_send(result: Receipt) -> dict[str, Any]:
+    """Telegram alert; returns {"message_id", "date", "prefix"}."""
+    ...
+
+
+@_forward("pagelog.alert", "fix_card")
+def alert_fix_card(investigation: dict[str, Any]) -> Card:
+    ...
+
+
+@_forward("pagelog.alert", "confirm_pr")
+def alert_confirm_pr(pr_url: str) -> None:
+    ...
+
+
+@_forward("pagelog.alert", "daily_summary")
+def alert_daily_summary(day: str) -> None:
+    ...
+
+
+@_forward("pagelog.verify", "recheck")
+def verify_recheck(copy: bytes | None, previous: bytes | None, receipt: Receipt,
+                   rules_version: str | None = None) -> dict[str, Any]:
+    """PASS, MISMATCH, RULES CHANGED or RECORD ONLY. Never calls a model."""
+    ...
+
+
+@_forward("pagelog.verify", "from_url")
+def verify_from_url(url: str) -> dict[str, Any]:
+    ...

@@ -3,7 +3,15 @@ name = "pagelog"
 version = "0.1.0"
 description = "Watch a web page, keep dated copies, alert on price or date changes."
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "starlette",
+    "uvicorn",
+    "python-multipart",
+    "tomli-w",
+    "agno[anthropic]",
+    "anthropic",
+    "httpx",
+]
 
 [project.scripts]
 pagelog = "pagelog.check:main"
