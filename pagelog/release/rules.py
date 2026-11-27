@@ -21,7 +21,8 @@ from typing import Any
 from pagelog.core.interfaces import TooManyReleases
 
 RULES = ("no_matching_tag", "new_dependency", "new_install_script", "trusted_publisher_dropped",
-         "repository_changed", "version_removed")
+         "repository_changed", "repository_dropped", "version_removed")
+SOFT = ("version_removed", "repository_dropped")   # REVIEW only, never ALERT by themselves
 INSTALL_SCRIPTS = ("preinstall", "install", "postinstall")
 INSTALL_FLAGS = ("gypfile", "hasInstallScript")   # `true` counts as an install script
 MAX_WALK = 20
@@ -131,10 +132,15 @@ def _has_prov(m: dict[str, Any]) -> bool:
     return bool(((m.get("dist") or {}).get("attestations") or {}).get("provenance"))
 
 
-def repository_changed(old: dict[str, Any], new: dict[str, Any]) -> bool:
-    """Q-13d-D, default D2: both versions name a repository and the two differ.
-    D1 (a missing field counts as changed) is: `return _repo(new) != _repo(old)`."""
-    return bool(_repo(new) and _repo(old)) and _repo(new) != _repo(old)
+def repository_changed(old: dict[str, Any], new: dict[str, Any]) -> str | None:
+    """Q-13d-D, D1 split by severity: "changed" when both versions name a repository and the
+    two differ (full level); "dropped" when the base names one and the new version none
+    (REVIEW only, see `outcome`); None otherwise. A base with none and a new version with one
+    gives None (Q-13f-1)."""
+    o, n = _repo(old), _repo(new)
+    if not o:
+        return None
+    return "dropped" if not n else "changed" if n != o else None
 
 
 def tag_matches(name: str, version: str, tags: list[str]) -> bool:
@@ -176,9 +182,12 @@ def flags_for(doc: dict[str, Any], version: str, tags: list[str],
     if _has_tp(old) and _has_prov(old) and not _has_tp(new) and not _has_prov(new):
         flag("trusted_publisher_dropped",
              [f"{prev} had a trusted publisher and provenance; {version} has neither"])
-    if repository_changed(old, new):
-        flag("repository_changed", [f"repository {_repo(new) or 'none'} differs from "
-                                    f"{_repo(old) or 'none'} at {prev}"])
+    repo = repository_changed(old, new)
+    if repo == "changed":
+        flag("repository_changed", [f"repository {_repo(new)} differs from {_repo(old)} at {prev}"])
+    elif repo == "dropped":
+        flag("repository_dropped", [f"repository dropped: {prev} named {_repo(old)}, "
+                                    f"{version} names none"])
     return out
 
 
@@ -318,7 +327,8 @@ def outcome(doc: dict[str, Any], tags: list[str],
                               if gone else "")
     fired = sorted({f["rule"] for f in flags})
     suspects = [f["version"] for f in flags if f["rule"] != "version_removed"]
-    bad = max(suspects, key=semver_key) if suspects else None
+    full = [f["version"] for f in flags if f["rule"] not in SOFT]   # SOFT rules never give ALERT alone
+    bad = max(full, key=semver_key) if full else None
     before = set((last or {}).get("flagged") or [])
     flagged = sorted(before | set(suspects), key=lambda x: semver_key(x) or (0,))
     seen = bool(last) and not new_versions(doc, last) and not gone \
