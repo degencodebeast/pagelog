@@ -150,7 +150,7 @@ def exposure(package: str, bad: str, files: dict[str, str]) -> dict[str, Any]:
     sec = _section(pkg, package)
     rng = pkg[sec][package] if sec else None
     locked, second = _lockfile_part(lock, package, bad)
-    hit = satisfies(rng, bad) if rng else None
+    hit = satisfies(rng, bad) if isinstance(rng, str) and rng else None
     first = ("not a direct dependency" if rng is None else
              {True: f"range allows {bad}", False: f"range does not allow {bad}", None: "range not read"}[hit])
     return {"range": rng if hit is not None else None, "locked": locked, "exposure": f"{first}; {second}"}

@@ -262,3 +262,9 @@ def test_the_range_field_is_raw_only_when_the_range_is_read():
 def _exposure_dict(rng):
     files = {"package.json": json.dumps({"dependencies": {"axios": rng}})}
     return pin.exposure("axios", "1.14.1", files)
+
+
+@pytest.mark.parametrize("rng", [5, ["^1.0.0"], {"x": 1}])
+def test_a_range_that_is_not_a_string_is_not_read(rng):
+    got = _exposure_dict(rng)
+    assert got["range"] is None and got["exposure"] == "range not read; no lockfile entry"
