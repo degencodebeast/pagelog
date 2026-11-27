@@ -48,3 +48,17 @@ def test_claim_names_every_level_version_removed_can_return():
     assert review["fired"] == alert["fired"] == ["version_removed"]
     assert (review["verdict"], alert["verdict"]) == ("REVIEW", "ALERT")
     assert "review" in REMOVED and "alert" in REMOVED and "flagged" in REMOVED
+
+
+@pytest.mark.parametrize("drop_alone", [("repository_dropped",), ()])
+def test_claim_names_the_level_repository_dropped_returns(monkeypatch, drop_alone):
+    monkeypatch.setattr(rules, "DROP_ALONE", drop_alone, raising=False)
+    repo = {"type": "git", "url": "git+https://github.com/o/pkg.git"}
+    doc = {"name": "pkg", "dist-tags": {"latest": "1.1.0"},
+           "versions": {"1.0.0": {"name": "pkg", "version": "1.0.0", "repository": repo},
+                        "1.1.0": {"name": "pkg", "version": "1.1.0"}}}
+    last = {"target": "1.0.0", "versions": ["1.0.0"], "flagged": [], "judged": ["1.0.0"]}
+    out = rules.outcome(doc, ["v1.0.0", "v1.1.0"], last)
+    assert out["fired"] == ["repository_dropped"]
+    assert out["verdict"] == "REVIEW"
+    assert "review" in DROPPED and "never an alert alone" in DROPPED
