@@ -187,17 +187,20 @@ def repository_changed(old: dict[str, Any], new: dict[str, Any],
     return "changed" if r and _key(new) != r else None
 
 
-def _ref(doc: dict[str, Any], version: str, tags: list[str]) -> tuple[str, dict[str, Any]] | None:
-    """The reference for `repository_changed`: the last release below `version` that names a
-    repository and has no full-level flag (the rules run over the releases in order)."""
-    key, ref = semver_key(version), None
+def _refs(doc: dict[str, Any], tags: list[str]) -> dict[str, tuple[str, dict[str, Any]] | None]:
+    """The reference for `repository_changed` of every release, in one walk in order: the last
+    earlier release that names a repository and has no full-level flag."""
+    out: dict[str, tuple[str, dict[str, Any]] | None] = {}
+    ref, stable = None, None
     for c in releases(doc):
-        if semver_key(c) >= key:
-            break
-        if _repo(doc["versions"][c]) and not [f for f in _flags(doc, c, tags, None, None, ref)
-                                              if f["rule"] not in SOFT]:
-            ref = (c, doc["versions"][c])
-    return ref
+        out[c] = ref
+        m = doc["versions"][c]
+        if _repo(m) and not [f for f in _flags(doc, c, tags, stable, None, ref)
+                             if f["rule"] not in SOFT]:
+            ref = (c, m)
+        if semver_key(c)[3] == 1:   # `stable` is the release just below the next one
+            stable = c
+    return out
 
 
 def tag_matches(name: str, version: str, tags: list[str]) -> bool:
@@ -206,10 +209,13 @@ def tag_matches(name: str, version: str, tags: list[str]) -> bool:
 
 def flags_for(doc: dict[str, Any], version: str, tags: list[str],
               prev: str | None = None,
-              first: dict[str, str] | None = None) -> list[dict[str, Any]]:
+              first: dict[str, str] | None = None,
+              refs: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Flags of `version` against `prev` (default: the release just below it). `first` maps a
-    dependency to the flagged release that first added it, for the "still carries" line."""
-    ref = _ref(doc, version, tags) if _repo(doc["versions"][version]) else None
+    dependency to the flagged release that first added it, for the "still carries" line.
+    `refs` is `_refs(doc, tags)`, when the caller has it (a walk of many versions)."""
+    ref = (refs if refs is not None else _refs(doc, tags)).get(version) \
+        if _repo(doc["versions"][version]) else None
     return _flags(doc, version, tags, prev, first, ref)
 
 
@@ -283,10 +289,11 @@ def check(doc: dict[str, Any], tags: list[str],
     for fv in sorted((x for x in flagged if x in doc["versions"]), key=semver_key):
         for d in _deps(doc["versions"][fv]):
             first.setdefault(d, fv)
+    refs = _refs(doc, tags)   # once for the walk
     if not new:
-        return (flags_for(doc, v, tags, _below(doc, last, v), first) if v else []) + gone
+        return (flags_for(doc, v, tags, _below(doc, last, v), first, refs) if v else []) + gone
     b = walk_base(doc, last)
-    return [f for x in new for f in flags_for(doc, x, tags, b, first)] + gone
+    return [f for x in new for f in flags_for(doc, x, tags, b, first, refs)] + gone
 
 
 def _below(doc: dict[str, Any], last: dict[str, Any], v: str) -> str | None:
@@ -366,11 +373,15 @@ def good_version(doc: dict[str, Any], bad: str, tags: list[str],
     `exclude` (versions flagged by this check or an earlier one), and carries no dependency or
     install script that a flagged release added (`flags`, default: `bad`'s)."""
     key = semver_key(bad)
-    deps, scripts = _carried(doc, flags if flags is not None else flags_for(doc, bad, tags))
+    refs, below, stable = _refs(doc, tags), {}, None
+    for r in releases(doc):   # the release just below each one, in one pass (no sort per call)
+        below[r] = stable
+        stable = r if semver_key(r)[3] == 1 else stable
+    deps, scripts = _carried(doc, flags if flags is not None else flags_for(doc, bad, tags, refs=refs))
     for v in reversed(releases(doc)):
         m = doc["versions"][v]
         if semver_key(v)[3] == 1 and semver_key(v) < key and v not in (exclude or set()) \
-                and not [f for f in flags_for(doc, v, tags) if f["rule"] not in DROP_ALONE] \
+                and not [f for f in flags_for(doc, v, tags, below[v], refs=refs) if f["rule"] not in DROP_ALONE] \
                 and not set(_deps(m)) & deps and not set(_install(m).items()) & scripts:
             return v
     return None

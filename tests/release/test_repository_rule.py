@@ -255,3 +255,29 @@ def test_the_same_repository_in_other_spellings_does_not_fire():
                      ("gitlab:a/b", "git+https://gitlab.com/a/b")]:
         assert fired(_series(old, new)) == [], (old, new)
     assert fired(_series("https://gitlab.com/a/b", "https://gitlab.com/A/b")) == ["repository_changed"]
+
+
+# ---------- one walk for the references: same results as the slow path ----------
+
+def _slow_ref(doc, version, tags):
+    """The reference found by a scan below `version` for each version (the first build)."""
+    key, ref = rules.semver_key(version), None
+    for c in rules.releases(doc):
+        if rules.semver_key(c) >= key:
+            break
+        if rules._repo(doc["versions"][c]) and not [
+                f for f in rules._flags(doc, c, tags, None, None, ref) if f["rule"] not in rules.SOFT]:
+            ref = (c, doc["versions"][c])
+    return ref
+
+
+def test_the_walk_gives_the_same_flags_and_pin_target_as_the_slow_path():
+    doc = _series(A, None, B, B, None, A, "gitlab:a/b", None, A, B)
+    doc["versions"]["1.0.5"]["dependencies"] = {"evil": "1"}
+    doc["versions"]["1.0.8"]["scripts"] = {"postinstall": "x"}
+    tags = [f"v1.0.{i}" for i in range(10) if i != 6]
+    for v in rules.releases(doc):
+        slow = rules._flags(doc, v, tags, None, None, _slow_ref(doc, v, tags)
+                            if rules._repo(doc["versions"][v]) else None)
+        assert rules.flags_for(doc, v, tags) == slow, v
+        assert rules.flags_for(doc, v, tags, refs=rules._refs(doc, tags)) == slow, v
