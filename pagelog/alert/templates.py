@@ -1,6 +1,7 @@
-"""Telegram message text (G14). Plain text, one item per line, built from receipt fields only.
+"""Telegram message text. Plain text, one item per line, built from receipt fields only.
 
-This is the interim template text; the final copy replaces the strings in this file.
+The words and the line order come from `pagelog.design.text` (the final text, ticket 08b);
+the daily summary keeps its own words, as the design has none (Q-06-7).
 Free text (page text, rules, agent output) is always one line with a length cap, so it cannot
 add a line of its own. `fit` cuts free lines first; the fixed Hash, Cost and Re-check lines
 are never cut.
@@ -10,9 +11,14 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from pagelog.core import interfaces as I
+from pagelog.design.text import (ALERT_ORDER, BUTTONS, EMPTY, FIX_CARD, FIX_CARD_ORDER, MESSAGE,
+                                 REPLY, UNKNOWN_ORDER, cost_name)
+
 MAX_TEXT = 4096  # Telegram's limit for one message
 CUT_NOTE = "(cut; the full record is in the ledger)"
 _LIST_PREFIX = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+FIXED = ("hash", "cost", "recheck")  # never cut by `fit`
 
 
 def trim(text: Any, cap: int = 200) -> str:
@@ -39,10 +45,12 @@ def usd(x: float) -> str:
 def cost_line(cost: dict[str, Any] | None) -> str:
     total = (cost or {}).get("total")
     if total is None:
-        return "Cost: unknown"
-    parts = [f"{trim(i.get('what', 'item'), 40)} {usd(i['usd'])}"
+        return MESSAGE["cost_unknown"]
+    parts = [f"{trim(cost_name(i.get('what')), 40)} {usd(i['usd'])}"
              for i in (cost or {}).get("items") or [] if isinstance(i.get("usd"), (int, float))]
-    return f"Cost: USD {usd(total)}" + (f" ({', '.join(parts)})" if parts else "")
+    if not parts:
+        return MESSAGE["cost"].format(total=usd(total))
+    return MESSAGE["cost_items"].format(total=usd(total), items=", ".join(parts))
 
 
 def change_line(diff: dict[str, Any] | None) -> str | None:
@@ -50,62 +58,82 @@ def change_line(diff: dict[str, Any] | None) -> str | None:
     added = [trim(x) for x in (diff or {}).get("added") or [] if str(x).strip()]
     if not removed and not added:
         return None
-    more = max(len(removed), len(added)) - 1
-    tail = f" (+{more} more line{'s' if more > 1 else ''})" if more > 0 else ""
+    n = max(len(removed), len(added)) - 1
+    more = MESSAGE["more"].format(n=n, lines="lines" if n > 1 else "line") if n > 0 else ""
     if removed and added:
-        return f"Changed: {removed[0]} to {added[0]}{tail}"
-    return f"{'Removed' if removed else 'Added'}: {(removed or added)[0]}{tail}"
+        return MESSAGE["changed"].format(removed=removed[0], added=added[0], more=more)
+    return MESSAGE["removed" if removed else "added"].format(line=(removed or added)[0], more=more)
 
 
 def hash_line(prefix: str | None) -> str:
-    return f"Hash: {prefix} (first 16 hex of the copy's SHA-256)" if prefix else "Hash: no copy"
+    return MESSAGE["hash"].format(prefix=prefix) if prefix else MESSAGE["no_hash"]
 
 
-def recheck_line(receipt_id: str | None) -> str:
-    return f"Re-check: /verify/{receipt_id}"
+def recheck_line(receipt_id: str | None, public_url: str) -> str:
+    return MESSAGE["recheck"].format(public_url=public_url, receipt_id=receipt_id)
+
+
+def _public_url() -> str:
+    """Read once per message from the loaded config (Q-08b-3)."""
+    return I.config_load().public_url
+
+
+def _lay_out(order: tuple[str, ...], lines: dict[str, str | None]) -> str:
+    """Lines in the design's order; a key with no value shows no line."""
+    shown = [k for k in order if lines.get(k)]
+    return fit([lines[k] for k in shown if k not in FIXED], [lines[k] for k in shown if k in FIXED])
 
 
 def alert(r: dict[str, Any], prefix: str | None) -> str:
     """ALERT or UNKNOWN for one check receipt."""
-    head = [f"{r['verdict']}: {r['watch']}"]
-    if r.get("page"):
-        head.append(f"Page: {trim(r['page'], 300)}")
-    if r["verdict"] == "UNKNOWN":
-        head.append(f"Reason: {trim(r.get('rule') or 'not stated', 500)}")
+    unknown = r["verdict"] == "UNKNOWN"
+    lines = {
+        "head": MESSAGE["head"].format(verdict=r["verdict"], watch=r["watch"]),
+        "page": MESSAGE["page"].format(page=trim(r["page"], 300)) if r.get("page") else None,
+        "hash": hash_line(prefix),
+        "cost": cost_line(r.get("cost")),
+        "recheck": recheck_line(r.get("id"), _public_url()),
+    }
+    rule = trim(r.get("rule") or EMPTY["rule"], 500)
+    if unknown:
+        lines["reason"] = MESSAGE["reason"].format(reason=rule)
     else:
-        change = change_line(r.get("diff"))
-        if change:
-            head.append(change)
-        head.append(f"Rule: {trim(r.get('rule') or 'not stated', 500)}")
-    return fit(head, [hash_line(prefix), cost_line(r.get("cost")), recheck_line(r.get("id"))])
+        lines["changed"] = change_line(r.get("diff"))
+        lines["rule"] = MESSAGE["rule"].format(rule=rule)
+    return _lay_out(UNKNOWN_ORDER if unknown else ALERT_ORDER, lines)
 
 
 def fix_card(r: dict[str, Any], found: str, prefix: str | None) -> str:
     pkg = r.get("package") or {}
     refusals = r.get("refusals") or []
     layers = sorted({x.get("layer") for x in refusals if x.get("layer")})
-    head = ["Replay of a saved record"] if r.get("replay") else []
-    head += [
-        f"Suspect release: {trim(pkg.get('name'), 100)} {trim(pkg.get('bad'), 50)}",
-        f"Rules fired: {trim(', '.join(pkg.get('rules_fired') or []) or 'none', 300)}",
-        f"Agent found: {trim(found or 'nothing', 300)}",
-    ]
-    if pkg.get("stopped_early"):
-        head.append("Agent stopped early at its cost cap; findings so far are above")
-    head += [
-        f"Your repo: {trim(pkg.get('exposure') or 'not checked', 200)}",
-        f"Fix: pin {trim(pkg.get('name'), 100)} to {trim(pkg.get('good'), 50)} (last good version)",
-        f"Refused calls: {len(refusals)}" + (f" ({', '.join(layers)})" if layers else ""),
-    ]
-    return fit(head, [hash_line(prefix), cost_line(r.get("cost")), recheck_line(r.get("id"))])
+    name = trim(pkg.get("name"), 100)
+    f = FIX_CARD
+    lines = {
+        "replay": f["replay"] if r.get("replay") else None,
+        "suspect": f["suspect"].format(name=name, bad=trim(pkg.get("bad"), 50)),
+        "rules_fired": f["rules_fired"].format(
+            rules=trim(", ".join(pkg.get("rules_fired") or []) or EMPTY["rules_fired"], 300)),
+        "agent_found": f["agent_found"].format(found=trim(found or EMPTY["found"], 300)),
+        "stopped_early": f["stopped_early"] if pkg.get("stopped_early") else None,
+        "your_repo": f["your_repo"].format(
+            exposure=trim(pkg.get("exposure") or EMPTY["exposure"], 200)),
+        "fix": f["fix"].format(name=name, good=trim(pkg.get("good"), 50)),
+        "refused": (f["refused_layers"].format(count=len(refusals), layers=", ".join(layers))
+                    if layers else f["refused"].format(count=len(refusals))),
+        "hash": hash_line(prefix),
+        "cost": cost_line(r.get("cost")),
+        "recheck": recheck_line(r.get("id"), _public_url()),
+    }
+    return _lay_out(FIX_CARD_ORDER, lines)
 
 
-APPROVE = "Approve"
-DECLINE = "Decline"
+APPROVE = BUTTONS["approve"]
+DECLINE = BUTTONS["decline"]
 
 
 def confirm_pr(pr_url: str) -> str:
-    return f"Pin PR opened: {trim(pr_url, 300)}"
+    return REPLY["approved"].format(pr_url=trim(pr_url, 300))
 
 
 _WHAT = {"confirm_pr": "PR confirmation", "summary": "daily summary"}
@@ -125,6 +153,7 @@ def summary(day: str, reviews: list[dict[str, Any]], not_sent: list[dict[str, An
     """`reviews`: REVIEW receipts (or ledger lines when the receipt is not in the cache).
     `not_sent`: ledger lines of messages that did not go out.
     `failed`: the day's `check_failed` count; the line shows only when it is above 0."""
+    base = _public_url()
     lines = [f"Daily summary {day} (19:00 to 19:00 Lagos): {len(reviews)} REVIEW"]
     if failed:
         lines.append(f"checks failed: {failed}")
@@ -133,7 +162,7 @@ def summary(day: str, reviews: list[dict[str, Any]], not_sent: list[dict[str, An
         change = change_line(r.get("diff"))
         if change:
             lines.append(change)
-        lines.append(recheck_line(r.get("id")))
+        lines.append(recheck_line(r.get("id"), base))
     if not_sent:
         lines += ["", f"Messages not sent: {len(not_sent)}"]
         lines += [not_sent_row(x) for x in not_sent]
