@@ -4,9 +4,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from pagelog.core import gateway, ledger
+from pagelog.core import gateway, interfaces, ledger
 from pagelog.core.interfaces import BudgetExhausted, Refused, Unknown
-from pagelog.watch.fetching import valid_cost
 
 MODEL = "typesafe/jev-router"
 HOLD_USD = 0.001
@@ -42,7 +41,7 @@ def score(change: dict[str, Any]) -> dict[str, Any]:
         r = gateway.call_json("POST", f"{gateway.urls()['openrouter']}/v1/chat/completions",
                               body, timeout=60)
         usage = r.get("usage") or {}
-        actual = valid_cost(usage.get("cost"))
+        actual = interfaces.valid_cost(usage.get("cost"))
         out["cost_reported"] = actual is not None
         content = json.loads(r["choices"][0]["message"]["content"])
         if content["score"] not in (0, 1, 2) or not isinstance(content.get("reason"), str):

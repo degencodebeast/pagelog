@@ -199,6 +199,18 @@ def clock_stamp(t: datetime | None = None) -> str:
     ...
 
 
+@_forward("pagelog.core.cost", "valid_cost")
+def valid_cost(x: Any) -> float | None:
+    """The cost as a float when it is a finite number of 0 or more, else None (not reported)."""
+    ...
+
+
+@_forward("pagelog.core.cost", "apify_run_cost")
+def apify_run_cost(run: dict[str, Any]) -> float | None:
+    """USD from an Apify run's charged events at list price; None when it cannot be priced."""
+    ...
+
+
 # ---------- core: gateway and direct ----------
 
 @_forward("pagelog.core.gateway", "urls")
