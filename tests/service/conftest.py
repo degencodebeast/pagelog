@@ -8,7 +8,7 @@ import httpx
 import pytest
 from starlette.testclient import TestClient
 
-from pagelog.core import cards, config, gateway, interfaces, receipt, secrets, store
+from pagelog.core import config, gateway, interfaces, receipt, secrets, store
 from pagelog.service import app as service_app
 from pagelog.service import jobs
 
@@ -31,25 +31,6 @@ def _jobs_inline(monkeypatch):
     uvicorn test runs them in threads."""
     monkeypatch.setattr(jobs, "IN_THREAD", False)
     monkeypatch.setattr(jobs, "_STOPPING", jobs.threading.Event())
-
-
-def pr_attempted(card_id):
-    """Q-13b-11, until ticket 05l adds `interfaces.release_pr_attempted`: the real rule,
-    `release.pr._attempted`, on the card's watch. KeyError for an unknown or unreadable card
-    (`cards.get`), as 05l (L-B)."""
-    from pagelog.release import pr
-    return pr._attempted(store.slug(cards.get(card_id).plan["package"]), card_id) is not None
-
-
-def pytest_configure(config):
-    config.addinivalue_line("markers", "no_attempted_fake: run without the Q-13b-11 fake")
-
-
-@pytest.fixture(autouse=True)
-def _attempted(request, monkeypatch):
-    """Q-13b-11: removed at the 05l take-in, with the `no_attempted_fake` marker."""
-    if not request.node.get_closest_marker("no_attempted_fake"):
-        monkeypatch.setattr(interfaces, "release_pr_attempted", pr_attempted, raising=False)
 
 
 @pytest.fixture

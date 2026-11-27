@@ -4,6 +4,7 @@ receipt is never edited; nothing is retried. There is no merge call.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from datetime import datetime
@@ -11,7 +12,7 @@ from typing import Any
 
 from pagelog.core import clock, ledger, receipt, store
 from pagelog.core import interfaces as I
-from pagelog.core.interfaces import GatewayError, Receipt, Refused
+from pagelog.core.interfaces import GatewayError, Receipt, Refused, Unknown
 from pagelog.release import rules, sources
 from pagelog.release.agent import claim_safe, refusal_dict
 
@@ -76,6 +77,37 @@ def plan(r: Receipt, pin_plan: dict[str, Any], advisories: list[dict[str, Any]])
             "title": title(pkg["name"], pkg["good"], pkg["bad"]), "body": body(r, advisories)}
 
 
+def _blob_sha(text: str) -> str:
+    """The git blob SHA-1 of a file text, as GitHub stores it."""
+    data = text.encode()
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def _leftover(get: Any, p: dict[str, Any]) -> bool:
+    """Q-12-12: a job killed at its time limit can leave the card's pin branch with no PR.
+    False: no branch. True: the branch holds exactly the pin diff (parent `base_sha`, and the
+    base tree with only the plan files changed). Any other branch raises Unknown naming it."""
+    b = p["branch"]
+    try:
+        sha = get(f"/git/ref/heads/{b}")["object"]["sha"]
+    except Unknown as e:
+        if e.status == 404:
+            return False
+        raise
+    deep = [n for n in p["files"] if "/" in n]
+    if deep:
+        raise Unknown(f"branch {b} exists; pin file {deep[0]} is not at the top level "
+                      "(no deep compare)")
+
+    def entries(tree_sha: str) -> dict[str, tuple[str, str]]:
+        return {e["path"]: (e["type"], e["sha"]) for e in get(f"/git/trees/{tree_sha}")["tree"]}
+    c = get(f"/git/commits/{sha}")
+    want = {**entries(p["base_tree"]), **{n: ("blob", _blob_sha(t)) for n, t in p["files"].items()}}
+    if [x["sha"] for x in c["parents"]] != [p["base_sha"]] or entries(c["tree"]["sha"]) != want:
+        raise Unknown(f"branch {b} exists with a diff that is not the pin diff")
+    return True
+
+
 def _open(p: dict[str, Any], log: list[dict[str, Any]]) -> str:
     repo = sources.check_repo(p["repo"])
     if not _BRANCH.fullmatch(p["branch"]):
@@ -85,12 +117,16 @@ def _open(p: dict[str, Any], log: list[dict[str, Any]]) -> str:
         log.append({"tool": "github", "call": f"POST {path}"})
         return sources.github(f"/repos/{repo}{path}", payload)
 
-    tree = [{"path": name, "mode": "100644", "type": "blob",
-             "sha": post("/git/blobs", {"content": text, "encoding": "utf-8"})["sha"]}
-            for name, text in sorted(p["files"].items())]
-    t = post("/git/trees", {"base_tree": p["base_tree"], "tree": tree})["sha"]
-    c = post("/git/commits", {"message": p["title"], "tree": t, "parents": [p["base_sha"]]})["sha"]
-    post("/git/refs", {"ref": f"refs/heads/{p['branch']}", "sha": c})
+    def get(path: str) -> Any:
+        return sources.github(f"/repos/{repo}{path}")
+
+    if not _leftover(get, p):  # never a second branch for one card
+        tree = [{"path": name, "mode": "100644", "type": "blob",
+                 "sha": post("/git/blobs", {"content": text, "encoding": "utf-8"})["sha"]}
+                for name, text in sorted(p["files"].items())]
+        t = post("/git/trees", {"base_tree": p["base_tree"], "tree": tree})["sha"]
+        c = post("/git/commits", {"message": p["title"], "tree": t, "parents": [p["base_sha"]]})["sha"]
+        post("/git/refs", {"ref": f"refs/heads/{p['branch']}", "sha": c})
     approved = f"Approved: {clock.now().isoformat(timespec='seconds')}"
     pr = post("/pulls", {"title": p["title"], "head": p["branch"], "base": "main",
                          "body": f"{p['body']}\n\n{approved}"})

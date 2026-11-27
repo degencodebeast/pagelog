@@ -1,5 +1,6 @@
 """`/tg` approve through `release.open_pr` on a fake GitHub transport: card `done`, the PR
-confirmation, and the Q-12-22 retry after a failed approve job."""
+confirmation, the Q-12-22 retry after a failed approve job, and the Q-12-12 resume from a
+leftover pin branch."""
 import hashlib
 import itertools
 import json
@@ -99,8 +100,18 @@ class GitHub:
                 for p, s in sorted(self.trees[key].items())]})
         return httpx.Response(404, json={"message": "Not Found"})
 
+    def leave_branch(self, files: dict[str, str]) -> None:
+        """A pin branch left by an earlier job, with these file texts on top of main."""
+        tree = f"tree{len(self.trees)}"
+        self.trees[tree] = {**self.trees["tree0"], **{p: blob_sha(t) for p, t in files.items()}}
+        self.commits["left0"] = {"tree": tree, "parents": ["base0"]}
+        self.refs[BRANCH] = "left0"
 
 PIN = {"package.json": '{"dependencies": {"demo-pkg": "1.0.0"}}\n'}
+PLAN = {"receipt_id": "demo-pkg/20261127T090000Z", "repo": REPO, "package": "demo-pkg",
+        "good": "1.0.0", "bad": "1.0.1", "replay": False, "base_sha": "base0",
+        "base_tree": "tree0", "files": PIN, "diff": "-^1.0.1\n+1.0.0", "branch": BRANCH,
+        "title": "Pin demo-pkg to 1.0.0 (suspect release 1.0.1)", "body": "Pin body."}
 
 
 @pytest.fixture
@@ -116,11 +127,7 @@ def gh(home, monkeypatch):
 
 @pytest.fixture
 def card(gh):
-    plan = {"receipt_id": "demo-pkg/20261127T090000Z", "repo": REPO, "package": "demo-pkg",
-            "good": "1.0.0", "bad": "1.0.1", "replay": False, "base_sha": "base0",
-            "base_tree": "tree0", "files": PIN, "diff": "-^1.0.1\n+1.0.0", "branch": BRANCH,
-            "title": "Pin demo-pkg to 1.0.0 (suspect release 1.0.1)", "body": "Pin body."}
-    return cards.create(plan["receipt_id"], plan)
+    return cards.create(PLAN["receipt_id"], PLAN)
 
 
 @pytest.fixture
@@ -230,10 +237,7 @@ def test_m1_no_reopen_after_a_pr_attempt(client, card, gh, job, monkeypatch):
     assert gh.pulls == []
 
 
-@pytest.mark.no_attempted_fake
-@pytest.mark.xfail(strict=True, reason="05l")
 def test_core_has_release_pr_attempted():
-    """Gate: passes once core ticket 05l lands; then drop this xfail and the conftest fake."""
     assert hasattr(interfaces, "release_pr_attempted")
 
 
@@ -259,3 +263,58 @@ def test_an_unreadable_card_after_a_failed_job_is_not_reopened(client, card, ran
     [line] = events("card_not_reopened")
     assert (line["card_id"], line["why"]) == (card.id, "card unreadable")
     assert events("card_reopened") == []
+
+
+def test_a_killed_job_reopens_the_card_and_a_second_tap_resumes_with_one_pr(
+        client, card, gh, job):
+    gh.kill_at = "/pulls"  # killed after the branch ref, before the PR
+    tap(client, card.id)
+    assert gh.refs[BRANCH] and gh.pulls == [] and approve_receipts() == []
+    assert events("approve_job")[-1] == {**events("approve_job")[-1], "status": "failed",
+                                         "exit": "timeout"}
+    assert cards.get(card.id).state == "pending"
+    assert events("card_reopened")[-1]["why"] == "approve job failed (exit timeout)"
+
+    gh.kill_at, posts = None, len(gh.posts)
+    tap(client, card.id)
+    assert gh.posts[posts:] == ["/pulls"]  # no second blob, tree, commit or branch
+    assert [p["head"] for p in gh.pulls] == [BRANCH] and len(gh.refs) == 2
+    assert cards.get(card.id).state == "done"
+    assert gh.sent == [f"Pin PR opened: {PR_URL}"]
+    assert [a["rule"].split(";")[0] for a in approve_receipts()] == [f"PR opened: {PR_URL}"]
+
+
+def test_resume_from_a_good_leftover_branch_opens_one_pr(client, card, gh, job):
+    gh.leave_branch(PIN)
+    tap(client, card.id)
+    assert gh.posts == ["/pulls"] and [p["head"] for p in gh.pulls] == [BRANCH]
+    assert cards.get(card.id).state == "done" and gh.sent == [f"Pin PR opened: {PR_URL}"]
+
+
+def test_a_leftover_branch_with_a_wrong_diff_stops_with_unknown_naming_the_branch(
+        client, card, gh, job):
+    gh.leave_branch({"package.json": '{"dependencies": {"demo-pkg": "6.6.6"}}\n'})
+    tap(client, card.id)
+    assert gh.posts == [] and gh.pulls == [] and gh.refs[BRANCH] == "left0"
+    [a] = approve_receipts()
+    assert a["verdict"] == "UNKNOWN" and BRANCH in a["rule"] and "PR not opened" in a["rule"]
+    assert cards.get(card.id).state == "approved"
+    assert len(gh.sent) == 1 and BRANCH in gh.sent[0]  # the UNKNOWN alert, no confirmation
+    assert events("card_reopened") == []  # the job ended with exit 0: no retry
+
+
+def test_a_leftover_branch_on_another_base_is_a_wrong_diff(client, card, gh, job):
+    gh.leave_branch(PIN)
+    gh.commits["left0"]["parents"] = ["someone-else0"]
+    tap(client, card.id)
+    assert gh.posts == [] and gh.pulls == []
+    assert approve_receipts()[0]["verdict"] == "UNKNOWN"
+
+
+def test_a_pin_file_below_the_top_level_is_unknown_on_resume(client, gh, job):
+    gh.leave_branch(PIN)
+    c = cards.create(PLAN["receipt_id"], {**PLAN, "files": {"sub/package.json": PIN["package.json"]}})
+    tap(client, c.id)
+    [a] = approve_receipts()
+    assert a["verdict"] == "UNKNOWN" and "sub/package.json is not at the top level" in a["rule"]
+    assert gh.posts == [] and gh.pulls == []
