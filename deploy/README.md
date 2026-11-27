@@ -1,17 +1,19 @@
 # Deploy to the product Sprite
 
-Two scripts for the controller. Both need the `sprite` CLI and `rsync` on the laptop.
+Three scripts for the controller. They need the `sprite` CLI on the laptop; the first two also need `rsync`, the third `curl`.
 
 | Script | When | What it does |
 |---|---|---|
 | `deploy.sh` | once, with the builder's yes | Node and npm check, code sync, `uv sync`, connector check, `secrets.toml`, `config.toml`, sleep and wake check, `pagelog watch list` |
-| `redeploy.sh` | after each merge that touches runtime code, with the builder's yes | code sync and `uv sync` only |
+| `redeploy.sh` | after each merge that touches runtime code, with the builder's yes | `uv.lock` check, code sync and `uv sync` only |
+| `set-dns-policy.sh` | once, after a redeploy, with the builder's yes | sets `dns-policy.json` as the Sprite's DNS allowlist, reads it back, proves a denied host gives layer `dns` and the gateway still works |
 
 ## Usage
 
 ```
 deploy/deploy.sh   (--dry-run | --live) --sprite <name> --chat-id-file <path>
 deploy/redeploy.sh (--dry-run | --live) --sprite <name>
+deploy/set-dns-policy.sh (--dry-run | --live) --sprite <name>
 ```
 
 - `--dry-run` prints every step and runs nothing on the Sprite. It writes only to a new temp folder, and deletes that folder at exit (live runs too).
@@ -24,13 +26,14 @@ All inputs come from arguments or the environment. Nothing private is in these f
 
 | Input | Used by | Notes |
 |---|---|---|
-| `--sprite hack-pagelog` | both | the only accepted name; another target needs a ticket |
+| `--sprite hack-pagelog` | all | the only accepted name; another target needs a ticket |
 | `--chat-id-file <path>` | deploy | private file with the Telegram chat id: plain text, or JSON with `telegram_chat_id`. The value goes through a pipe to `pagelog config set chat_id` on the Sprite. It goes to `pagelog config set chat_id --stdin`, so it is never printed, logged or on a command line. |
 | `DEMO_PRICING_URL` | deploy | https URL of the controlled test page. Sent on stdin (`config set <key> --stdin`) and shown only as `<DEMO_PRICING_URL>`. Later moves go through `pagelog config set`. |
 | `OPENROUTER_PRICING_URL` | deploy | https URL of the OpenRouter pricing page. Sent on stdin, shown only as `<OPENROUTER_PRICING_URL>`. |
 | `AZURE_SECTION_START`, `AZURE_SECTION_END` | deploy | optional section markers for the Azure Functions page |
-| `SPRITE_ORG` | both | optional organization: a-z, 0-9 and `-`, not starting with `-` |
-| `PAGELOG_REMOTE_CODE_DIR` | both | code folder on the Sprite, default `/home/sprite/pagelog-src`. Must be an absolute path under `/home/sprite/`, with no `.` or `..`, and never `/home/sprite/pagelog`, inside it or a parent of it (the sync deletes extra files in this folder). |
+| `SPRITES_TOKEN` | set-dns-policy, live only | Sprites API token. It goes to `curl` in a mode-600 header file in the temp folder, never on a command line or in the output (`<SPRITES_TOKEN>`). |
+| `SPRITE_ORG` | all | optional organization: a-z, 0-9 and `-`, not starting with `-` |
+| `PAGELOG_REMOTE_CODE_DIR` | all | code folder on the Sprite, default `/home/sprite/pagelog-src`. Must be an absolute path under `/home/sprite/`, with no `.` or `..`, and never `/home/sprite/pagelog`, inside it or a parent of it (the sync deletes extra files in this folder). |
 | `PAGELOG_IDLE_WAIT` | deploy | seconds with no command before the wake check, default 90 |
 
 ## Layout on the Sprite
@@ -55,3 +58,17 @@ All inputs come from arguments or the environment. Nothing private is in these f
 - `core.config.load()`: watch slugs and "chat id set: yes".
 - No Task holds the Sprite: `/v1/tasks` on the Sprite socket must return exactly `{"tasks":[]}`, else the deploy stops. After an idle wait, `sprite list` prints only the name and its state word (never the URL), and one command wakes it.
 - `pagelog watch list`, only when the router has that subcommand. Until then the step says "not built yet" and the deploy still passes. The output is checked on the Sprite for the chat id before it is printed.
+
+## DNS policy and redeploy
+
+`dns-policy.json` allows `api.sprites.dev`, `api.osv.dev` and `registry.npmjs.org` and denies every other domain. It does not use `{"include": "defaults"}`, because that preset allows GitHub, npm, PyPI and more.
+
+`set-dns-policy.sh` sends one `POST /v1/sprites/<name>/policy/network` with that file as the body, then one `GET` of the same path. It stops on any answer other than 200 and never retries after a 403. Then it checks on the Sprite:
+
+- `/.sprite/policy/network.json` holds the same rules.
+- `example.com` gives a `Refused` with layer `dns` (`remote_checks.py dns`, which also prints the resolver error code).
+- `GET /v1/gateway/list` still passes.
+
+The Sprite checks run the synced code, so redeploy this commit first. To clear the policy, POST `{"rules": []}` (no enforcement); that needs the builder's yes too.
+
+With the policy on, PyPI is denied, so `uv sync` cannot download a new package. `redeploy.sh` compares the Sprite's `uv.lock` with the one in `HEAD` first. When they differ and a policy is on, it stops before the code sync with "lock check: STOP". Then the builder decides how to install the new lock; the list is not widened by a script.
