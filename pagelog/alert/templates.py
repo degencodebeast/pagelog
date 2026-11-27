@@ -18,6 +18,7 @@ from pagelog.design.text import (ALERT_ORDER, BUTTONS, EMPTY, FIX_CARD, FIX_CARD
 
 MAX_TEXT = 4096  # Telegram's limit for one message
 CUT_NOTE = "(cut; the full record is in the ledger)"
+NOT_SENT_ROW_CHARS = 150  # one "Not sent:" row is cut to this length
 NOT_SENT_ROWS = 20  # "Not sent:" rows in the summary; the count line keeps the full number
 _LIST_PREFIX = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 FIXED = ("hash", "cost", "recheck")  # never cut by `fit`
@@ -191,7 +192,7 @@ def summary(day: str, reviews: list[dict[str, Any]], not_sent: list[dict[str, An
     tail: list[str] = []
     if not_sent:
         tail += ["", f"alerts not sent: {len(not_sent)}"]
-        tail += [not_sent_row(x) for x in not_sent[:NOT_SENT_ROWS]]
+        tail += [trim(not_sent_row(x), NOT_SENT_ROW_CHARS) for x in not_sent[:NOT_SENT_ROWS]]
         if len(not_sent) > NOT_SENT_ROWS:
             tail.append(f"and {len(not_sent) - NOT_SENT_ROWS} more")
     if missed:
