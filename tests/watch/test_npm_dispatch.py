@@ -95,3 +95,16 @@ def test_g32_an_earlier_runs_alert_does_not_hide_the_fallback_alert(world, monke
     monkeypatch.setattr(interfaces, "release_dispatch", raise_early)
     out = watch.check("axios", str(REPLAY))
     assert [r["verdict"] for r in out] == ["UNKNOWN"] and len(world.alerts) == 1
+
+
+def test_g32_a_send_after_midnight_lagos_still_counts(world, monkeypatch):
+    from pagelog.core import ledger
+
+    def send_after_midnight(w, replay=None):
+        monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T23:30:00Z")  # 00:30 Lagos, next day
+        ledger.append(_alert_line(w.slug, "20261128T233000Z"))
+        raise RuntimeError("after the send")
+    monkeypatch.setattr(interfaces, "release_dispatch", send_after_midnight)
+    assert watch.check("axios", str(REPLAY)) == [] and world.alerts == []
+    day2 = ledger.read("2026-11-29")
+    assert [e for e in day2 if e["event"] == "check_failed" and e["watch"] == "axios"]

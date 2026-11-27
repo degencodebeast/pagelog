@@ -122,10 +122,14 @@ def _tell(rcpt: Receipt) -> dict[str, Any] | None:
 def _sent_since(day: str, mark: int, slug: str) -> bool:
     """True when an alert or a fix card for `slug` went out after ledger line `mark` (G32).
     The alert module writes one `alert` or `fix_card` line per send, with `receipt_id`
-    `<watch>/<stamp>`. Only lines after `mark` count: an earlier run's alert hides nothing."""
+    `<watch>/<stamp>`. Only lines after `mark` count: an earlier run's alert hides nothing.
+    If the Lagos day changed during the dispatch, the whole new day counts too."""
+    lines = ledger.read(day)[mark:]
+    now_day = clock.lagos_day()
+    if now_day != day:
+        lines += ledger.read(now_day)
     return any(e.get("event") in ("alert", "fix_card")
-               and str(e.get("receipt_id", "")).startswith(slug + "/")
-               for e in ledger.read(day)[mark:])
+               and str(e.get("receipt_id", "")).startswith(slug + "/") for e in lines)
 
 
 def _scan_once() -> dict[str, Any] | None:
