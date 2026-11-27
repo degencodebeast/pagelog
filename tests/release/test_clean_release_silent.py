@@ -7,9 +7,9 @@ import pytest
 
 from release_world import TESTPKG, World, text
 from pagelog import release
-from pagelog.core import cards, store
+from pagelog.core import cards, clock, ledger, store
 from pagelog.core.interfaces import WatchConfig
-from pagelog.release import flow
+from pagelog.release import flow, rules
 
 SLUG = "pagelog-test-package"
 W = WatchConfig(slug=SLUG, kind="npm", npm_package=SLUG)
@@ -67,6 +67,26 @@ def _check(world, versions, tags, hhmm, monkeypatch, script=None):
     return release.dispatch(W)
 
 
+def _receipt_events(*names):
+    return [e for e in ledger.read(clock.lagos_day(clock.now())) if e.get("event") in (names or ("receipt",))]
+
+
+def _clean_take(world, versions, tags, monkeypatch):
+    """The 1.0.4 check. Returns the receipt, the world calls it made, and the receipt files it wrote."""
+    assert rules.base(_record(*versions), _state()) == "1.0.0"   # the clean base, never a flagged one
+    before, n, events = set(store.cache_dir(SLUG).glob("*.json")), len(world.calls), len(_receipt_events("receipt", "receipt_not_written"))
+    r = _check(world, versions, tags, "15:40", monkeypatch)
+    assert [(e["event"], e["id"]) for e in _receipt_events("receipt", "receipt_not_written")[events:]] == [
+        ("receipt", r["id"])]   # one receipt written; a second write attempt would leave a receipt_not_written line
+    calls = world.calls[n:]
+    new = [p for p in set(store.cache_dir(SLUG).glob("*.json")) - before if not p.name.endswith(".copy.json")]
+    print("calls:", calls)
+    assert not [c for c in calls if c.startswith("POST") and "/gateway/github/" in c]   # no push, commit, PR, comment
+    assert len(new) == 1 and json.loads(new[0].read_bytes())["id"] == r["id"]   # one receipt, this check's
+    assert json.loads(new[0].read_bytes())["kind"] == "package"
+    return r
+
+
 def _sent(world):
     return len(world.cards), len(world.alerts), len(world.telegram)
 
@@ -87,7 +107,7 @@ def test_clean_release_stays_silent(monkeypatch, tmp_path):
     world = _world(monkeypatch, tmp_path)
     cid = _flag_and_open_pin_pr(world, monkeypatch)
     sent, receipts = _sent(world), _receipts()
-    r = _check(world, ["1.0.0", "1.0.1", "1.0.4"], ["v1.0.0", "v1.0.1", "v1.0.4"], "15:40", monkeypatch)
+    r = _clean_take(world, ["1.0.0", "1.0.1", "1.0.4"], ["v1.0.0", "v1.0.1", "v1.0.4"], monkeypatch)
     print("1.0.4 receipt:", r["verdict"], "|", r["rule"], "|", r["package"]["rules_fired"])
     assert (r["verdict"], r["package"]["rules_fired"], r["alert"]) == ("IGNORED", [], None)
     assert _sent(world) == sent                       # no new card, no alert, no Telegram post
@@ -97,6 +117,7 @@ def test_clean_release_stays_silent(monkeypatch, tmp_path):
     assert cards.get(cid).state == "done"
     s = _state()
     assert s["target"] == "1.0.4" and s["flagged"] == ["1.0.1"] and s["rules"] == []
+    assert s["judged"] == ["1.0.0", "1.0.4"]
 
 
 def test_clean_release_stays_silent_after_a_bad_retake(monkeypatch, tmp_path):
@@ -107,8 +128,7 @@ def test_clean_release_stays_silent_after_a_bad_retake(monkeypatch, tmp_path):
     assert _state()["flagged"] == ["1.0.1", "1.0.2"]
     sent, receipts = _sent(world), _receipts()
     pulls, refs = len(world.pulls), len(_refs(world))
-    r = _check(world, ["1.0.0", "1.0.1", "1.0.2", "1.0.4"],
-               ["v1.0.0", "v1.0.4"], "15:40", monkeypatch)
+    r = _clean_take(world, ["1.0.0", "1.0.1", "1.0.2", "1.0.4"], ["v1.0.0", "v1.0.4"], monkeypatch)
     print("1.0.4 receipt (after retake):", r["verdict"], "|", r["rule"], "|", r["package"]["rules_fired"])
     assert (r["verdict"], r["package"]["rules_fired"], r["alert"]) == ("IGNORED", [], None)
     assert _sent(world) == sent
@@ -116,3 +136,4 @@ def test_clean_release_stays_silent_after_a_bad_retake(monkeypatch, tmp_path):
     assert (len(world.pulls), len(_refs(world))) == (pulls, refs)
     s = _state()
     assert s["target"] == "1.0.4" and s["flagged"] == ["1.0.1", "1.0.2"] and s["rules"] == []
+    assert s["judged"] == ["1.0.0", "1.0.4"]
