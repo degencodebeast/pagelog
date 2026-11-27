@@ -132,3 +132,52 @@ def test_predicate():
     assert f([], x, [], []) is True
     assert f([], [], x, []) is True
     assert f([], [], [], x) is True
+
+
+def test_missed_summary_slot_is_an_earlier_summary_not_a_missed_check(rec, monkeypatch):  # noqa: F811
+    from pagelog.service import jobs
+    monkeypatch.setattr(jobs, "_STOPPING", jobs.threading.Event())
+    jobs._STOPPING.set()
+    jobs.run("slot", "summary", "pagelog-summary", ["summary"])  # a real missed line
+    alert.daily_summary(DAY)
+    assert rec.payloads == []  # alone it sends nothing
+    jobs.run("slot", "check", "pagelog-check", ["check", "--all"])  # a missed check counts
+    alert.daily_summary(DAY)
+    (p,) = rec.payloads
+    print(p["text"])
+    assert p["text"].splitlines()[-3:] == ["missed checks: 1", "",
+                                           f"earlier summary not sent: {DAY}"]
+
+
+def test_counts_survive_the_length_cut(rec):  # noqa: F811
+    diff = {"removed": ["a" * 300], "added": ["b" * 300]}
+    for i in range(14):
+        receipt.write(receipt.new(
+            "page", f"watch-{i:02d}", stamp=f"202611270800{i:02d}Z", verdict="REVIEW",
+            page="https://sample.test/p", rule="number rule (price)", diff=diff,
+            hashes={"file_sha256": {"algo": "sha256", "of": "file", "value": "0" * 64}},
+            copy_filename="c.md", cost={"items": [], "total": 0.0}))
+    _missed()
+    _skipped()
+    alert.daily_summary(DAY)
+    (p,) = rec.payloads
+    text = p["text"]
+    print(text[-160:], len(text))
+    assert len(text) <= 4096
+    assert text.splitlines()[-3:] == ["missed checks: 1", "",
+                                      "checks skipped at the budget cap: 1"]
+    assert text.count("REVIEW: watch-") < 14
+
+
+def test_not_sent_rows_are_capped_at_twenty(rec):  # noqa: F811
+    for i in range(25):
+        ledger.append({"event": "alert_not_sent", "what": "alert", "receipt_id": f"w/{i}",
+                       "verdict": "ALERT", "why": "x"})
+    alert.daily_summary(DAY)
+    (p,) = rec.payloads
+    lines = p["text"].splitlines()
+    print(p["text"])
+    assert "alerts not sent: 25" in lines
+    assert sum(x.startswith("Not sent:") for x in lines) == 20
+    assert "and 5 more" in lines
+    assert len(p["text"]) < 4096
