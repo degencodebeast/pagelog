@@ -76,9 +76,12 @@ def _reopen(card_id: str, reason: str, why: str) -> bool:
     """Put an approved card back to `pending`, with one ledger line either way. Never after a
     PR attempt for the card (Q-13b-9 (a)): `release.open_pr` refuses a second try, so a reopen
     would only loop."""
-    if I.release_pr_attempted(card_id):
-        I.ledger_append({"event": "card_not_reopened", "card_id": card_id,
-                         "why": "a PR was already attempted"})
+    try:
+        stop = "a PR was already attempted" if I.release_pr_attempted(card_id) else None
+    except KeyError:  # an unknown or unreadable card (L-B)
+        stop = "card unreadable"
+    if stop:
+        I.ledger_append({"event": "card_not_reopened", "card_id": card_id, "why": stop})
         return False
     try:
         I.cards_reopen(card_id, reason)

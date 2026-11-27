@@ -34,22 +34,22 @@ def _jobs_inline(monkeypatch):
 
 
 def pr_attempted(card_id):
-    """The rule of `release_pr_attempted` (core ticket 05l, not merged): an approve receipt
-    whose first tool call is the `pr_attempt` entry for this card. Read from the real cache."""
-    watch = store.slug(cards.get(card_id).plan["package"])
-    d = store.cache_dir(watch)
-    for f in sorted(d.glob("*.json")) if d.is_dir() else []:
-        r = json.loads(f.read_text())
-        first = (r.get("tool_calls") or [{}])[0]
-        if r.get("kind") == "approve" and first == {"tool": "pr_attempt", "card_id": card_id}:
-            return True
-    return False
+    """Q-13b-11, until ticket 05l adds `interfaces.release_pr_attempted`: the real rule,
+    `release.pr._attempted`, on the card's watch. KeyError for an unknown or unreadable card
+    (`cards.get`), as 05l (L-B)."""
+    from pagelog.release import pr
+    return pr._attempted(store.slug(cards.get(card_id).plan["package"]), card_id) is not None
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "no_attempted_fake: run without the Q-13b-11 fake")
 
 
 @pytest.fixture(autouse=True)
-def _attempted(monkeypatch):
-    """Q-13b-11: removed when ticket 05l adds `interfaces.release_pr_attempted`."""
-    monkeypatch.setattr(interfaces, "release_pr_attempted", pr_attempted, raising=False)
+def _attempted(request, monkeypatch):
+    """Q-13b-11: removed at the 05l take-in, with the `no_attempted_fake` marker."""
+    if not request.node.get_closest_marker("no_attempted_fake"):
+        monkeypatch.setattr(interfaces, "release_pr_attempted", pr_attempted, raising=False)
 
 
 @pytest.fixture

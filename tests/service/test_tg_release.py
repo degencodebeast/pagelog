@@ -228,3 +228,34 @@ def test_m1_no_reopen_after_a_pr_attempt(client, card, gh, job, monkeypatch):
     [line] = events("card_not_reopened")
     assert (line["card_id"], line["why"]) == (card.id, "a PR was already attempted")
     assert gh.pulls == []
+
+
+@pytest.mark.no_attempted_fake
+@pytest.mark.xfail(strict=True, reason="05l")
+def test_core_has_release_pr_attempted():
+    """Gate: passes once core ticket 05l lands; then drop this xfail and the conftest fake."""
+    assert hasattr(interfaces, "release_pr_attempted")
+
+
+def test_a_cron_child_that_exits_0_during_a_stop_is_done(client, ran, monkeypatch):
+    def spawn(args):
+        p = jobs.subprocess.Popen([jobs.sys.executable, "-c", "pass"], start_new_session=True)
+        jobs._STOPPING.set()  # after the start check, while the child runs
+        return p
+    monkeypatch.setattr(jobs, "SPAWN", spawn)
+    monkeypatch.setattr(jobs, "WAIT", jobs._wait)  # the real one, not the `ran` fake
+    assert client.post("/cron", headers={"X-Pagelog-Cron": "cron-secret-for-tests"}).status_code == 202
+    slot = [x for x in events("slot") if x["job"] == "check"]
+    assert [(x["status"], x.get("exit")) for x in slot] == [("started", None), ("done", 0)]
+
+
+def test_an_unreadable_card_after_a_failed_job_is_not_reopened(client, card, ran, home, monkeypatch):
+    """L-B: `release_pr_attempted` raises KeyError for an unknown or unreadable card."""
+    def wait(args):
+        (home / "cards" / f"{card.id}.json").write_text("not json")
+        return "timeout"
+    monkeypatch.setattr(jobs, "WAIT", wait)
+    tap(client, card.id)
+    [line] = events("card_not_reopened")
+    assert (line["card_id"], line["why"]) == (card.id, "card unreadable")
+    assert events("card_reopened") == []
