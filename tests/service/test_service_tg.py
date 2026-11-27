@@ -142,22 +142,41 @@ def test_a_bad_update_with_the_right_secret_is_200_and_logged(client, ran, body,
     assert client.post("/tg", content=body).status_code == 401
 
 
-@pytest.mark.parametrize("fail", ["hold_fails", "spawn_fails"])
-def test_an_approve_job_that_does_not_start_reopens_the_card(client, card, ran, monkeypatch, fail):
-    """Q-12-13: `cards_reopen` (ticket 05j) moves approved back to pending; faked here."""
-    reopened = []
+REASONS = {"hold_fails": "missed", "spawn_fails": "failed to start"}
 
-    def reopen(card_id, reason):
-        reopened.append((card_id, reason))
-        cards._write(cards.Card(**{**cards.asdict(cards.get(card_id)), "state": "pending"}))
-    monkeypatch.setattr(interfaces, "cards_reopen", reopen, raising=False)
+
+@pytest.fixture
+def reopen(monkeypatch):
+    """A fake `cards_reopen` with the rules of ticket 05j: the reason is "missed" or "failed
+    to start", the card is `approved` and at most 24 hours old, else ValueError; an unknown
+    card raises KeyError. Remove when 05j merges and the real one is used."""
+    calls = []
+
+    def fake(card_id, reason):
+        if reason not in ("missed", "failed to start"):
+            raise ValueError(f"bad reason {reason!r}")
+        card = cards.get(card_id)
+        if card.state != "approved":
+            raise ValueError(f"card is {card.state}, not approved")
+        age = interfaces.clock_now() - cards.datetime.fromisoformat(card.created_utc)
+        if age > cards.MAX_AGE:
+            raise ValueError("card is older than 24 hours")
+        calls.append((card_id, reason))
+        cards._write(cards.Card(**{**cards.asdict(card), "state": "pending"}))
+    monkeypatch.setattr(interfaces, "cards_reopen", fake, raising=False)
+    return calls
+
+
+@pytest.mark.parametrize("fail", ["hold_fails", "spawn_fails"])
+def test_an_approve_job_that_does_not_start_reopens_the_card(client, card, ran, reopen, fail):
+    """Q-12-13: `cards_reopen` (ticket 05j) moves approved back to pending."""
     ran[fail] = True
     r = tap(client, f"approve:{card.id}")
     assert r.json()["text"] == "Could not start. Tap Approve again."
-    assert reopened and reopened[0][0] == card.id
+    assert reopen == [(card.id, REASONS[fail])]
     logged = [x for x in interfaces.ledger_read("2026-11-27") if x["event"] == "card_reopened"]
-    assert logged[0]["card_id"] == card.id and logged[0]["why"] == reopened[0][1]
-    assert logged[0]["why"].startswith("approve job not started: ")
+    assert logged[0]["card_id"] == card.id
+    assert logged[0]["why"].startswith(f"approve job not started ({REASONS[fail]}): ")
     assert cards.get(card.id).state == "pending" and ran["args"] == []
     status = [x["status"] for x in interfaces.ledger_read("2026-11-27") if x.get("job") == "approve"]
     assert status == (["missed"] if fail == "hold_fails" else ["failed"])
@@ -166,3 +185,23 @@ def test_an_approve_job_that_does_not_start_reopens_the_card(client, card, ran, 
     ran[fail] = False
     r = tap(client, f"approve:{card.id}")  # the second tap works
     assert "text" not in r.json() and ran["args"] == [["approve", "--card", card.id]]
+
+
+def test_a_card_that_cannot_reopen_gets_a_plain_answer_and_200(client, card, ran, reopen,
+                                                               monkeypatch):
+    """Approved at 23:59 of its 24 hours, the start fails, and reopen refuses the old card."""
+    from pagelog.service import jobs
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T10:00:25+00:00")  # 5 s before 24 hours
+
+    def slow_failed_hold(name):  # the Task API call takes 10 s, then fails
+        monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T10:00:35+00:00")
+        raise OSError("Tasks API timed out")
+    monkeypatch.setattr(jobs, "HOLD", slow_failed_hold)
+    r = tap(client, f"approve:{card.id}", update_id=4242)
+    assert r.status_code == 200
+    assert r.json()["text"] == "Could not start, and this card cannot be tried again."
+    lines = [x for x in interfaces.ledger_read("2026-11-28") if x["event"] == "card_not_reopened"]
+    assert lines[0]["card_id"] == card.id and "older than 24 hours" in lines[0]["refused"]
+    assert cards.get(card.id).state == "approved" and reopen == []
+    r = tap(client, f"approve:{card.id}", update_id=4242)  # recorded: the resend gets nothing
+    assert r.status_code == 200 and r.content == b""

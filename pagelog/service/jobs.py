@@ -141,7 +141,12 @@ RELEASE: Callable[[str], None] = release
 
 
 class NotStarted(Exception):
-    """The Task hold or the child process could not start; the ledger line is written."""
+    """The Task hold or the child process could not start; the ledger line is written.
+    `reason` is "missed" (no hold) or "failed to start" (no process)."""
+
+    def __init__(self, reason: str, detail: str):
+        super().__init__(detail)
+        self.reason = reason
 
 
 def start(event: str, job: str, name: str, args: list[str]) -> Any:
@@ -152,14 +157,14 @@ def start(event: str, job: str, name: str, args: list[str]) -> Any:
         HOLD(name)
     except OSError as e:
         I.ledger_append({"event": event, "job": job, "status": "missed", "why": str(e)[:200]})
-        raise NotStarted(str(e)) from None
+        raise NotStarted("missed", str(e)) from None
     try:
         return SPAWN(args)
     except OSError as e:
         RELEASE(name)
         I.ledger_append({"event": event, "job": job, "status": "failed", "exit": "not started",
                          "why": str(e)[:200]})
-        raise NotStarted(str(e)) from None
+        raise NotStarted("failed to start", str(e)) from None
 
 
 def finish(event: str, job: str, name: str, proc: Any) -> None:

@@ -43,6 +43,7 @@ HEADER = "X-Telegram-Bot-Api-Secret-Token"
 _DATA = re.compile(r"(approve|decline):([0-9a-f]{16})")
 _LOCK = threading.Lock()
 NOT_STARTED = "Could not start. Tap Approve again."
+NO_RETRY = "Could not start, and this card cannot be tried again."
 
 
 def _seen_path():
@@ -81,8 +82,13 @@ def _approve(query_id: str, card_id: str) -> JSONResponse:
     try:
         proc = jobs.start("approve_job", "approve", name, ["approve", "--card", card_id])
     except jobs.NotStarted as e:
-        why = f"approve job not started: {e}"[:200]
-        I.cards_reopen(card_id, why)
+        why = f"approve job not started ({e.reason}): {e}"[:200]
+        try:
+            I.cards_reopen(card_id, e.reason)  # "missed" or "failed to start" (ticket 05j)
+        except (ValueError, KeyError) as refused:  # for example an approved card past 24 hours
+            I.ledger_append({"event": "card_not_reopened", "card_id": card_id, "why": why,
+                             "refused": str(refused)[:200]})
+            return _answer(query_id, NO_RETRY)
         I.ledger_append({"event": "card_reopened", "card_id": card_id, "why": why})
         return _answer(query_id, NOT_STARTED)
     return _answer(query_id, background=BackgroundTask(jobs.finish, "approve_job", "approve",
