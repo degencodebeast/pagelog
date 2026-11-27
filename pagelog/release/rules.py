@@ -316,7 +316,10 @@ def check(doc: dict[str, Any], tags: list[str],
     if len(new) > MAX_WALK:
         raise TooManyReleases(len(new), MAX_WALK)
     if no_clean_base(doc, last):   # never a flagged base, never the release below as a fallback
-        return gone
+        # The rules that need no reference still run (Q-13f-11): the tag and the trusted publisher.
+        free = [f for x in (new or [v]) for f in flags_for(doc, x, tags, previous(doc, x))
+                if f["rule"] in ("no_matching_tag", "trusted_publisher_dropped")] if v else []
+        return free + gone
     first: dict[str, str] = {}
     for fv in sorted((x for x in flagged if x in doc["versions"]), key=semver_key):
         for d in _deps(doc["versions"][fv]):
@@ -459,6 +462,8 @@ def outcome(doc: dict[str, Any], tags: list[str],
     if stopped is None and no_clean_base(doc, last):
         stopped = (NO_CLEAN_JUDGED if "judged" in (last or {}) else NO_CLEAN) + (f"; version removed: {', '.join(clean(v, 50) for v in gone)}"
                               if gone else "")
+        found = [e for f in flags if f["rule"] != "version_removed" for e in f["evidence"]]
+        stopped += f"; found: {'; '.join(found)}" if found else ""
     fired = sorted({f["rule"] for f in flags})
     suspects = [f["version"] for f in flags if f["rule"] not in ("version_removed",) + DROP_ALONE]
     full = [f["version"] for f in flags if f["rule"] not in SOFT]   # SOFT rules never give ALERT alone
@@ -482,8 +487,22 @@ def outcome(doc: dict[str, Any], tags: list[str],
         verdict = "ALERT"
     good = good_version(doc, bad, tags, flags, set(flagged)) if verdict == "ALERT" and bad \
         else None
+    pin_note = None
+    if not isinstance((last or {}).get("versions"), list) and v:   # Q-13f-11: a first check
+        for f in flags:
+            if f["rule"] == "repository_changed":
+                f["evidence"] = [f"repository differs between {f['previous']} and {f['version']}; "
+                                 "Pagelog has not judged either one"]
+        b = previous(doc, v)
+        if verdict == "ALERT" and bad:   # pin only the base, with its tag and no repository move
+            name = doc.get("name") if isinstance(doc.get("name"), str) else ""
+            if "repository_changed" not in fired and b and good == b and tag_matches(name, b, tags):
+                pin_note = (f"{b}: not judged by Pagelog before; matching tag: yes; trusted "
+                            f"publisher: {'yes' if _has_tp(doc['versions'][b]) else 'no'}")
+            else:
+                good, pin_note = None, "no judged clean version to pin"
     return {"flags": flags, "fired": fired, "stopped": stopped, "seen": seen, "bad": bad,
-            "flagged": flagged, "verdict": verdict, "good": good}
+            "flagged": flagged, "verdict": verdict, "good": good, "pin_note": pin_note}
 
 
 def state_rules(doc: dict[str, Any], tags: list[str], flagged: list[str],

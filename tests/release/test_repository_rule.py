@@ -175,7 +175,8 @@ def test_a_bad_dependency_after_a_drop_gives_alert(switch):
 def test_the_pin_target_with_no_state(switch):
     doc = _with_102(rules.load(json.dumps(_json_pkg())), evil="1.0.0")
     out = rules.outcome(doc, TAGS + ["v1.0.2"])
-    assert out["verdict"] == "ALERT" and out["good"] == ("1.0.1" if switch else "1.0.0")
+    # Q-13f-11: a first check pins only the base (1.0.1), and only if it is clean and has a tag
+    assert out["verdict"] == "ALERT" and out["good"] == ("1.0.1" if switch else None)
 
 
 def test_github_owner_and_repo_ignore_case():
@@ -472,9 +473,12 @@ def test_c1_then_c2_or_c3_is_unknown_with_no_read_from_an_unjudged_repository(wo
     world.record = _series_doc(C1)
     world.tags = [f"v1.0.{i}" for i in range(6)]
     world.script = [text("1.0.3 changes the repository.", 1)]
-    r1 = release.dispatch(W)
-    # the verdict is ALERT before the pin step; the demo repository has no such dependency
-    assert r1["package"]["rules_fired"] == ["repository_changed"] and r1["rule"].startswith("suspect rules fired")
+    r1 = release.dispatch(W)   # a first check where the repository moved: no pin, so no state
+    assert r1["package"]["rules_fired"] == ["repository_changed"] and "no judged clean version to pin" in r1["rule"]
+    assert "repository differs between 1.0.2 and 1.0.3; Pagelog has not judged either one" in r1["package"]["evidence"]
+    o = rules.outcome(world.record, world.tags)
+    _state({"target": "1.0.3", "rules": o["fired"], "versions": rules.releases(world.record),
+            "flagged": o["flagged"], "judged": rules.judged_now(world.record, None)})
     state = _saved(world)
     assert state["judged"] == ["1.0.2", "1.0.3"] and state["flagged"] == ["1.0.2", "1.0.3"]
     world.calls.clear()
@@ -512,3 +516,48 @@ def test_a_state_without_judged_behaves_as_before():
     assert rules.walk_base(doc, legacy) == "1.0.2"
     assert rules.outcome(doc, [], legacy)["verdict"] != "UNKNOWN"
     assert rules.outcome(doc, [], {**legacy, "judged": ["bad", 7]}) == rules.outcome(doc, [], None)
+
+
+# ---------- Q-13f-11, the first-check pin and the UNKNOWN findings ----------
+
+AXIOS_W = WatchConfig(slug="axios", kind="npm", npm_package="axios")
+BASE_LINE = "1.14.0: not judged by Pagelog before; matching tag: yes; trusted publisher: {}"
+
+
+def test_the_axios_first_check_pins_the_base_with_both_facts(world):
+    from release_world import axios_script
+    world.script = axios_script()
+    r = release.dispatch(AXIOS_W)
+    assert r["verdict"] == "ALERT" and r["package"]["good"] == "1.14.0"
+    assert BASE_LINE.format("yes") in r["package"]["evidence"]
+    assert recheck(store.read_cache(r["watch"], r["copy_filename"]), None, r)["result"] == "PASS"
+
+
+def test_a_base_with_no_tag_gets_no_pin(world):
+    from release_world import axios_script
+    world.tags = [t for t in world.tags if t != "v1.14.0"]
+    world.script = axios_script()
+    r = release.dispatch(AXIOS_W)
+    assert r["verdict"] == "UNKNOWN" and r["package"]["good"] is None
+    assert "no judged clean version to pin" in r["rule"] and not world.cards
+
+
+def test_a_base_with_a_tag_and_no_trusted_publisher_pins_and_says_no(world):
+    from release_world import axios_script
+    world.record["versions"]["1.14.0"]["_npmUser"].pop("trustedPublisher")
+    world.script = axios_script()
+    r = release.dispatch(AXIOS_W)
+    assert r["verdict"] == "ALERT" and r["package"]["good"] == "1.14.0"
+    assert BASE_LINE.format("no") in r["package"]["evidence"]
+
+
+def test_unknown_still_runs_the_rules_that_need_no_reference():
+    doc = _series_doc(C1 + [("1.0.4", B)])
+    doc["versions"]["1.0.3"]["_npmUser"] = {"trustedPublisher": {"id": "gh"}}
+    doc["versions"]["1.0.3"]["dist"] = {"attestations": {"provenance": {"x": 1}}}
+    state = {"target": "1.0.3", "versions": rules.releases(doc)[:4], "flagged": ["1.0.2", "1.0.3"],
+             "judged": ["1.0.2", "1.0.3"]}
+    o = rules.outcome(doc, ["v1.0.0", "v1.0.1", "v1.0.2", "v1.0.3"], state)   # no tag for 1.0.4
+    assert o["verdict"] == "UNKNOWN" and o["stopped"].startswith(rules.NO_CLEAN_JUDGED)
+    assert o["fired"] == ["no_matching_tag", "trusted_publisher_dropped"]
+    assert "found: no tag 1.0.4" in o["stopped"] and "1.0.3 had a trusted publisher" in o["stopped"]
