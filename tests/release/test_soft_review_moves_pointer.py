@@ -206,3 +206,17 @@ def test_a_replay_of_the_review_record_does_not_move_the_pointer(world, monkeypa
     assert (r["verdict"], r["rule"], r["replay"], r["alert"]) == (
         "REVIEW", "repository dropped: 1.0.2", True, None)
     assert _state() == before and _sent(world) == sent
+
+
+def test_a_replay_of_the_removed_placeholder_gives_ignored_and_does_not_move_the_pointer(
+        world, monkeypatch, tmp_path):
+    tags, before = _placeholder_seen(world, monkeypatch)
+    sent = _sent(world)
+    saved = tmp_path / "record.json"
+    saved.write_text(json.dumps(_doc("1.0.0")))
+    world.record, world.tags = _doc("1.0.0"), tags
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T10:40:00Z")
+    r = release.dispatch(W, replay=str(saved))
+    print("replay placeholder:", r["verdict"], "|", r["rule"], "| replay", r["replay"])
+    assert (r["verdict"], r["replay"], r["alert"]) == ("IGNORED", True, None)   # a replay reads no state
+    assert _state() == before and _sent(world) == sent
