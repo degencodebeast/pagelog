@@ -83,3 +83,76 @@ def test_a_receipt_from_a_drop_rechecks_pass(world):
     r = release.dispatch(W)
     assert r["verdict"] == "REVIEW" and r["package"]["rules_fired"] == ["repository_dropped"]
     assert recheck(store.read_cache(r["watch"], r["copy_filename"]), None, r)["result"] == "PASS"
+
+
+# ---------- review fixes: text, the dropped version stays unflagged, case ----------
+
+def _state(state):
+    p = flow._seen_path(W.slug)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(state))
+
+
+def _json_pkg(drop=True):
+    doc = json.loads(TESTPKG.read_text())
+    doc["versions"]["1.0.1"] = {**doc["versions"]["1.0.0"], "version": "1.0.1"}
+    if drop:
+        del doc["versions"]["1.0.1"]["repository"]
+    return doc
+
+
+def test_the_rule_text_of_a_drop_alone_says_repository_dropped_only(world):
+    config.set_value("demo_repo", DEMO)
+    world.record, world.tags = _json_pkg(), TAGS
+    r = release.dispatch(W)
+    assert r["rule"] == "repository dropped: 1.0.1"
+
+
+def test_a_drop_plus_a_removed_flagged_version_names_each_version_once(world):
+    config.set_value("demo_repo", DEMO)
+    world.record, world.tags = _json_pkg(), TAGS
+    _state({"target": "1.0.0", "rules": [], "versions": ["1.0.0", "1.0.2"], "flagged": ["1.0.2"]})
+    r = release.dispatch(W)
+    assert r["rule"] == "version removed: 1.0.2; repository dropped: 1.0.1"
+
+
+def _with_102(doc, **deps):
+    doc["versions"]["1.0.2"] = {**doc["versions"]["1.0.1"], "version": "1.0.2"}
+    if deps:
+        doc["versions"]["1.0.2"]["dependencies"] = deps
+    doc["dist-tags"]["latest"] = "1.0.2"
+    return doc
+
+
+STATE = {"target": "1.0.1", "versions": ["1.0.0", "1.0.1"], "flagged": []}   # after the drop
+
+
+def test_a_dropped_version_is_not_flagged_so_a_copy_of_it_gives_no_second_review():
+    first = rules.outcome(rules.load(json.dumps(_json_pkg())), TAGS)
+    assert first["verdict"] == "REVIEW" and first["flagged"] == []
+    doc = _with_102(_json_pkg())
+    out = rules.outcome(rules.load(json.dumps(doc)), TAGS + ["v1.0.2"], STATE)
+    assert out["flags"] == [] and out["verdict"] == "IGNORED"
+
+
+def test_a_bad_dependency_after_a_drop_gives_alert_against_the_dropped_version():
+    doc = _with_102(_json_pkg(), evil="1.0.0")
+    out = rules.outcome(rules.load(json.dumps(doc)), TAGS + ["v1.0.2"], STATE)
+    assert out["verdict"] == "ALERT" and out["bad"] == "1.0.2"
+    assert [(f["rule"], f["previous"]) for f in out["flags"]] == [("new_dependency", "1.0.1")]
+    assert out["good"] == "1.0.1"   # the dropped version can be the pin target
+
+
+def test_the_pin_target_may_be_the_dropped_version_with_no_state():
+    doc = _with_102(rules.load(json.dumps(_json_pkg())), evil="1.0.0")
+    out = rules.outcome(doc, TAGS + ["v1.0.2"])
+    assert out["verdict"] == "ALERT" and out["good"] == "1.0.1"
+
+
+def test_github_owner_and_repo_ignore_case():
+    doc = pkg()
+    doc["versions"]["1.0.0"]["repository"] = "github:Example-Owner/Pagelog-Test-Package"
+    assert fired(doc) == []
+    doc["versions"]["1.0.0"]["repository"] = "git+https://gitlab.com/A/B.git"
+    doc["versions"]["1.0.1"]["repository"] = "git+https://gitlab.com/a/b.git"
+    assert fired(doc) == ["repository_changed"]

@@ -168,10 +168,12 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
         return _write(package_receipt(o["verdict"], f"no suspect rule fired on {package} {target}"))
     if o["seen"]:  # a card for this release and these rules went out before
         return _write(package_receipt("NO CHANGE", f"{package} {target} was checked before"))
-    if bad is None:  # only "version removed": one plain alert, no agent, no pin
-        gone = [f["version"] for f in flags]
-        r = package_receipt(o["verdict"], "version removed: "
-                            f"{', '.join(rules.clean(v, 50) for v in gone)}")
+    if bad is None:  # only SOFT rules (version removed, repository dropped): one plain alert, no agent, no pin
+        parts = [f"{label}: {', '.join(rules.clean(f['version'], 50) for f in flags if f['rule'] == rule)}"
+                 for rule, label in (("version_removed", "version removed"),
+                                     ("repository_dropped", "repository dropped"))
+                 if any(f["rule"] == rule for f in flags)]
+        r = package_receipt(o["verdict"], "; ".join(parts))
         _tell(r)
         if r["alert"]:
             mark()

@@ -23,6 +23,9 @@ from pagelog.core.interfaces import TooManyReleases
 RULES = ("no_matching_tag", "new_dependency", "new_install_script", "trusted_publisher_dropped",
          "repository_changed", "repository_dropped", "version_removed")
 SOFT = ("version_removed", "repository_dropped")   # REVIEW only, never ALERT by themselves
+# Q-13f-3, default (b): a version flagged only by these rules is not added to `flagged`, so it can
+# be the walk base and the good pin target. Option (a) (it is flagged) is: `DROP_ALONE = ()`.
+DROP_ALONE = ("repository_dropped",)
 INSTALL_SCRIPTS = ("preinstall", "install", "postinstall")
 INSTALL_FLAGS = ("gypfile", "hasInstallScript")   # `true` counts as an install script
 MAX_WALK = 20
@@ -140,7 +143,12 @@ def repository_changed(old: dict[str, Any], new: dict[str, Any]) -> str | None:
     o, n = _repo(old), _repo(new)
     if not o:
         return None
-    return "dropped" if not n else "changed" if n != o else None
+    if not n:
+        return "dropped"
+    from pagelog.release import urls
+    if urls.repo_of(old) and urls.repo_of(new):   # GitHub names ignore case
+        o, n = o.lower(), n.lower()
+    return "changed" if n != o else None
 
 
 def tag_matches(name: str, version: str, tags: list[str]) -> bool:
@@ -302,7 +310,7 @@ def good_version(doc: dict[str, Any], bad: str, tags: list[str],
     for v in reversed(releases(doc)):
         m = doc["versions"][v]
         if semver_key(v)[3] == 1 and semver_key(v) < key and v not in (exclude or set()) \
-                and not flags_for(doc, v, tags) \
+                and not [f for f in flags_for(doc, v, tags) if f["rule"] not in DROP_ALONE] \
                 and not set(_deps(m)) & deps and not set(_install(m).items()) & scripts:
             return v
     return None
@@ -326,7 +334,7 @@ def outcome(doc: dict[str, Any], tags: list[str],
         stopped = NO_CLEAN + (f"; version removed: {', '.join(clean(v, 50) for v in gone)}"
                               if gone else "")
     fired = sorted({f["rule"] for f in flags})
-    suspects = [f["version"] for f in flags if f["rule"] != "version_removed"]
+    suspects = [f["version"] for f in flags if f["rule"] not in ("version_removed",) + DROP_ALONE]
     full = [f["version"] for f in flags if f["rule"] not in SOFT]   # SOFT rules never give ALERT alone
     bad = max(full, key=semver_key) if full else None
     before = set((last or {}).get("flagged") or [])
