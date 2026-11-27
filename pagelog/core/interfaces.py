@@ -111,6 +111,16 @@ class Card:
 
 
 @dataclass(frozen=True)
+class CardSent:
+    """What `alert_fix_card` returns: the card, and Telegram's `message_id` and server `date`
+    (Unix seconds). The caller (release) writes them into its receipt; no function changes
+    the caller's receipt in place."""
+    card: Card
+    message_id: int
+    date: int
+
+
+@dataclass(frozen=True)
 class WatchConfig:
     slug: str
     url: str = ""
@@ -359,6 +369,23 @@ def watch_check(watch_id: str | None = None, replay: str | None = None) -> list[
     ...
 
 
+@_forward("pagelog.watch", "add")
+def watch_add(watch: WatchConfig) -> None:
+    """Add one watch to the private config."""
+    ...
+
+
+@_forward("pagelog.watch", "list_watches")
+def watch_list() -> list[dict[str, Any]]:
+    """Watches as plain dicts. Never shows the chat id."""
+    ...
+
+
+@_forward("pagelog.watch", "remove")
+def watch_remove(watch_id: str) -> None:
+    ...
+
+
 @_forward("pagelog.watch", "fetch")
 def watch_fetch(watch: WatchConfig) -> dict[str, Any]:
     ...
@@ -431,7 +458,9 @@ def alert_send(result: Receipt) -> dict[str, Any]:
 
 
 @_forward("pagelog.alert", "fix_card")
-def alert_fix_card(investigation: dict[str, Any]) -> Card:
+def alert_fix_card(investigation: dict[str, Any]) -> CardSent:
+    """Create the pending card and send it. The caller (release) writes `message_id` and
+    `date` into the receipt; no function changes the caller's receipt in place."""
     ...
 
 
