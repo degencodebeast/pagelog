@@ -3,6 +3,8 @@
 
 Usage: verify.py {doctor|unit|budget|scene <name>|live <name> --live|cleanup} [--evidence DIR]
 
+A scene with no driver FAILS with "no driver yet".
+
 Default mode is offline and free: Doctor, unit tests, `pagelog budget`, and a fixture
 drive of the page-loop scene. Live mode (paid calls, a real Telegram message, a Sprite)
 refuses to start unless `--live` and PAGELOG_LIVE=1 are both set. The builder starts it.
@@ -20,9 +22,7 @@ import sys
 import tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-SCENES = ["page-loop"]  # scenes with code today; the rest are in features/README.md
 LOCK = os.path.join(ROOT, "uv.lock")
-TMP_MARK = os.path.join(tempfile.gettempdir(), "pagelog-verify-home")
 
 
 def uv_env(home=None):
@@ -39,7 +39,7 @@ def uv_env(home=None):
 def mask(text):
     """Hide gateway connection ids and chat ids before any text is saved."""
     text = re.sub(r"(/v1/gateway/[a-z_]+/)[A-Za-z0-9_-]+", r"\1<masked>", text)
-    text = re.sub(r"(\"chat_id\"\s*:\s*)\"?-?\d+\"?", r"\1\"<masked>\"", text)
+    text = re.sub(r'("chat_id"\s*:\s*)("-?\d+"|-?\d+)', r'\1"<masked>"', text)
     return text
 
 
@@ -47,6 +47,11 @@ def evidence_dir(args):
     d = args.evidence or os.environ.get("PAGELOG_EVIDENCE")
     if not d:
         sys.exit("No evidence folder. Pass --evidence DIR or set PAGELOG_EVIDENCE.")
+    d = os.path.realpath(d)
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=ROOT, capture_output=True,
+                         text=True).stdout.strip()
+    if top and os.path.commonpath([d, os.path.realpath(top)]) == os.path.realpath(top):
+        sys.exit("Refused: the evidence folder is inside the repo. Use a folder outside it.")
     os.makedirs(d, exist_ok=True)
     return d
 
@@ -119,6 +124,9 @@ def unit(_args=None):
     r = run(["uv", "run", "pytest", "-q", "tests"], env=uv_env())
     lines = [l for l in (r.stdout + r.stderr).splitlines() if " passed" in l or " failed" in l]
     print("unit:", lines[-1] if lines else "no pytest summary")
+    line = mask('{"chat_id": 12345, "x": 1}')
+    assert json.loads(line) == {"chat_id": "<masked>", "x": 1}, "chat id mask keeps JSON valid"
+    assert mask('"chat_id": "-100123"') == '"chat_id": "<masked>"'
     assert mask("https://api.sprites.dev/v1/gateway/box/AbC_123-x/2.0/folders") == \
         "https://api.sprites.dev/v1/gateway/box/<masked>/2.0/folders", "mask self-test"
     print("unit: mask self-test ok")
@@ -138,11 +146,14 @@ def budget(_args=None):
 
 
 def drive_page_loop():
-    """Runs under the project Python. Fixture IO plays only the page, Apify and the scorer;
-    the check code and its verdict rules run as shipped."""
+    """Runs under the project Python. Calls the shipped check_once (not the `pagelog` command).
+    FAKED here: the page, Apify, the scorer, the Box save and the Telegram send.
+    REAL here: the diff, the price and date rule, the verdict, the alert text, the budget."""
     sys.path.insert(0, ROOT)
+    import hashlib
     from pagelog import check
 
+    print("  faked: page, Apify, scorer, Box save, Telegram send. real: check_once rules and text.")
     base = ("# Pagelog test page\nThis is a test page for the Pagelog demo. The plans and prices "
             "on it are made up. No real company sells these plans.\n## Plans\n"
             "* Starter plan: $20 per month\n* Team plan: $45 per month\n"
@@ -162,7 +173,6 @@ def drive_page_loop():
                                                       "loadedUrl": "fixture"}}]
 
         def save(self, slug, url, run, item, md, status):
-            import hashlib
             self.saved += 1
             h = hashlib.sha256(md.encode()).hexdigest()
             return {"box_path": f"fixture/{slug}/{self.saved}.md", "box_file_id": "f", "version": 2,
@@ -179,61 +189,98 @@ def drive_page_loop():
             self.sent.append(text)
             return 1000 + len(self.sent)
 
-    results, prev, spent = [], None, check.Budget(0.0)
+    results, state, spent = [], {"prev": None}, check.Budget(0.0)
 
-    def step(name, io, expect, sent, scored, saved):
-        nonlocal prev
-        verdict, new_prev = check.check_once("fixture", "https://example.invalid/p", prev, spent,
-                                             io, lambda *a, **k: None)
-        prev = new_prev
-        got = (verdict, len(io.sent), io.scored, io.saved)
-        want = (expect, sent, scored, saved)
+    def step(name, io, verdict_want, sent, scored, saved, alert_sent):
+        records = []
+        verdict, state["prev"] = check.check_once(
+            "fixture", "https://example.invalid/p", state["prev"], spent, io,
+            lambda step_name, **f: records.append(dict(f, step=step_name)))
+        log_verdict = next((r["verdict"] for r in records if r["step"] == "verdict"), None)
+        alerts = [r for r in records if r["step"] == "alert"]
+        log_alert_sent = bool(alerts and alerts[-1].get("sent"))
+        got = (verdict, log_verdict, len(io.sent), io.scored, io.saved, log_alert_sent)
+        want = (verdict_want, verdict_want, sent, scored, saved, alert_sent)
         results.append((name, got == want, f"{got} want {want}"))
         return io
 
-    step("baseline copy", FixtureIO(base), "FIRST COPY", 0, 0, 1)
+    step("baseline copy", FixtureIO(base), "FIRST COPY", 0, 0, 1, False)
     step("cosmetic footer edit", FixtureIO(base.replace("Pagelog test.", "a new footer."), score=0),
-         "IGNORED", 0, 1, 1)
-    io = step("price edit", FixtureIO(base.replace("$20", "$30"), score=0), "ALERT", 1, 1, 1)
+         "IGNORED", 0, 1, 1, False)
+    io = step("price edit", FixtureIO(base.replace("$20", "$30"), score=0), "ALERT", 1, 1, 1, True)
     alert_ok = "Cost of this check: USD" in io.sent[0] and "$20" in io.sent[0]
     results.append(("alert text shows the change and the cost", alert_ok, io.sent[0].splitlines()[0]))
-    io = step("failed fetch (empty 302)", FixtureIO("", status=302), "UNKNOWN", 1, 0, 0)
+    io = step("failed fetch (empty 302)", FixtureIO("", status=302), "UNKNOWN", 1, 0, 0, True)
     results.append(("UNKNOWN says it is not a change", "not a change" in io.sent[0].lower(), ""))
-    ok = all(r[1] for r in results)
     for name, good, detail in results:
         print(f"  drive [{'ok' if good else 'FAIL'}] {name} {detail}")
-    return 0 if ok else 1
+    return 0 if all(r[1] for r in results) else 1
 
 
-def scene(args):
-    if args.name not in SCENES:
-        print(f"scene {args.name}: NOT BUILT. Only {SCENES} have code; see features/README.md.")
-        return 2
-    ev = evidence_dir(args)
-    had_lock = os.path.exists(LOCK)
-    log = os.path.join(ev, f"{args.name}-default-run.txt")
+DRIVERS = {}  # scene name -> default-mode driver; a scene without one FAILS
+
+
+class Tee:
+    """Print to the screen and keep the text so it can be saved as evidence."""
+
+    def __init__(self):
+        self.buf, self.out = [], sys.stdout
+
+    def write(self, t):
+        self.buf.append(t)
+        return self.out.write(t)
+
+    def flush(self):
+        self.out.flush()
+
+
+def scene_page_loop(args):
     code = 0
-    try:
-        print(f"== verify scene {args.name} (default mode: fixtures and free paths)")
-        for name, fn in (("doctor", doctor), ("unit", unit), ("budget", budget)):
-            print(f"-- {name}")
-            code |= fn(args)
-        print("-- drive (fixture page, real check code)")
-        r = run(["uv", "run", "python", os.path.abspath(__file__), "_drive"], env=uv_env())
-        print(mask(r.stdout + r.stderr).rstrip())
-        code |= r.returncode
-    finally:
-        cleanup(had_lock)
+    print("-- doctor")
+    if doctor(args):
+        print("doctor FAILED: stopping before unit, budget and drive")
+        return 1
+    for name, fn in (("unit", unit), ("budget", budget)):
+        print(f"-- {name}")
+        code |= fn(args)
+    print("-- drive (fixture page, real check code)")
+    r = run(["uv", "run", "python", os.path.abspath(__file__), "_drive"], env=uv_env())
+    print(mask(r.stdout + r.stderr).rstrip())
+    code |= r.returncode
     print("telegram screenshot: not taken (default mode); Bot API message id: none (fixture ids)")
-    print(f"{'PASS' if code == 0 else 'FAIL'} {args.name} (default mode)")
     return code
 
 
-def cleanup(had_lock=None):
-    if had_lock is False and os.path.exists(LOCK):
-        os.remove(LOCK)
-        print("cleanup: removed uv.lock this run wrote")
-    print("cleanup: evidence kept; no processes left (every step ran to completion)")
+DRIVERS["page-loop"] = scene_page_loop
+
+
+def scene(args):
+    ev = evidence_dir(args)
+    if args.name not in DRIVERS:
+        print(f"FAIL {args.name}: no driver yet; see features/README.md")
+        return 1
+    tee, real = Tee(), sys.stdout
+    sys.stdout = tee
+    try:
+        print(f"== verify scene {args.name} (default mode: fixtures and free paths)")
+        code = DRIVERS[args.name](args)
+        cleanup()
+    finally:
+        sys.stdout = real
+    result = f"{'PASS' if code == 0 else 'FAIL'} {args.name} (default mode)"
+    path = os.path.join(ev, f"{args.name}-default-run.txt")
+    with open(path, "w") as fh:
+        fh.write(mask("".join(tee.buf)) + result + "\n")
+    if not os.path.exists(path):
+        result, code = f"FAIL {args.name}: evidence file missing", 1
+    print(result)
+    print(f"evidence kept: {path}")
+    return code
+
+
+def cleanup(_args=None):
+    # A uv.lock written by this run is removed in main(). Nothing else is left running.
+    print("cleanup: evidence kept; no background process was started; throwaway HOME removed")
     return 0
 
 
@@ -245,42 +292,69 @@ def live(args):
               "The builder starts it with `--live` and PAGELOG_LIVE=1. Use default mode instead.")
         return 3
     if args.name != "page-loop":
-        print(f"live {args.name}: NOT BUILT; no live driver yet.")
-        return 2
+        print(f"FAIL {args.name}: no live driver yet")
+        return 1
     ev = evidence_dir(args)
-    prefix = shlex.split(os.environ.get("PAGELOG_LIVE_CMD", ""))  # e.g. the Sprite exec prefix
-    url, crop = os.environ.get("PAGELOG_LIVE_URL"), os.environ.get("PAGELOG_CROP")
-    if not (prefix and url and crop):
-        print("Set PAGELOG_LIVE_CMD (command prefix that runs on the Sprite), PAGELOG_LIVE_URL "
-              "and PAGELOG_CROP (x,y,w,h of the Telegram chat area without names).")
+    prefix = shlex.split(os.environ.get("PAGELOG_LIVE_CMD", ""))  # command prefix that runs on the Sprite
+    slug, url = os.environ.get("PAGELOG_LIVE_SLUG"), os.environ.get("PAGELOG_LIVE_URL")
+    crop = os.environ.get("PAGELOG_CROP")
+    if not (prefix and slug and url and crop):
+        print("Set PAGELOG_LIVE_CMD (command prefix that runs on the Sprite), PAGELOG_LIVE_SLUG, "
+              "PAGELOG_LIVE_URL and PAGELOG_CROP (x,y,w,h of the chat area, names outside the box).\n"
+              "The slug must already have a baseline copy, or the first check is FIRST COPY and "
+              "sends no alert. Run one check first, change the page, then run this.")
         return 2
-    r = subprocess.run(prefix + ["pagelog", "check", "page-loop", url], capture_output=True, text=True)
+    r = subprocess.run(prefix + ["pagelog", "check", slug, url], capture_output=True, text=True)
     out = mask(r.stdout + r.stderr)
-    open(os.path.join(ev, "page-loop-live-log.txt"), "w").write(out)
-    ids = [json.loads(l).get("telegram_message_id") for l in out.splitlines()
-           if l.startswith("{") and '"step": "alert"' in l]
+    with open(os.path.join(ev, "page-loop-live-log.txt"), "w") as fh:
+        fh.write(out)
+    recs = []
+    for l in out.splitlines():
+        try:
+            recs.append(json.loads(l))
+        except ValueError:
+            pass
+    verdict = next((x.get("verdict") for x in recs if x.get("step") == "verdict"), None)
+    msg = next((x.get("telegram_message_id") for x in recs
+                if x.get("step") == "alert" and x.get("sent")), None)
     shot, cropped = os.path.join(ev, "telegram-full.png"), os.path.join(ev, "telegram-cropped.png")
-    subprocess.run(["screencapture", "-x", shot], check=True)
-    x, y, w, h = (int(v) for v in crop.split(","))
-    subprocess.run(["sips", "--cropToHeightWidth", str(h), str(w), "--cropOffset", str(y), str(x),
-                    shot, "--out", cropped], check=True, capture_output=True)
-    os.remove(shot)  # the uncropped screen may show names
-    msg = next((i for i in ids if i), None)
-    print(f"{'PASS' if msg and os.path.exists(cropped) else 'FAIL'} page-loop (live): "
-          f"message id {msg}, screenshot {cropped}")
-    return 0 if msg else 1
+    shot_ok = False
+    try:
+        subprocess.run(["screencapture", "-x", shot], check=True)
+        x, y, w, h = (int(v) for v in crop.split(","))
+        subprocess.run(["sips", "--cropToHeightWidth", str(h), str(w), "--cropOffset", str(y),
+                        str(x), shot, "--out", cropped], check=True, capture_output=True)
+        shot_ok = os.path.exists(cropped)
+    except (subprocess.CalledProcessError, ValueError, OSError) as e:
+        print("screenshot step failed:", type(e).__name__)
+    finally:
+        if os.path.exists(shot):
+            os.remove(shot)  # the uncropped screen may show names
+    ok = verdict == "ALERT" and bool(msg) and shot_ok
+    print(f"{'PASS' if ok else 'FAIL'} page-loop (live): verdict {verdict}, message id {msg}, "
+          f"screenshot {cropped if shot_ok else 'missing'}")
+    return 0 if ok else 1
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("cmd", choices=["doctor", "unit", "budget", "scene", "live", "cleanup", "_drive"])
-    p.add_argument("name", nargs="?", default="page-loop")
+    p.add_argument("name", nargs="?")
     p.add_argument("--evidence")
     p.add_argument("--live", action="store_true")
     a = p.parse_args()
+    if a.cmd in ("scene", "live") and not a.name:
+        p.error(f"{a.cmd} needs a scene name")
     fn = {"doctor": doctor, "unit": unit, "budget": budget, "scene": scene, "live": live,
-          "cleanup": lambda _a: cleanup(), "_drive": lambda _a: drive_page_loop()}[a.cmd]
-    sys.exit(fn(a))
+          "cleanup": cleanup, "_drive": lambda _a: drive_page_loop()}[a.cmd]
+    had_lock = os.path.exists(LOCK)
+    try:
+        code = fn(a)
+    finally:
+        if not had_lock and os.path.exists(LOCK):
+            os.remove(LOCK)  # another ticket owns uv.lock: never leave ours behind
+            print("cleanup: removed the uv.lock this run wrote")
+    sys.exit(code)
 
 
 if __name__ == "__main__":

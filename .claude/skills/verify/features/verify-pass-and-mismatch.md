@@ -1,6 +1,6 @@
 # `/verify` PASS and MISMATCH
 
-Status: not built (tickets 06, 07, 15, 22).
+Status: not built.
 
 ## Sub-features
 

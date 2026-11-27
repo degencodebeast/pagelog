@@ -10,11 +10,11 @@ Screens: Telegram app, terminal. Actions:
 
 | Action | Status |
 |---|---|
-| Read the ALERT with its cost (price or date number changed) | built (fixture proof; live at sitting 1) |
+| Read the ALERT with its cost (price or date number changed) | built (fixture proof; live run by the builder) |
 | See no message for the cosmetic edit (IGNORED) | built (fixture proof) |
 | Read the UNKNOWN message "not a change" after a failed fetch | built (fixture proof) |
-| Alert carries the copy's 16-hex SHA-256 prefix | not built (ticket 08) |
-| Run the `curl` grep and the hand check on the JS page | not built (manual, ticket 15) |
+| Alert carries the copy's 16-hex SHA-256 prefix | not built |
+| Run the `curl` grep and the hand check on the JS page | not built (manual) |
 
 ## How to get to it (user POV)
 

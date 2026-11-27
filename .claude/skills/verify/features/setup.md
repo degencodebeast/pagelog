@@ -1,6 +1,6 @@
 # Setup (terminal on the Sprite)
 
-Status: not built. `pagelog watch list` and `pagelog scan` do not exist yet (tickets 05b, 10, 11).
+Status: not built. `pagelog watch list` and `pagelog scan` do not exist yet.
 
 ## Sub-features
 

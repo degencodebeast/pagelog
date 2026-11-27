@@ -1,6 +1,6 @@
 # One-tap pin PR
 
-Status: not built (tickets 12, 13a, 13b, 20, 21).
+Status: not built.
 
 ## Sub-features
 

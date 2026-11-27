@@ -1,13 +1,13 @@
 # `/` with the re-check box (judge path)
 
-Status: not built. No service exists yet (tickets 06, 07, 12).
+Status: not built. No service exists yet.
 
 ## Sub-features
 
 Screen: browser on `/`. Actions, all not built:
 
 - Read the one-sentence product line.
-- See the video line (ticket 15: present; ticket 26: the real link plays).
+- See the video line (present, and the real link plays).
 - Read the latest receipts.
 - Paste a receipt id in the re-check box and submit.
 - Open a `/verify` link.

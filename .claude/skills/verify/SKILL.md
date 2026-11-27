@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Verify Pagelog (a page-change watcher with a Telegram alert, a Sprite service and a web page) by driving the real check path. Use before you call any Pagelog ticket done, at the merge gate, and before each rehearsal take. Default mode is offline and free.
+description: Verify Pagelog (a page-change watcher with a Telegram alert, a Sprite service and a web page) by driving the real check path. Use before you call a Pagelog change done, at the merge gate, and before a recording. Default mode is offline and free.
 ---
 
 # Verify Pagelog
@@ -45,15 +45,15 @@ Default drive of the page-loop scene (`verify.py scene page-loop`):
 
 1. `uv run pytest -q tests` (offline unit tests).
 2. `uv run pagelog budget` on a fresh HOME: spent 0.0.
-3. Fixture drive of the real `check_once` code through four cases: baseline copy, cosmetic edit (IGNORED, no message), price edit (ALERT, one message with the cost), empty 302 (UNKNOWN, "not a change", no score call, no Box copy). Only the page, Apify and the scorer are fixtures. The verdict code is the shipped code.
+3. Fixture drive of the shipped `check_once` function (not the `pagelog` command path). Faked: the page, Apify, the scorer, the Box save and the Telegram send. Real: the diff, the price and date rule, the verdict, the alert text and the budget. It checks the verdict and alert log lines, not only call counts. Four cases: baseline copy, cosmetic edit (IGNORED, no message), price edit (ALERT, one message with the cost), empty 302 (UNKNOWN, "not a change", no score call, no Box copy). Only the page, Apify and the scorer are fixtures. The verdict code is the shipped code.
 
-Live drive (builder only): set `PAGELOG_LIVE=1`, `PAGELOG_LIVE_CMD` (the command prefix that runs on the Sprite), `PAGELOG_LIVE_URL` (the watched page) and `PAGELOG_CROP` (`x,y,w,h` of the Telegram chat area, names outside the box). Run `verify.py live page-loop --live --evidence DIR`. Steps:
+Live drive (builder only): set `PAGELOG_LIVE=1`, `PAGELOG_LIVE_CMD` (the command prefix that runs on the Sprite), `PAGELOG_LIVE_SLUG` and `PAGELOG_LIVE_URL` (the watched page; the slug must already have a baseline copy, or the first check is FIRST COPY and sends no alert) and `PAGELOG_CROP` (`x,y,w,h` of the Telegram chat area, names outside the box). Run `verify.py live page-loop --live --evidence DIR`. Steps:
 
 1. Change the watched page (the builder does this).
 2. The helper runs `pagelog check page-loop <url>` through the prefix and saves the log with gateway connection ids and chat ids masked.
 3. It reads `telegram_message_id` from the `alert` log line (the Bot API reply).
 4. It takes a Telegram Desktop screenshot, crops it to `PAGELOG_CROP`, and deletes the uncropped file.
-5. It prints PASS only with a message id and a cropped screenshot. The builder looks at the screenshot to confirm the text matches. Not yet run: first live run is sitting 1.
+5. It prints PASS only when the verdict log line is ALERT, the alert log line has a message id, and the cropped screenshot exists. Any other result is FAIL with a matching exit code. The builder looks at the screenshot to confirm the text matches. The builder starts it.
 
 ## Evidence
 
@@ -66,11 +66,11 @@ Proof standards:
 - Telegram is seen through a Telegram Desktop screenshot with names cropped, plus the Bot API message id in the log.
 - Before saving any text, `mask()` hides gateway connection ids (`/v1/gateway/<provider>/<id>`) and chat ids.
 
-Files go to the evidence folder: `<scene>-default-run.txt`, `page-loop-live-log.txt`, `telegram-cropped.png`.
+The scene command saves its masked output to `<scene>-default-run.txt` and checks the file exists. The evidence folder must be outside the repo; the helper refuses one inside it. A scene with no driver yet fails with "no driver yet". Files: `<scene>-default-run.txt`, `page-loop-live-log.txt`, `telegram-cropped.png`.
 
 ## Cleanup
 
-`verify.py cleanup` (the scene command calls it). It removes a `uv.lock` the run wrote (another ticket owns that file) and the throwaway HOME. It kills nothing by name: every step runs to completion, and the helper starts no background process. The evidence folder stays.
+`verify.py cleanup` (the scene command calls it). Every subcommand removes a `uv.lock` it wrote, and cleanup removes the throwaway HOME. It kills nothing by name: every step runs to completion, and the helper starts no background process. The evidence folder stays.
 
 ## Helpers
 

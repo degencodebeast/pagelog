@@ -1,6 +1,6 @@
 # Axios replay (real incident)
 
-Status: not built (tickets 08, 13a, 21).
+Status: not built.
 
 ## Sub-features
 

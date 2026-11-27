@@ -1,13 +1,13 @@
 # Assumed breach
 
-Status: not built (tickets 10, 11, 18, 19, 22).
+Status: not built.
 
 ## Sub-features
 
 Screens: terminal on the Sprite; `/verify`; Telegram app. Actions, not built:
 
 - Run the breach check.
-- Read the 403 lines and their layers (DNS only if ticket 18 passed).
+- Read the 403 lines and their layers (DNS only if the DNS policy is set).
 - Open the `/verify` refusal lines.
 - See the alert arrive in Telegram.
 
