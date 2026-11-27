@@ -86,7 +86,9 @@ def test_failed_summary_send_alone_sends_nothing(rec, monkeypatch):  # noqa: F81
 def test_earlier_summary_line_after_counts_and_not_counted(rec, monkeypatch):  # noqa: F811
     _missed()
     _failed_summary_day(rec, monkeypatch)
-    ledger.append({"event": "slot", "job": "check", "status": "missed", "why": "x"})
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T10:00:00Z")
+    _missed()
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T18:00:00Z")
     alert.daily_summary("2026-11-28")
     (p,) = rec.payloads
     assert p["text"].splitlines()[-3:] == ["missed checks: 1", "",
