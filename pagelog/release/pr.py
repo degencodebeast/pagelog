@@ -4,6 +4,7 @@ receipt is never edited; nothing is retried. There is no merge call.
 """
 from __future__ import annotations
 
+import json
 import re
 from datetime import datetime
 from typing import Any
@@ -121,7 +122,11 @@ def attempted(watch: str, card_id: str) -> str | None:
 def attempted_card(card_id: str) -> bool:
     """True when an approve receipt already called GitHub for this card. KeyError for an
     unknown or unreadable card."""
-    return attempted(store.slug(I.cards_get(card_id).plan["package"]), card_id) is not None
+    plan = I.cards_get(card_id).plan
+    try:
+        return attempted(store.slug(plan["package"]), card_id) is not None
+    except (AttributeError, TypeError, ValueError, json.JSONDecodeError) as e:
+        raise KeyError(f"unreadable card or cache for {card_id}") from e
 
 
 def _too_old(created_utc: str) -> bool:

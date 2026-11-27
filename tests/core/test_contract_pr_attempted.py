@@ -49,3 +49,56 @@ def test_unreadable_card_raises_key_error(tmp_path):
     (tmp_path / "cards" / f"{c.id}.json").write_text("{not json")
     with pytest.raises(KeyError):
         I.release_pr_attempted(c.id)
+
+
+def test_attempt_not_first_tool_call_is_false():
+    c = _card()
+    r = receipt.new("approve", PKG, stamp="20261127T120000Z",
+                    tool_calls=[{"tool": "other"}, {"tool": "pr_attempt", "card_id": c.id}])
+    receipt.write(r)
+    assert I.release_pr_attempted(c.id) is False
+
+
+def test_match_only_in_a_copy_json_file_is_false(tmp_path):
+    c = _card()
+    _attempt(c.id, "20261127T120000Z")
+    d = tmp_path / "cache" / PKG
+    f = next(d.glob("*.json"))
+    f.rename(d / "20261127T120000Z.copy.json")
+    assert I.release_pr_attempted(c.id) is False
+
+
+def test_missing_cache_dir_is_false(tmp_path):
+    c = _card()
+    assert not (tmp_path / "cache" / PKG).exists()
+    assert I.release_pr_attempted(c.id) is False
+
+
+def _cache_file(tmp_path, text):
+    d = tmp_path / "cache" / PKG
+    d.mkdir(parents=True)
+    (d / "20261127T120000Z.json").write_text(text)
+
+
+@pytest.mark.parametrize("text", ["[]", "5", "[1]", "null"])
+def test_odd_cache_file_raises_key_error(tmp_path, text):
+    c = _card()
+    _cache_file(tmp_path, text)
+    with pytest.raises(KeyError):
+        I.release_pr_attempted(c.id)
+
+
+@pytest.mark.parametrize("calls", [[None], "x"])
+def test_odd_tool_calls_raises_key_error(calls):
+    c = _card()
+    r = receipt.new("approve", PKG, stamp="20261127T120000Z")
+    r["tool_calls"] = calls
+    store.save_receipt(PKG, r["stamp"], receipt.to_bytes(r))
+    with pytest.raises(KeyError):
+        I.release_pr_attempted(c.id)
+
+
+@pytest.mark.parametrize("plan", [{"package": "@@@"}, {"package": None}, {}])
+def test_odd_plan_raises_key_error(plan):
+    with pytest.raises(KeyError):
+        I.release_pr_attempted(cards.create("r", plan).id)
