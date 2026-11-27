@@ -39,17 +39,17 @@ def test_check_cost_one_price_table():
 def test_check_cost_normal_run_equals_the_shared_helper():
     run, budget, verdict, total = run_check({"actor-start": 1, "fetch": 1})
     assert verdict == "FIRST COPY"
-    assert total == budget.spent == interfaces.apify_run_cost(run) == 0.00155
+    assert total == budget.spent == interfaces.apify_run_cost(run, check.APIFY_CAP_USD) == 0.00155
 
 
 @pytest.mark.parametrize("bad", [float("nan"), float("inf"), -1, True, "1", 10 ** 400, None])
 def test_check_cost_bad_count_settles_at_the_hold(bad):
     run, budget, _, total = run_check({"actor-start": bad})
-    assert interfaces.apify_run_cost(run) is None
+    assert interfaces.apify_run_cost(run, check.APIFY_CAP_USD) is None
     assert total == budget.spent == check.APIFY_CAP_USD
 
 
 def test_check_cost_unknown_event_settles_at_the_hold():
     run, budget, _, total = run_check({"nope": 1})
-    assert interfaces.apify_run_cost(run) is None
+    assert interfaces.apify_run_cost(run, check.APIFY_CAP_USD) is None
     assert total == budget.spent == check.APIFY_CAP_USD
