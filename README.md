@@ -34,7 +34,7 @@ These counts come only from receipts that exist. They are not a rate.
 
 - Pagelog runs on a Fly.io Sprite. Every connector call (Apify for page fetches, Telegram, GitHub, the model, Box for saved copies) goes through the Fly gateway at `https://api.sprites.dev/v1/gateway`. The gateway holds the connector logins. Pagelog sends no API key.
 - The Sprite's DNS policy file allows three hosts: `api.sprites.dev`, `api.osv.dev` and `registry.npmjs.org`. It denies every other domain. [TAKE: host row, only after the bypass test passes]
-- A cron job outside the Sprite (examples/cron-workflow.yml) calls `/cron` every 3 hours; that request wakes the Sprite and starts the check. A job runs at most once every 5 minutes.
+- A Sprite pauses when idle and wakes on the next request. A cron job outside the Sprite (examples/cron-workflow.yml) calls `/cron` every 3 hours; that request wakes the Sprite and starts the check. A job runs at most once every 5 minutes.
 - Two spend caps stop paid calls. The code defaults are USD 0.10 a day (`day_cap_usd`) and USD 3.00 a month (`month_cap_usd`). This deployment sets [TAKE: deployed caps from the live config, USD 0.20 a day and USD 4.50 a month]. When the day cap is spent, checks pause until the next day.
 - The release agent has six read tools and no write, merge or Box tool. Its tool call limit is six.
 
@@ -178,7 +178,8 @@ The key and login scan reports counts and pattern names only, never a matched va
 | The Sprite can reach only those three hosts. | [TAKE: bypass test result] |
 | A cron job outside the Sprite (examples/cron-workflow.yml) calls `/cron` every 3 hours. | file: examples/cron-workflow.yml |
 | A `/cron` call starts the check job. | test: tests/service/test_service_cron.py::test_check_job_runs_under_a_task_hold |
-| The `/cron` request wakes the Sprite. | [TAKE: Sprites docs link for wake on request] |
+| A Sprite pauses when idle and wakes on the next request. | url: https://docs.fly.io/sprites/concepts/lifecycle |
+| The `/cron` request wakes the Sprite. | url: https://docs.fly.io/sprites/concepts/lifecycle |
 | A job runs at most once every 5 minutes. | test: tests/service/test_service_cron.py::test_one_call_per_job_per_5_minutes |
 | The code default caps are USD 0.10 a day and USD 3.00 a month. | file: pagelog/core/interfaces.py |
 | This deployment caps spend at USD 0.20 a day and USD 4.50 a month. | [TAKE: live config line] |
