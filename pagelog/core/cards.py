@@ -13,7 +13,7 @@ import secrets
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
-from typing import Any, Iterator
+from typing import Any, Iterator, Literal
 
 from pagelog.core import home
 from pagelog.core.interfaces import Card
@@ -82,7 +82,7 @@ def create(receipt_id: str, plan: dict[str, Any]) -> Card:
     return card
 
 
-def decide(card_id: str, decision: str) -> Card:
+def decide(card_id: str, decision: Literal["approved", "declined", "done"]) -> Card:
     """One locked write. ValueError (nothing written) for a repeat, a move the state
     machine forbids, or a pending card older than 24 hours."""
     _read(card_id)  # unknown card: KeyError, no lock file
