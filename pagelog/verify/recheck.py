@@ -167,6 +167,11 @@ def _old_state(out: dict[str, Any], copy: bytes, rcpt: Receipt) -> dict[str, Any
     if out["result"] != "MISMATCH" or not (isinstance(last, dict) and _state_shape_ok(last)
                                            and "judged" not in last):
         return out
+    # Q-13f-20 (SF3): only a receipt that replays to PASS under the reading from before `judged`
+    # (every version the check saw may be the base) is RULES CHANGED; anything else is edited.
+    before = {**rcpt, "package": {**rcpt["package"], "last_seen": {**last, "judged": list(last.get("versions") or [])}}}
+    if _package(copy, before)["result"] != "PASS":
+        return out
     try:
         today = I.release_outcome(copy, rcpt.get("tags") or [], last)["verdict"]
     except (ValueError, I.TooManyReleases):

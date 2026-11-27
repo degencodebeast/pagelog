@@ -819,3 +819,39 @@ def test_a_kept_accepted_repository_must_be_a_non_empty_string(world, monkeypatc
                 "accepted_repository": bad})
         release.dispatch(W)
         assert "accepted_repository" not in _saved(world), bad
+
+
+# ---------- SF1: the takeover walks back from the base, up to MAX_WALK stable versions ----------
+
+@pytest.mark.parametrize("level", ["ALERT", "REVIEW"])
+@pytest.mark.parametrize("drop_alone", [(), ("repository_dropped",)], ids=["a", "b"])
+def test_a_move_two_versions_before_the_base_is_a_takeover_on_a_first_check(monkeypatch, level, drop_alone):
+    monkeypatch.setattr(rules, "TAKEOVER_LEVEL", level)
+    monkeypatch.setattr(rules, "DROP_ALONE", drop_alone)
+    doc = _series_doc([("1.0.0", A), ("1.0.1", B), ("1.0.2", B), ("1.0.3", B)])
+    tags = [f"v1.0.{i}" for i in range(4)]
+    out = rules.outcome(doc, tags)
+    assert out["fired"] == ["repository_changed"] and out["verdict"] == level and out["good"] is None
+    assert out["flags"][0]["evidence"] == [
+        "repository differs between 1.0.0 and 1.0.1, before the first check; "
+        "Pagelog has not judged either one"]
+    assert rules.tag_repo(doc, None) is None and rules.judged_now(doc, None, tags) == []
+    assert urls.release_page_urls(doc, None) == ["https://www.npmjs.com/package/pagelog-test-package"]
+
+
+def test_the_walk_back_stops_at_max_walk_and_a_deeper_move_is_missed():
+    n = rules.MAX_WALK + 6
+    spec = [(f"1.0.{i}", A if i < 3 else B) for i in range(n)]
+    assert rules._takeover(_series_doc(spec), f"1.0.{n - 1}") == []         # the move is too deep
+    near = [(f"1.0.{i}", A if i < n - 10 else B) for i in range(n)]
+    assert len(rules._takeover(_series_doc(near), f"1.0.{n - 1}")) == 1     # within the walk
+
+
+def test_a_dispatch_on_a_deeper_takeover_reads_no_attacker_tags(world):
+    config.set_value("demo_repo", DEMO)
+    world.record = _series_doc([("1.0.0", A), ("1.0.1", B), ("1.0.2", B), ("1.0.3", B)])
+    world.tags = [f"v1.0.{i}" for i in range(4)]
+    world.script = [text("the repository moved before the first check.", 1)]
+    r = release.dispatch(W)
+    assert r["verdict"] != "IGNORED" and r["package"]["good"] is None
+    assert not any("attacker1" in c for c in world.calls) and r["tags"] is None

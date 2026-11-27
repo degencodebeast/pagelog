@@ -206,14 +206,18 @@ def _takeover(doc: dict[str, Any], v: str) -> list[dict[str, Any]]:
     """Q-13f-18: on a first check, the base of `v` names another repository than its own
     predecessor: the move happened before Pagelog looked, and neither version is judged."""
     b = previous(doc, v)
-    pred = previous(doc, b) if b else None
-    if not (b and pred and _repo(doc["versions"][b]) and _repo(doc["versions"][pred])) \
-            or _key(doc["versions"][b]) == _key(doc["versions"][pred]):
-        return []   # both must name a repository (Q-13f-1)
     name = doc.get("name") if isinstance(doc.get("name"), str) else ""
-    return [{"rule": "repository_changed", "package": name, "version": v, "previous": b,
-             "evidence": [f"repository differs between {pred} and {b}, before the first check; "
-                          "Pagelog has not judged either one"]}]
+    for _ in range(MAX_WALK):   # SF1: walk back through stable versions; a deeper move is missed
+        pred = previous(doc, b) if b else None
+        if not pred:
+            return []
+        if _repo(doc["versions"][b]) and _repo(doc["versions"][pred]) \
+                and _key(doc["versions"][b]) != _key(doc["versions"][pred]):   # both name one (Q-13f-1)
+            return [{"rule": "repository_changed", "package": name, "version": v, "previous": previous(doc, v),
+                     "evidence": [f"repository differs between {pred} and {b}, before the first check; "
+                                  "Pagelog has not judged either one"]}]
+        b = pred
+    return []
 
 
 def pinnable_base(doc: dict[str, Any], tags: list[str], v: str) -> str | None:
@@ -223,7 +227,7 @@ def pinnable_base(doc: dict[str, Any], tags: list[str], v: str) -> str | None:
     b = previous(doc, v)
     if not b or not tag_matches(doc.get("name") if isinstance(doc.get("name"), str) else "", b, tags):
         return None
-    if [f for f in flags_for(doc, v, tags) if f["rule"] == "repository_changed"]:
+    if [f for f in flags_for(doc, v, tags) if f["rule"] == "repository_changed"] or _takeover(doc, v):
         return None
     pred = previous(doc, b)
     if pred and _key(doc["versions"][b]) != _key(doc["versions"][pred]):
