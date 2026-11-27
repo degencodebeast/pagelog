@@ -50,3 +50,69 @@ def test_cache_file_reached_by_a_link_outside_cache_still_counts_as_cache(homes)
     r = scan.scan_roots(home, pl, {})
     assert r.found is False
     assert r.counts["cache_matches"] == 1
+
+
+SKIPS = scan.SKIP_KEYS
+
+
+def _skips(r):
+    return {k: r.counts[k] for k in SKIPS}
+
+
+def test_symlinked_cache_to_home_behaves_like_any_outside_link(homes):
+    home, pl = homes
+    (pl / "cache").rmdir()
+    (pl / "notes.txt").write_text(REAL_SK)
+    (pl / "cache").symlink_to(pl)
+    r = scan.scan_roots(home, pl, {})
+    assert r.found is True and r.patterns == ["sk-"]
+    assert r.counts["cache_matches"] == 0
+
+
+def test_symlinked_cache_to_home_dir_still_finds_login_key(homes):
+    home, pl = homes
+    (pl / "cache").rmdir()
+    (home / ".npmrc").write_text(REAL_SK)
+    (pl / "cache").symlink_to(home)
+    r = scan.scan_roots(home, pl, {})
+    assert r.found is True and r.counts["cache_matches"] == 0
+    (pl / "cache").unlink()
+    (pl / "other").symlink_to(home)  # the same link under another name is the base behavior
+    other = scan.scan_roots(home, pl, {})
+    assert _skips(r) == _skips(other) and r.counts["files_scanned"] == other.counts["files_scanned"]
+
+
+def test_regular_file_named_cache_is_not_cache(homes):
+    home, pl = homes
+    (pl / "cache").rmdir()
+    (pl / "cache").write_text(REAL_SK)
+    r = scan.scan_roots(home, pl, {})
+    assert r.found is True and r.counts["cache_matches"] == 0
+
+
+def _make_odd(d, outside):
+    d.mkdir()
+    os.mkfifo(d / "fifo")
+    (d / "out-link").symlink_to(outside)
+    (d / "locked").mkdir()
+    (d / "locked" / "x").write_text("x")
+    (d / "locked").chmod(0)
+
+
+def test_skip_counts_in_cache_equal_those_of_any_other_dir(homes, tmp_path):
+    home, pl = homes
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "f").write_text("x")
+    (pl / "cache").rmdir()
+    _make_odd(pl / "cache", outside)
+    _make_odd(pl / "other", outside)
+    try:
+        r = scan.scan_roots(home, pl, {})
+    finally:
+        (pl / "cache" / "locked").chmod(0o700)
+        (pl / "other" / "locked").chmod(0o700)
+    only_other = {k: v for k, v in _skips(r).items()}
+    assert only_other["skipped_special"] == 2
+    assert only_other["skipped_symlink"] == 2
+    assert only_other["skipped_unreadable"] == 2

@@ -102,6 +102,19 @@ def _count(text: str, counts: dict[str, int]) -> bool:
     return hit
 
 
+def _cache_root(pl_home: Path) -> Path | None:
+    """The resolved cache dir, only when it is a real directory strictly inside the home."""
+    c = pl_home / "cache"
+    try:
+        if c.is_symlink() or not c.is_dir():
+            return None
+        r = c.resolve()
+        r.relative_to(pl_home.resolve())
+        return None if r == pl_home.resolve() else r
+    except (OSError, ValueError):
+        return None
+
+
 def _in_cache(p: Path, cache_root: Path | None) -> bool:
     if cache_root is None:
         return False
@@ -153,12 +166,8 @@ def scan_roots(home: Path, pl_home: Path, env: dict[str, str] | None = None) -> 
     for kind in LOGIN_KINDS:
         counts[f"login:{kind}"] = 0
     seen: set[tuple[int, int]] = set()
-    try:
-        cache_root: Path | None = (pl_home / "cache").resolve()
-    except OSError:
-        cache_root = None
-    # cache first: a file also reached by another path (hard link) is deduped as cache
-    targets: list[Path] = [pl_home / "cache", pl_home]
+    cache_root = _cache_root(pl_home)
+    targets: list[Path] = [pl_home]
     for kind, p in _login_paths(home):
         if p.exists() or p.is_symlink():
             counts[f"login:{kind}"] += 1
@@ -166,7 +175,8 @@ def scan_roots(home: Path, pl_home: Path, env: dict[str, str] | None = None) -> 
     for root in targets:
         if not (root.exists() or root.is_symlink()):
             continue
-        for f in _files(root, counts):
+        # cache files first: a hard link to one is deduped as cache
+        for f in sorted(_files(root, counts), key=lambda f: not _in_cache(f, cache_root)):
             _scan_file(f, counts, seen, cache_root)
     for value in (env or {}).values():  # values are matched, never stored or printed
         counts["env_vars_scanned"] += 1
