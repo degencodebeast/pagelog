@@ -1,0 +1,6 @@
+{
+ "15": {"name": "empty body", "expected": "UNKNOWN", "item": {"markdown": "", "fetch": {"httpStatusCode": 200}}},
+ "16": {"name": "302 with no Location, empty body", "expected": "UNKNOWN", "item": {"markdown": "", "fetch": {"httpStatusCode": 302}}},
+ "17": {"name": "status 503 bot-check page", "expected": "UNKNOWN",
+        "item": {"markdown": "# Checking your browser\n\nVerify you are human to continue.", "fetch": {"httpStatusCode": 503}}}
+}

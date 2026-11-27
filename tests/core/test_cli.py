@@ -29,12 +29,13 @@ def test_version_prints_rules_label(capsys):
     assert capsys.readouterr().out.strip() == cli.RULES_VERSION
 
 
-@pytest.mark.parametrize("argv", [["scan"], ["breach-check"], ["approve", "--card", "abc"], ["verify", "http://x"], ["watch"]])
+@pytest.mark.parametrize("argv", [["scan"], ["breach-check"], ["approve", "--card", "abc"], ["verify", "--from", "http://x"], ["check", "--all"], ["watch", "list"]])
 def test_unbuilt_stub_says_so(argv, capsys, monkeypatch):
     def missing(*a, **k):
         raise NotImplementedError("x")
-    for name in ("scan_run", "release_breach_check", "release_open_pr", "verify_from_url", "watch_check"):
+    for name in ("scan_run", "release_breach_check", "release_open_pr", "watch_check", "watch_list"):
         monkeypatch.setattr(cli.I, name, missing)
+    monkeypatch.setattr(cli.I, "resolve", lambda module, name: None)
     assert cli.main(argv) == 2
     assert "not built yet" in capsys.readouterr().err
 
