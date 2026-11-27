@@ -69,7 +69,16 @@ All inputs come from arguments or the environment. Nothing private is in these f
 - `example.com` gives a `Refused` with layer `dns` (`remote_checks.py dns`, which also prints the resolver error code).
 - `GET /v1/gateway/list` still passes.
 
-The Sprite checks run the synced code, so redeploy this commit first. To clear the policy, POST `{"rules": []}` (no enforcement); that needs the builder's yes too.
+The Sprite checks run the synced code, so redeploy this commit first.
+
+### Live steps (sitting 2)
+
+Each step needs the builder's yes and a line in the actions log first. Stop at the first failure.
+
+0. Prove the offline install before the policy. Run `deploy/redeploy.sh --live --sprite hack-pagelog` (offline `uv sync`), then force a rebuild of the project from the Sprite's uv cache: `sprite exec -s hack-pagelog -- bash -lc 'cd /home/sprite/pagelog-src && uv sync --frozen --no-dev --offline --reinstall-package pagelog'`. Both must succeed (this covers the `uv_build` build backend). Else stop: the policy is not set.
+1. `deploy/set-dns-policy.sh --live --sprite hack-pagelog`, with its output saved as the ticket evidence.
+
+On the Sprite every process starts Pagelog as `.venv/bin/pagelog` or `uv run --no-sync`, never a plain `uv run`. To clear the policy, POST `{"rules": []}` (no enforcement); that needs the builder's yes too.
 
 ### How the venv is installed
 
