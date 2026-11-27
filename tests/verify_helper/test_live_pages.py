@@ -55,6 +55,17 @@ def test_pass_on_200_and_the_pass_word(gate, loop, no_paid, monkeypatch, capsys,
     assert (ev / "pages-live-home.html").exists()
 
 
+def test_pass_word_on_a_non_200_still_fails(gate, loop, no_paid, monkeypatch, capsys):
+    """The real PASS page, but the edge answers 503 (for example a proxy error that echoes it)."""
+    real = V.http_get
+    monkeypatch.setattr(V, "http_get", lambda url: (503, real(url)[1]))
+    monkeypatch.setenv("PAGELOG_LIVE_RECEIPT", loop["id"])
+    assert V.live(args()) == 1
+    out = capsys.readouterr().out
+    assert "shows the PASS word: found" in out
+    assert out.rstrip().endswith("FAIL pages (live): GET / is 200")
+
+
 def test_unknown_receipt_is_404_and_fails(gate, home, no_paid, monkeypatch, capsys):
     monkeypatch.setenv("PAGELOG_LIVE_RECEIPT", "demo/20261127T080000Z")
     assert V.live(args()) == 1
