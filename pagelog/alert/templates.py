@@ -9,6 +9,7 @@ are never cut.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from typing import Any
 
 from pagelog.core import interfaces as I

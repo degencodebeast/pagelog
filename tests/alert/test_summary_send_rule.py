@@ -64,18 +64,34 @@ def test_quiet_day_sends_nothing(rec):  # noqa: F811
     assert (last["event"], last["sent"], last["why"]) == ("summary", False, "summary empty")
 
 
-def test_failed_summary_send_is_not_a_trigger_or_counted(rec, monkeypatch):  # noqa: F811
-    _missed()
+def _failed_summary_day(rec, monkeypatch):  # noqa: F811
+    """A summary send for DAY fails at 19:00 Lagos; the line falls in the window of the next day."""
     rec.fail = 500
-    monkeypatch.setenv("PAGELOG_NOW", "2026-11-27T18:00:00Z")  # 19:00 Lagos
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-27T18:00:00Z")
     with pytest.raises(Unknown):
         alert.daily_summary(DAY)
     assert ledger.read(DAY)[-1]["event"] == "alert_not_sent"
     rec.fail = None
     rec.payloads.clear()
     monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T18:00:00Z")
-    alert.daily_summary("2026-11-28")  # the failed summary line is in this window
+
+
+def test_failed_summary_send_alone_sends_nothing(rec, monkeypatch):  # noqa: F811
+    _missed()
+    _failed_summary_day(rec, monkeypatch)
+    alert.daily_summary("2026-11-28")
     assert rec.payloads == []
+
+
+def test_earlier_summary_line_after_counts_and_not_counted(rec, monkeypatch):  # noqa: F811
+    _missed()
+    _failed_summary_day(rec, monkeypatch)
+    ledger.append({"event": "slot", "job": "check", "status": "missed", "why": "x"})
+    alert.daily_summary("2026-11-28")
+    (p,) = rec.payloads
+    assert p["text"].splitlines()[-3:] == ["missed checks: 1", "",
+                                           f"earlier summary not sent: {DAY}"]
+    assert "alerts not sent" not in p["text"]
 
 
 def test_all_four_triggers(rec):  # noqa: F811
