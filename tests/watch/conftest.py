@@ -83,7 +83,9 @@ def world(monkeypatch, tmp_path):
 
     def alert_send(rcpt):
         w.alerts.append(rcpt)
-        return {"message_id": 7, "date": 1795000000, "prefix": "ignored"}
+        h = (rcpt["hashes"] or {}).get("file_sha256")
+        return {"message_id": 7, "date": 1795000000,
+                "prefix": h["value"][:16] if h else None, "prefix_of": "file_sha256" if h else None}
     monkeypatch.setattr(interfaces, "alert_send", alert_send)
     yield w
     monkeypatch.delenv("PAGELOG_NOW", raising=False)

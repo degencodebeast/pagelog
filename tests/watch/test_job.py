@@ -96,7 +96,7 @@ def test_box_sha1_mismatch_is_not_verified_and_baseline_stays(world):
     assert world.run_check()[0]["verdict"] == "ALERT"   # compared with the first copy
 
 
-def test_alert_not_built_is_a_ledger_line_not_a_crash(world, monkeypatch):
+def test_alert_not_built_does_not_crash_and_job_writes_no_alert_line(world, monkeypatch):
     def not_built(rcpt):
         raise NotImplementedError("pagelog.alert.send is not built yet")
     monkeypatch.setattr(interfaces, "alert_send", not_built)
@@ -105,7 +105,7 @@ def test_alert_not_built_is_a_ledger_line_not_a_crash(world, monkeypatch):
     world.page(BASE.replace("$20", "$30"))
     r = world.run_check()[0]
     assert r["verdict"] == "ALERT" and r["alert"] is None
-    assert any(e["event"] == "alert_not_sent" for e in world.ledger())
+    assert not any(e["event"] == "alert_not_sent" for e in world.ledger())  # the alert module owns it
 
 
 def test_only_alert_and_unknown_are_sent(world):
@@ -164,3 +164,94 @@ def test_real_scorer_bad_reply_gives_no_score_and_keeps_the_hold(world, monkeypa
     _scorer_world(monkeypatch, "not json", {})
     out = REAL_SCORE({"url": "u", "removed": [], "added": []})
     assert out["score"] is None and out["error"] and out["cost_usd"] == 0.001
+
+
+def test_one_watch_failing_gives_unknown_and_the_job_goes_on(world, monkeypatch):
+    from pagelog.watch import job
+    config.set_value("watch.other.slug", "other")
+    config.set_value("watch.other.url", "https://example.test/o")
+    real = job._check_one
+
+    def boom(w, replay):
+        if w.slug == "demo":
+            raise RuntimeError("bug")
+        return real(w, replay)
+    monkeypatch.setattr(job, "_check_one", boom)
+    world.page(BASE)
+    out = world.run_check(None)
+    assert [(r["watch"], r["verdict"]) for r in out] == [("demo", "UNKNOWN"), ("other", "FIRST COPY")]
+    assert "check failed: RuntimeError" in out[0]["rule"]
+
+
+def test_section_markers_go_into_the_copy_header(world):
+    config.set_value("watch.demo.section_start", 'Pri"cing')
+    config.set_value("watch.demo.section_end", "Azure")
+    world.page(BASE)
+    r = world.run_check()[0]
+    head = store.read_cache("demo", r["copy_filename"]).decode().split("-->")[0]
+    assert 'section_start: "Pri\\"cing"' in head and 'section_end: "Azure"' in head
+    assert head.index("section_end") < head.index("body_sha256")
+
+
+def test_no_section_no_header_lines(world):
+    world.page(BASE)
+    r = world.run_check()[0]
+    head = store.read_cache("demo", r["copy_filename"]).decode().split("-->")[0]
+    assert "section_" not in head and "fetch_status: 200" in head
+
+
+def test_replay_makes_no_score_call_never_moves_the_baseline_and_is_labelled(world, tmp_path):
+    world.page(BASE)
+    world.run_check()
+    ptr = (Path(world.home) / "baseline" / "demo.json").read_text()
+    f = tmp_path / "saved.md"
+    f.write_text(TYPO)
+    r = world.run_check(replay=str(f))[0]
+    assert r["replay"] is True and not world.score_calls and r["verdict"] == "UNKNOWN"
+    assert (Path(world.home) / "baseline" / "demo.json").read_text() == ptr
+    head = store.read_cache("demo", r["copy_filename"]).decode().split("-->")[0]
+    assert "replay: true" in head and "fetch_status" not in head
+    f.write_text(BASE.replace("$20", "$30"))
+    assert world.run_check(replay=str(f))[0]["verdict"] == "ALERT"   # code rules still decide
+    assert not world.score_calls
+
+
+@pytest.mark.parametrize("damage", ["delete", "corrupt"])
+def test_lost_previous_copy_becomes_a_new_baseline(world, damage):
+    world.page(BASE)
+    first = world.run_check()[0]
+    p = Path(world.home) / "cache" / "demo" / first["copy_filename"]
+    p.unlink() if damage == "delete" else p.write_bytes(b"damaged")
+    world.page(TYPO)
+    r = world.run_check()[0]
+    assert r["verdict"] == "FIRST COPY" and r["rule"] == "previous copy missing from the cache; new baseline"
+    assert any(e["event"] == "baseline_lost" for e in world.ledger())
+    assert json.loads((Path(world.home) / "baseline" / "demo.json").read_text())["name"] == r["copy_filename"]
+    assert world.run_check()[0]["verdict"] == "NO CHANGE"   # no repeat UNKNOWN
+
+
+def test_score_failure_reason_is_in_the_rule_text(world):
+    world.page(BASE)
+    world.run_check()
+    world.page(TYPO)
+    world.score_result = None
+    r = world.run_check()[0]
+    assert "score missing: scorer timeout" in r["rule"]
+    assert r["alert"]["prefix"] == r["hashes"]["file_sha256"]["value"][:16]   # stored as alert.send returned
+
+
+def test_minimum_body_length_is_one_constant(world, monkeypatch):
+    from pagelog.watch import fetching
+    monkeypatch.setattr(fetching, "MIN_BODY_CHARS", 50)
+    world.page("too short")
+    r = world.run_check()[0]
+    assert r["verdict"] == "UNKNOWN" and "body of 9 chars" in r["rule"]
+
+
+def test_navigation_link_text_edit_goes_to_the_scorer(world):
+    world.page(BASE)
+    world.run_check()
+    world.page(BASE.replace("[Docs]", "[Documentation]"))
+    world.score_result = 0
+    r = world.run_check()[0]
+    assert world.score_calls and r["verdict"] == "IGNORED"

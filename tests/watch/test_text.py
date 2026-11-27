@@ -88,3 +88,33 @@ def test_verdict_table():
     assert [watch.verdict(c, {"score": s}, "r")["verdict"] for s in (0, 1, 2)] == \
         ["IGNORED", "REVIEW", "ALERT"]
     assert watch.verdict(c, None, "r")["verdict"] == "UNKNOWN"
+
+
+@pytest.mark.parametrize("line", ["Closes Feb 29 at 10:00 UTC", "Closes 30 Feb 2026 10:00 UTC",
+                                  "Closes 28 Nov 2026 24:00 UTC", "Closes 2026-02-30 10:00 UTC"])
+def test_impossible_date_is_a_note_not_a_crash(line):
+    assert "date not valid" in text.zone_notes([line])[0]
+
+
+def test_iso_date_accepts_pm_in_any_case():
+    assert "28 Nov 21:00 PST = 29 Nov 06:00 Lagos" in text.zone_notes(["Closes 2026-11-28 09:00 PM PST"])[0]
+
+
+def test_numbers_swapping_between_unit_lines_force_the_rule():
+    swap = (["Pro: $20 per month", "Team: $30 per month"], ["Pro: $30 per month", "Team: $20 per month"])
+    assert text.classify(*swap)["forced"]
+    same_rows_reordered = (["Starter $20 per month", "Team $45 per month"],
+                           ["Team $45 per month", "Starter $20 per month"])
+    assert not text.classify(*same_rows_reordered)["forced"]
+    assert not text.classify(["Plan: $20 per month"], ["Plan (new): $20 per month"])["forced"]
+
+
+@pytest.mark.parametrize("word", ["decimal", "Markdown", "market", "mayor", "marching"])
+def test_month_names_need_whole_words(word):
+    assert not text.classify([f"{word} 5 notes"], [f"{word} 6 notes"])["forced"]
+    assert text.classify([f"Closes {word} 5"], [f"Closes {word} 6"])["forced"] is False
+
+
+@pytest.mark.parametrize("name", ["Nov", "November", "Sept", "May"])
+def test_real_month_names_still_make_a_date_line(name):
+    assert text.classify([f"Closes {name} 28"], [f"Closes {name} 27"])["forced"]

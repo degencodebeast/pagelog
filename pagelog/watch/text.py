@@ -79,7 +79,8 @@ _WORDS.update({"thirty": 30, "forty": 40, "fifty": 50, "hundred": 100, "thousand
 _WORD = "|".join(sorted(_WORDS, key=len, reverse=True))
 _UNIT_WORDS = r"(?:gb|mb|tb|gib|requests?|executions?|seats?|dollars?|euros?|usd|eur|gbp)"
 _NUM = r"\d[\d,]*(?:\.\d+)?"
-_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+_MONTH = (r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+          r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?")
 _UNIT_LINE = re.compile(rf"[$€£¥]|%|\bper\b|\b{_UNIT_WORDS}\b", re.I)
 _DATE_LINE = re.compile(rf"\b\d{{4}}-\d{{2}}-\d{{2}}\b|\b{_MONTH}\s+\d|\d\s+{_MONTH}\b", re.I)
 _COUNTER = re.compile(rf"{_NUM}\s*(?:views?|stars?|downloads?)\b", re.I)
@@ -94,26 +95,39 @@ def _is_exempt(line: str) -> bool:
     return "©" in line or _is_counter_line(line)
 
 
-def _numbers(lines: list[str]) -> Counter[float]:
-    """Numbers on lines that tie them to a unit or a date. Years on "©" lines and counters
-    followed by "views", "stars" or "downloads" are ignored."""
-    found: Counter[float] = Counter()
+def _unit_lines(lines: list[str]) -> Counter[tuple[str, tuple[float, ...]]]:
+    """Whole unit or date lines as (line with numbers masked, its numbers in order). Years on
+    "\u00a9" lines and counters followed by "views", "stars" or "downloads" are ignored."""
+    found: Counter[tuple[str, tuple[float, ...]]] = Counter()
     for line in lines:
-        if "©" in line:
+        if "\u00a9" in line or not (_UNIT_LINE.search(line) or _DATE_LINE.search(line)):
             continue
-        if not (_UNIT_LINE.search(line) or _DATE_LINE.search(line)):
-            continue
-        for tok in _NUMBER_TOKEN.findall(_COUNTER.sub("", line)):
-            t = tok.lower()
-            found[float(_WORDS[t]) if t in _WORDS else float(t.replace(",", ""))] += 1
+        line = _COUNTER.sub("", line)
+        nums = tuple(float(_WORDS[t.lower()]) if t.lower() in _WORDS else float(t.replace(",", ""))
+                     for t in _NUMBER_TOKEN.findall(line))
+        found[(_NUMBER_TOKEN.sub("#", line), nums)] += 1
     return found
+
+
+def _number_rule(removed: list[str], added: list[str]) -> bool:
+    """Forced when numbers on unit or date lines changed. Identical lines cancel (a reorder is
+    no change); a line whose text is the same but whose numbers moved counts, even when the
+    numbers only swap between two lines."""
+    gone, new = _unit_lines(removed), _unit_lines(added)
+    gone, new = gone - new, new - gone
+    if Counter(n for (_, ns), c in gone.items() for n in ns for _ in range(c)) != \
+            Counter(n for (_, ns), c in new.items() for n in ns for _ in range(c)):
+        return True
+    masks = {m for m, _ in gone} & {m for m, _ in new}
+    return any(Counter({ns: c for (mm, ns), c in gone.items() if mm == m})
+               != Counter({ns: c for (mm, ns), c in new.items() if mm == m}) for m in masks)
 
 
 def classify(removed: list[str], added: list[str]) -> dict[str, Any]:
     """What code alone can say about a diff."""
     changed = removed + added
     return {
-        "forced": _numbers(removed) != _numbers(added),
+        "forced": _number_rule(removed, added),
         "exempt_only": bool(changed) and all(_is_exempt(x) for x in changed),
     }
 
@@ -153,7 +167,7 @@ _WHEN = [
     re.compile(rf"(?P<mon>{_MONTH})\s+(?P<d>\d{{1,2}})(?:,?\s+(?P<y>\d{{4}}))?,?\s+(?:at\s+)?"
                r"(?P<h>\d{1,2}):(?P<m>\d{2})(?:\s*(?P<ap>[ap]m))?(?:\s+(?P<z>[A-Za-z]{2,5})\b)?", re.I),
     re.compile(r"(?P<y>\d{4})-(?P<mo>\d{2})-(?P<d>\d{2})[T ](?P<h>\d{2}):(?P<m>\d{2})"
-               r"(?:\s*(?P<ap>[ap]m))?(?:\s+(?P<z>[A-Za-z]{2,5})\b)?"),
+               r"(?:\s*(?P<ap>[ap]m))?(?:\s+(?P<z>[A-Za-z]{2,5})\b)?", re.I),
 ]
 
 
@@ -172,11 +186,15 @@ def zone_notes(lines: list[str], user_offset_hours: int = 1, user_label: str = "
             elif zone not in _FIXED and zone not in _US_STD:
                 notes.append(f"{m.group(0).strip()}: zone not recognised")
             else:
-                month = int(g["mo"]) if g.get("mo") else _MONTHS[g["mon"][:3].lower()]
-                year = int(g["y"]) if g["y"] else clock.now().year
-                hour = int(g["h"]) % 12 + (12 if (g["ap"] or "").lower() == "pm" else 0) \
-                    if g["ap"] else int(g["h"])
-                local = datetime(year, month, int(g["d"]), hour, int(g["m"]))
+                try:
+                    month = int(g["mo"]) if g.get("mo") else _MONTHS[g["mon"][:3].lower()]
+                    year = int(g["y"]) if g["y"] else clock.now().year
+                    hour = int(g["h"]) % 12 + (12 if (g["ap"] or "").lower() == "pm" else 0) \
+                        if g["ap"] else int(g["h"])
+                    local = datetime(year, month, int(g["d"]), hour, int(g["m"]))
+                except ValueError:
+                    notes.append(f"{m.group(0).strip()}: date not valid")
+                    break
                 off = _FIXED[zone] if zone in _FIXED else _us_offset(year, local, _US_STD[zone])
                 there = (local - timedelta(hours=off) + timedelta(hours=user_offset_hours))
                 fmt = "%-d %b %H:%M"

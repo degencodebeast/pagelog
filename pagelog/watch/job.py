@@ -51,9 +51,17 @@ def _copy_bytes(w: WatchConfig, fetched_utc: str, res: dict[str, Any], body_sha:
     head = [f"source: {w.url}", f"fetched_utc: {fetched_utc}"]
     if res["run_id"]:
         head += [f"apify_run: {res['run_id']}", f"apify_dataset: {res['dataset_id']}"]
-    head.append(f"fetch_status: {res['status']}")
+    if res["status"] is not None:
+        head.append(f"fetch_status: {res['status']}")
+    if res.get("replay"):
+        head.append("replay: true")
     if res["loaded_url"]:
         head.append(f"loaded_url: {res['loaded_url']}")
+    # The receipt has no field for the section markers; the re-check reads them here.
+    if w.section_start:
+        head.append(f"section_start: {json.dumps(w.section_start)}")
+    if w.section_end:
+        head.append(f"section_end: {json.dumps(w.section_end)}")
     head.append(f"body_sha256: {body_sha}")
     return ("<!-- pagelog copy\n" + "\n".join(head) + "\n" + _SEP + res["body"]).encode()
 
@@ -95,25 +103,20 @@ def _refusal(r: Refusal) -> dict[str, Any]:
     return {"call": r.call, "layer": r.layer, "status": r.status, "body": r.body}
 
 
-def _tell(rcpt: Receipt, saved: SavedCopy | None) -> dict[str, Any] | None:
-    """ALERT and UNKNOWN go out at once through `alert.send`. Not built or
-    refused: a ledger line, never a crash. The prefix is ours (TC15), from the saved copy."""
+def _tell(rcpt: Receipt) -> dict[str, Any] | None:
+    """ALERT and UNKNOWN go out at once through `alert.send`, which writes its own ledger line
+    when it cannot send. Not built or refused: no alert on the receipt, never a crash."""
     try:
         sent = interfaces.alert_send(rcpt)
-    except NotImplementedError:
-        ledger.append({"event": "alert_not_sent", "id": rcpt["id"], "what": "alert not built yet"})
+    except (NotImplementedError, Refused, Unknown):
         return None
-    except (Refused, Unknown) as e:
-        ledger.append({"event": "alert_not_sent", "id": rcpt["id"], "what": f"alert not sent: {e}"})
-        return None
-    prefix = saved.file_sha256[:16] if saved else None
     return {"message_id": sent.get("message_id"), "date": sent.get("date"),
-            "prefix": prefix, "prefix_of": "file_sha256" if prefix else None}
+            "prefix": sent.get("prefix"), "prefix_of": sent.get("prefix_of")}
 
 
-def _finish(rcpt: Receipt, saved: SavedCopy | None) -> Receipt:
+def _finish(rcpt: Receipt) -> Receipt:
     if rcpt["verdict"] in ("ALERT", "UNKNOWN"):
-        rcpt["alert"] = _tell(rcpt, saved)
+        rcpt["alert"] = _tell(rcpt)
     try:
         receipt.write(rcpt)
     except GatewayError as e:
@@ -129,13 +132,14 @@ def _unknown(w: WatchConfig, reason: str, common: dict[str, Any], items: list[di
              refusals: list[dict[str, Any]]) -> Receipt:
     r = receipt.new("unknown", w.slug, verdict="UNKNOWN", rule=reason, cost=_cost(items),
                     refusals=refusals, **common)
-    return _finish(r, None)
+    return _finish(r)
 
 
 def _check_one(w: WatchConfig, replay: str | None) -> Receipt:
     stamp, now = clock.stamp(), clock.now()
     if replay:
-        res = {"ok": True, "body": Path(replay).read_text(), "status": 200, "loaded_url": None,
+        res = {"ok": True, "replay": True, "body": Path(replay).read_text(), "status": None,
+               "loaded_url": None,
                "run_id": None, "dataset_id": None, "cost_usd": 0.0, "reason": None, "refusal": None}
     else:
         res = fetching.fetch(w)  # BudgetExhausted stops the job
@@ -149,10 +153,13 @@ def _check_one(w: WatchConfig, replay: str | None) -> Receipt:
     if not res["ok"]:
         return _unknown(w, res["reason"], common, items, refusals)
     body_sha = hashlib.sha256(res["body"].encode()).hexdigest()
+    lost = False
     try:
         prev = _previous(w.slug)
-    except (ValueError, OSError, KeyError) as e:
-        return _unknown(w, f"{e}: not verified", common, items, refusals)
+    except (ValueError, OSError, KeyError):  # pointer or cached copy damaged or missing
+        prev, lost = None, True
+        ledger.append({"event": "baseline_lost", "watch": w.slug,
+                       "what": "previous copy missing from the cache; new baseline"})
     try:
         saved = store.save_copy(w.slug, stamp, "page",
                                 _copy_bytes(w, common["fetched_utc"], res, body_sha))
@@ -164,8 +171,9 @@ def _check_one(w: WatchConfig, replay: str | None) -> Receipt:
 
     diff = sc = None
     if prev is None:
-        v = {"verdict": "FIRST COPY", "rule": "no previous copy: nothing to compare, no score",
-             "injection_flags": []}
+        v = {"verdict": "FIRST COPY", "injection_flags": [],
+             "rule": ("previous copy missing from the cache; new baseline" if lost
+                      else "no previous copy: nothing to compare, no score")}
     else:
         old, new = text.clean(prev["body"], w), text.clean(res["body"], w)
         if old == new:
@@ -173,16 +181,16 @@ def _check_one(w: WatchConfig, replay: str | None) -> Receipt:
                  "injection_flags": []}
         else:
             diff = text.diff(old, new)
-            if not text.classify(diff["removed"], diff["added"])["exempt_only"]:
+            if not replay and not text.classify(diff["removed"], diff["added"])["exempt_only"]:
                 sc = scoring.score({"url": w.url, **diff})
                 if sc["cost_usd"]:
                     items.append({"what": "scorer", "usd": sc["cost_usd"]})
                 if sc["refusal"]:
                     refusals.append(_refusal(sc["refusal"]))
             v = verdict(diff, sc, rules.VERSION)
-            if sc and sc["score"] is None and v["verdict"] != "UNKNOWN":
+            if sc and sc["score"] is None:
                 v["rule"] += f"; score missing: {sc['error']}"
-    if v["verdict"] != "UNKNOWN":
+    if v["verdict"] != "UNKNOWN" and not replay:  # a replay never moves the live baseline
         _move_baseline(w.slug, saved, body_sha)
     score_field = None
     if sc:
@@ -197,7 +205,7 @@ def _check_one(w: WatchConfig, replay: str | None) -> Receipt:
         copy_filename=saved.name, hashes=receipt.hash_block(saved, body_sha),
         box_path=saved.box_path, box_file_id=saved.box_file_id,
         file_bytes=len(_copy_bytes(w, common["fetched_utc"], res, body_sha)), **common)
-    return _finish(r, saved)
+    return _finish(r)
 
 
 def check(watch_id: str | None = None, replay: str | None = None) -> list[Receipt]:
@@ -216,4 +224,12 @@ def check(watch_id: str | None = None, replay: str | None = None) -> list[Receip
         except BudgetExhausted as e:
             ledger.append({"event": "check_skipped", "watch": w.slug, "what": str(e)})
             break
+        except Exception as e:  # one watch's bug must not stop the others
+            try:
+                out.append(_unknown(w, f"check failed: {type(e).__name__}: {e}",
+                                    {"stamp": clock.stamp(), "page": w.url,
+                                     "fetched_utc": clock.now().isoformat(timespec="seconds")},
+                                    [], []))
+            except Exception:
+                ledger.append({"event": "check_failed", "watch": w.slug, "what": type(e).__name__})
     return out
