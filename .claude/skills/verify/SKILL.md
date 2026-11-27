@@ -24,6 +24,7 @@ Pagelog has no server yet. The surface today is the `pagelog` command (`pagelog 
 - Default: `uv run pagelog budget` (the first `uv run` installs the package offline into `.venv`). Ready means it prints a JSON line with `spent_usd`.
 - The helper gives the command a throwaway `HOME`, so `~/fullloop` state is not created or touched.
 - A real check runs only on the Sprite, because it needs the gateway. That is live mode.
+- On the Sprite (TC60), start the command only as `.venv/bin/pagelog` or with the prefix `sprite exec -s <sprite> -- uv run --no-sync`, for example as `PAGELOG_LIVE_CMD`. A plain `uv run` syncs and can change the installed packages.
 - When `service/` exists, add its start command and ready line here.
 
 ## Doctor
