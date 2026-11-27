@@ -250,5 +250,9 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
         r["alert"] = {"message_id": sent.message_id, "date": sent.date,
                       "prefix": saved.file_sha256[:16], "prefix_of": "file_sha256"}
         r["package"]["card_id"] = sent.card.id
-        mark()  # only a sent card marks the release seen; a failure tries again
+        try:
+            mark()  # only a sent card marks the release seen; a failure tries again
+        except OSError as e:   # Q-13g-12: the card is out; its receipt is never skipped
+            ledger.append({"event": "release_state_not_saved", "watch": watch.slug,
+                           "what": type(e).__name__})
     return _write(r)
