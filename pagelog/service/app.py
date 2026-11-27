@@ -163,7 +163,7 @@ def verify(request: Request) -> Response:
     except ValueError as e:  # for example "needs the previous copy"
         out = {"result": "MISMATCH", "reason": str(e)}
     copy_sha = hashlib.sha256(data).hexdigest() if data is not None else None
-    return HTMLResponse(pages.verify(r, out, copy_sha, sample_data()))
+    return HTMLResponse(pages.verify(r, out, copy_sha, sample_data(), I.config_load().public_url))
 
 
 def _download(data: bytes, name: str) -> Response:

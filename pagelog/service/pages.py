@@ -213,6 +213,8 @@ def _result(out: dict[str, Any], r: dict[str, Any]) -> str:
         text = PAGE["MISMATCH"].format(reason=out.get("reason"))
     elif code == "RULES CHANGED":
         text = PAGE["RULES CHANGED"].format(rules_version=rv, today=out.get("today_rules_version"))
+    elif code == "RECORD ONLY" and r.get("copy_filename"):
+        text = out.get("reason") or ""  # Q-06-13: a receipt with a copy says why (Q-09b-4)
     else:
         text = PAGE.get(code, out.get("reason") or "")
     today = ""
@@ -323,7 +325,7 @@ def _refusals(r: dict[str, Any]) -> str:
     return f"<section class=\"sec\"><h2>{e(PAGE['refusals'])}</h2>{body}{_key_scan(r)}</section>"
 
 
-def _downloads(r: dict[str, Any]) -> str:
+def _downloads(r: dict[str, Any], record_only: bool, public_url: str) -> str:
     base = _vlink(r.get("id") or "")
     links = []
     if r.get("copy_filename"):
@@ -331,16 +333,22 @@ def _downloads(r: dict[str, Any]) -> str:
     if r.get("previous"):
         links.append(f"<a href=\"{base}/previous\">{e(PAGE['download_previous'])}</a>")
     links.append(f"<a href=\"{base}/receipt.json\">{e(PAGE['download_receipt'])}</a>")
+    cmd = PAGE["laptop_cmd"]
+    if record_only:  # Q-06-13: --files needs a copy; --from reads this page's downloads
+        cmd = PAGE["laptop_cmd_from"]
+        if public_url:
+            cmd = cmd.replace("<url>", f"{public_url}/verify/{r.get('id')}")
     return (f"<section class=\"sec\" id=\"downloads\"><h2>{e(PAGE['downloads'])}</h2>"
             f"<div class=\"downloads\">{''.join(links)}</div><h2>{e(PAGE['laptop'])}</h2>"
-            f"<pre class=\"cmd\"><code>{e(PAGE['laptop_cmd'])}</code></pre></section>")
+            f"<pre class=\"cmd\"><code>{e(cmd)}</code></pre></section>")
 
 
-def verify(r: dict[str, Any], out: dict[str, Any], copy_sha: str | None, sample: bool) -> str:
+def verify(r: dict[str, Any], out: dict[str, Any], copy_sha: str | None, sample: bool,
+           public_url: str = "") -> str:
     sample = sample or bool(r.get("replay"))
     top = (f"<div class=\"vtop\"><a class=\"back\" href=\"/\">{e(PAGE['back'])}</a>"
            f"<h1 class=\"rid\">{e(r.get('id'))}</h1><div class=\"first\">{_result(out, r)}"
            f"{_receipt_box(r, sample)}</div></div>")
     cols = (f"<div class=\"cols\">{_hashes(r, copy_sha)}{_change(r)}{_package(r)}{_refusals(r)}"
-            f"{_downloads(r)}</div>")
+            f"{_downloads(r, out.get('result') == 'RECORD ONLY', public_url)}</div>")
     return _doc(f"{PAGE['name']} {r.get('id')}", _slim(), top + "\n" + cols)

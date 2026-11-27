@@ -176,3 +176,39 @@ def test_demo_pricing_is_served_from_the_data_folder(client, home):
     r = client.get("/demo/pricing")
     assert r.status_code == 200 and "$20 per month" in r.text
     assert r.headers["content-type"].startswith("text/html")
+
+
+def test_record_only_with_no_copy_shows_the_fixed_sentence_and_the_from_command(client, put):
+    config.set_value("public_url", "https://pagelog.example")
+    r = put(_breach())
+    html = client.get(f"/verify/{r['id']}").text
+    assert '<div class="code">RECORD ONLY</div>' in html
+    assert escape(PAGE["RECORD ONLY"]) in html
+    assert f"pagelog verify --from https://pagelog.example/verify/{r['id']}" in html
+    assert escape(PAGE["laptop_cmd"]) not in html
+
+
+def test_record_only_without_public_url_keeps_the_url_placeholder(client, put):
+    r = put(_breach())
+    assert escape(PAGE["laptop_cmd_from"]) in client.get(f"/verify/{r['id']}").text
+
+
+def test_package_record_only_shows_its_reason(client, put, monkeypatch):
+    """Q-09b-4: a package receipt with a copy but no last_seen is RECORD ONLY with a reason."""
+    from pagelog.core import interfaces
+    monkeypatch.setattr(interfaces, "release_suspect", lambda record, tags, last=None: [])
+    copy = b'{"name": "demo-pkg"}'
+    d = store.cache_dir("demo-pkg")
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "20261127T090000Z.copy.json").write_bytes(copy)
+    sha = hashlib.sha256(copy).hexdigest()
+    r = put(receipt.new(
+        "package", "demo-pkg", stamp="20261127T090000Z", verdict="NO CHANGE",
+        copy_filename="20261127T090000Z.copy.json",
+        hashes={"file_sha256": {"algo": "sha256", "of": "file", "value": sha}},
+        package={"name": "demo-pkg", "good": None, "bad": None, "rules_fired": []}))
+    html = client.get(f"/verify/{r['id']}").text
+    assert '<div class="code">RECORD ONLY</div>' in html
+    assert "copy hash and suspect rules match; verdict and good pin not checked" in html
+    assert escape(PAGE["RECORD ONLY"]) not in html
+    assert "pagelog verify --from" in html
