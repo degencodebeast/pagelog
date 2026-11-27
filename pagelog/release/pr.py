@@ -113,6 +113,17 @@ def _attempted(watch: str, card_id: str) -> str | None:
     return None
 
 
+def attempted(watch: str, card_id: str) -> str | None:
+    """Public name of `_attempted`."""
+    return _attempted(watch, card_id)
+
+
+def attempted_card(card_id: str) -> bool:
+    """True when an approve receipt already called GitHub for this card. KeyError for an
+    unknown or unreadable card."""
+    return attempted(store.slug(I.cards_get(card_id).plan["package"]), card_id) is not None
+
+
 def _too_old(created_utc: str) -> bool:
     return (clock.now() - datetime.fromisoformat(created_utc)).total_seconds() > MAX_AGE_S
 

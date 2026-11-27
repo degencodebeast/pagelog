@@ -507,6 +507,13 @@ def release_open_pr(card_id: str) -> Receipt:
     ...
 
 
+@_forward("pagelog.release.pr", "attempted_card")
+def release_pr_attempted(card_id: str) -> bool:
+    """True when an approve receipt with a `pr_attempt` entry exists for the card. KeyError for an
+    unknown or unreadable card."""
+    ...
+
+
 @_forward("pagelog.scan.breach", "policy_exit")
 def scan_policy_exit(network_json: str = "/.sprite/policy/network.json") -> int:
     """DNS policy state of this machine: 0 on, 1 off, 2 unknown. `network_json` is a test seam:
