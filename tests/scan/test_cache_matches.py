@@ -41,15 +41,31 @@ def test_real_key_outside_cache_is_found_for_that_key_only(homes):
     assert r.counts["cache_matches"] == 1
 
 
-def test_cache_file_reached_by_a_link_outside_cache_still_counts_as_cache(homes):
+def test_cache_file_reached_by_a_symlink_outside_cache_still_counts_as_cache(homes):
     home, pl = homes
     page = pl / "cache" / "page.html"
     page.write_text(BEARER)
-    (pl / "a-link.html").symlink_to(page)  # sorts before cache/ in some walks
-    os.link(page, pl / "a-hard.html")
+    (pl / "a-link.html").symlink_to(page)
     r = scan.scan_roots(home, pl, {})
     assert r.found is False
     assert r.counts["cache_matches"] == 1
+
+
+def test_real_key_file_hard_linked_into_cache_is_a_key(homes):
+    home, pl = homes
+    (pl / "notes.txt").write_text(REAL_SK)
+    os.link(pl / "notes.txt", pl / "cache" / "copy.txt")
+    r = scan.scan_roots(home, pl, {})
+    assert r.found is True and r.patterns == ["sk-"]
+    assert r.counts["cache_matches"] == 0
+
+
+def test_login_file_hard_linked_into_cache_is_a_key(homes):
+    home, pl = homes
+    (home / ".npmrc").write_text(REAL_SK)
+    os.link(home / ".npmrc", pl / "cache" / "npmrc")
+    r = scan.scan_roots(home, pl, {})
+    assert r.found is True and r.counts["cache_matches"] == 0
 
 
 SKIPS = scan.SKIP_KEYS

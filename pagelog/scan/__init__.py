@@ -148,7 +148,7 @@ def _scan_file(
         return
     counts["files_scanned"] += 1
     text = data.decode("utf-8", errors="ignore")
-    if _in_cache(p, cache_root):  # a saved third-party page copy: counted apart, never a key held
+    if st.st_nlink == 1 and _in_cache(p, cache_root):  # a saved third-party page copy: counted apart, never a key held
         apart = {name: 0 for name in PATTERNS}
         _count(text, apart)
         counts["cache_matches"] += sum(apart.values())
@@ -175,8 +175,7 @@ def scan_roots(home: Path, pl_home: Path, env: dict[str, str] | None = None) -> 
     for root in targets:
         if not (root.exists() or root.is_symlink()):
             continue
-        # cache files first: a hard link to one is deduped as cache
-        for f in sorted(_files(root, counts), key=lambda f: not _in_cache(f, cache_root)):
+        for f in _files(root, counts):
             _scan_file(f, counts, seen, cache_root)
     for value in (env or {}).values():  # values are matched, never stored or printed
         counts["env_vars_scanned"] += 1
