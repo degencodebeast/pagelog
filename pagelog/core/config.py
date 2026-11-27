@@ -21,6 +21,7 @@ _TOP = {"chat_id": str, "video_url": str, "day_cap_usd": float, "month_cap_usd":
         "demo_repo": str, "public_url": str}
 _WATCH = {f.name: f.type for f in fields(WatchConfig)}
 _INT = {"render_wait_ms"}
+PUBLIC_URL = re.compile(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)*")
 REPO = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}")
 
 
@@ -32,8 +33,10 @@ def check_repo(repo: str) -> str:
 
 def check_public_url(url: object) -> str:
     """"" (relative Re-check links) or an https:// base URL with no trailing slash."""
-    if not isinstance(url, str) or (url and (not url.startswith("https://") or url.endswith("/"))):
-        raise ValueError(f"public_url must start with https:// and have no trailing slash: {url!r}")
+    if not isinstance(url, str) or (url and (len(url) > 200 or not PUBLIC_URL.fullmatch(url))):
+        raise ValueError("public_url must start with https:// and be a host (letters, digits, dots, "
+                         "dashes; optional :port) with optional /path parts, no trailing slash, "
+                         f"no spaces, ?, # or line breaks, at most 200 characters: {url!r}")
     return url
 
 

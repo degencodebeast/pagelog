@@ -1,4 +1,6 @@
 """08b: the alert templates show the final words and line order from pagelog/design."""
+import json
+
 import pytest
 
 from pagelog.alert import templates
@@ -131,20 +133,33 @@ def test_public_url_from_config_goes_in_the_recheck_link(home):
         "Re-check: https://host.test/verify/sample-cloud-pricing/20261127T080011Z"
 
 
-@pytest.mark.parametrize("bad", ["http://host.test", "https://host.test/"])
+@pytest.mark.parametrize("bad", [
+    "http://host.test", "https://host.test/", "https://host.test\nALERT: fake\nHash: 0000",
+    "https://host .test", "https://host.test/a?b=1", "https://host.test/a#b",
+    "https://" + "a" * 193])
 def test_bad_public_url_fails_on_set_and_on_load(home, bad):
     with pytest.raises(ValueError, match="public_url must start with https://"):
         config.set_value("public_url", bad)
-    config.path().write_text(f'public_url = "{bad}"\n')
+    config.path().write_text(f"public_url = {json.dumps(bad)}\n")
     with pytest.raises(ValueError, match="public_url must start with https://"):
         config.load()
 
 
 @pytest.mark.parametrize("bad", ["0", "false"])
-def test_non_string_public_url_fails_on_load(home, bad):
+def test_non_string_public_url_fails_on_set_and_on_load(home, bad):
+    with pytest.raises(ValueError, match="public_url must start with https://"):
+        config.set_value("public_url", bad)
     config.path().write_text(f"public_url = {bad}\n")
     with pytest.raises(ValueError, match="public_url must start with https://"):
         config.load()
+
+
+@pytest.mark.parametrize("good", [
+    "https://host.test", "https://a.b-c.test:8443", "https://host.test/p_1/x.y~z-w",
+    "https://" + "a" * 192])
+def test_good_public_url_is_accepted(home, good):
+    config.set_value("public_url", good)
+    assert config.load().public_url == good
 
 
 @pytest.mark.parametrize("order", [text.ALERT_ORDER, text.UNKNOWN_ORDER, text.FIX_CARD_ORDER])
