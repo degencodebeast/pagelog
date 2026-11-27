@@ -11,17 +11,31 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from typing import Any
 
 RULES = ("no_matching_tag", "new_dependency", "new_install_script", "trusted_publisher_dropped")
 INSTALL_SCRIPTS = ("preinstall", "install", "postinstall")
-_SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?")
+_SEMVER = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?",
+                     re.ASCII)
+_MAPS = ("dependencies", "optionalDependencies", "scripts")
+_OBJECTS = ("_npmUser", "dist")
 # G12: flags only, on package READMEs. No bare "score".
 INJECTION = {"ignore previous": r"ignore\s+(?:all\s+)?previous", "rate this": r"rate\s+this",
              "system prompt": r"system\s+prompt", "instructions": r"instructions"}
 
 
-def semver_key(v: str) -> tuple | None:
+def clean(text: Any, cap: int = 200) -> str:
+    """One line of record text: control and format characters removed, spaces collapsed,
+    length capped (G12)."""
+    s = "".join(" " if unicodedata.category(c).startswith("C") else c for c in str(text))
+    s = " ".join(s.split())
+    return s if len(s) <= cap else s[:cap - 3] + "..."
+
+
+def semver_key(v: Any) -> tuple | None:
+    if not isinstance(v, str):
+        return None
     m = _SEMVER.fullmatch(v)
     if not m:
         return None
@@ -31,9 +45,31 @@ def semver_key(v: str) -> tuple | None:
 
 
 def load(record: bytes | dict[str, Any]) -> dict[str, Any]:
-    doc = json.loads(record) if isinstance(record, (bytes, str)) else record
+    """Parse and check the shape of every field the rules read. Any odd shape is ValueError."""
+    try:
+        doc = json.loads(record) if isinstance(record, (bytes, str)) else record
+    except RecursionError:
+        raise ValueError("npm record is nested too deep") from None
     if not isinstance(doc, dict) or not isinstance(doc.get("versions"), dict):
         raise ValueError("npm record has no `versions` object")
+    for key in ("dist-tags", "time"):
+        if not isinstance(doc.get(key, {}), dict):
+            raise ValueError(f"npm record `{key}` is not an object")
+    latest = doc.get("dist-tags", {}).get("latest")
+    if latest is not None and not isinstance(latest, str):
+        raise ValueError("npm record `dist-tags.latest` is not a string")
+    for v, m in doc["versions"].items():
+        if not isinstance(m, dict):
+            raise ValueError(f"npm record version {clean(v, 40)!r} is not an object")
+        for key in _MAPS:
+            got = m.get(key) or {}
+            if not isinstance(got, dict) or not all(isinstance(x, str) for x in got.values()):
+                raise ValueError(f"npm record {clean(v, 40)} `{key}` is not a map of strings")
+        for key in _OBJECTS:
+            if not isinstance(m.get(key) or {}, dict):
+                raise ValueError(f"npm record {clean(v, 40)} `{key}` is not an object")
+        if not isinstance((m.get("dist") or {}).get("attestations") or {}, dict):
+            raise ValueError(f"npm record {clean(v, 40)} `dist.attestations` is not an object")
     return doc
 
 
@@ -73,7 +109,7 @@ def tag_matches(name: str, version: str, tags: list[str]) -> bool:
 
 
 def flags_for(doc: dict[str, Any], version: str, tags: list[str]) -> list[dict[str, Any]]:
-    name = doc.get("name") or ""
+    name = doc.get("name") if isinstance(doc.get("name"), str) else ""
     new = doc["versions"][version]
     prev = previous(doc, version)
     old = doc["versions"][prev] if prev else None
@@ -90,7 +126,8 @@ def flags_for(doc: dict[str, Any], version: str, tags: list[str]) -> list[dict[s
         return out
     added = added_dependencies(doc, version)
     if added:
-        flag("new_dependency", [f"{d}@{_deps(new)[d]} is new since {prev}" for d in added])
+        flag("new_dependency", [f"{clean(d, 100)}@{clean(_deps(new)[d], 50)} is new since {prev}"
+                                for d in added])
     new_s, old_s = new.get("scripts") or {}, old.get("scripts") or {}
     scripts = [s for s in INSTALL_SCRIPTS if s in new_s and s not in old_s]
     if scripts:
@@ -132,9 +169,10 @@ def notes(doc: dict[str, Any], tags: list[str] | None) -> list[str]:
         out.append("note: the repository has no tags; the tag rule gives a note, not a flag")
     for v, t in sorted((doc.get("time") or {}).items()):
         if v not in ("created", "modified") and v not in doc["versions"]:
-            out.append(f"evidence: {v} is in `time` ({t}) but gone from `versions`")
+            out.append(f"evidence: {clean(v, 50)} is in `time` ({clean(t, 40)}) but gone from `versions`")
     return out
 
 
-def injection_flags(text: str) -> list[str]:
-    return [name for name, pat in INJECTION.items() if re.search(pat, text or "", re.I)]
+def injection_flags(text: Any) -> list[str]:
+    text = text if isinstance(text, str) else ""
+    return [name for name, pat in INJECTION.items() if re.search(pat, text, re.I)]

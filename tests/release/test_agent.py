@@ -129,3 +129,11 @@ def test_bad_tool_arguments_are_refused_by_code(world):
     out = agent.investigate(FLAGS, CTX)
     assert all(c["result"].startswith("not allowed") for c in out["tool_calls"])
     assert not any("/gateway/apify/" in c or "/tags" in c for c in world.calls)
+
+
+def test_first_model_turn_over_the_hold_runs_no_model(world):
+    big = [{**FLAGS[0], "evidence": ["e" * 100] * 5}]
+    out = agent.investigate(big, {**CTX, "cap_usd": 0.0004})   # below FIXED_TOKENS + 400 out
+    assert not out["ran"] and out["stopped_early"]
+    assert out["found"].startswith("agent not run: the first model turn would pass")
+    assert not any("/gateway/anthropic/" in c for c in world.calls)

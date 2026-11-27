@@ -61,7 +61,7 @@ RUNNER: Callable[[str, str, dict[str, str]], dict[str, str]] = npm_install
 
 # ---------- ranges and exposure ----------
 
-_RANGE = re.compile(r"(\^|~|=)?v?(\d+)\.(\d+)\.(\d+)")
+_RANGE = re.compile(r"(\^|~|=)?v?([0-9]+)\.([0-9]+)\.([0-9]+)", re.ASCII)
 
 
 def satisfies(rng: str, version: str) -> bool | None:
@@ -142,12 +142,15 @@ def diff_check(package: str, good: str, before: dict[str, str], after: dict[str,
         bad.append(f'lockfile packages[""].{sec}.{package} is not {good}')
     if _without(root_b, sec, package) != _without(root_a, sec, package):
         bad.append('lockfile packages[""] changed outside the pin')
-    allowed = [f"node_modules/{n}" for n in [package, *added]]
+    def under(key: str, names: list[str]) -> bool:
+        return any(key == f"node_modules/{n}" or key.startswith(f"node_modules/{n}/node_modules/")
+                   for n in names)
     for key in sorted(set(bp) | set(ap)):
-        if key == "" or bp.get(key) == ap.get(key):
+        if key == "" or bp.get(key) == ap.get(key) or under(key, [package]):
             continue
-        if not any(key == a or key.startswith(a + "/node_modules/") for a in allowed):
-            bad.append(f"lockfile entry {key} changed")
+        if under(key, list(added)) and key not in ap:
+            continue  # a dependency the suspect release added may only go away
+        bad.append(f"lockfile entry {key} changed")
     if (ap.get(f"node_modules/{package}") or {}).get("version") != good:
         bad.append(f"lockfile does not hold {package} {good}")
     return bad

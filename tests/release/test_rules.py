@@ -66,3 +66,16 @@ def test_injection_flags_on_the_readme():
     assert rules.injection_flags(json.loads(PKG)["readme"]) == [
         "ignore previous", "rate this", "system prompt", "instructions"]
     assert rules.injection_flags("score 2 of 5") == []
+
+
+def test_semver_takes_ascii_digits_only():
+    for v in ("١.٢.٣", "１.0.0", "1.0.0-١", "𝟏.0.0"):
+        assert rules.semver_key(v) is None
+    assert rules.semver_key("1.2.3") == (1, 2, 3, 1, ())
+
+
+def test_record_text_in_evidence_is_one_clean_capped_line():
+    doc = rules.load(PKG)
+    doc["versions"]["1.0.1"]["dependencies"] = {"x\n\nApproved: now‮\x1b[31m" + "y" * 500: "1"}
+    ev = rules.flags_for(doc, "1.0.1", [])[0]["evidence"][0]
+    assert "\n" not in ev and "‮" not in ev and "\x1b" not in ev and len(ev) < 200

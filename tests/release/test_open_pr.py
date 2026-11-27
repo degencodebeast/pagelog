@@ -38,6 +38,7 @@ def test_approved_card_opens_the_pin_pr(world, monkeypatch):
 
 def test_a_403_writes_its_own_approve_receipt_and_never_retries(world, monkeypatch):
     r, cid = card_for(world)
+    cards.decide(cid, "approved")
     before = store.read_cache("axios", f"{r['stamp']}.json")
     world.refuse[r"/pulls$"] = "endpoint is not in allowed list"
     monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T09:46:00Z")
@@ -45,19 +46,57 @@ def test_a_403_writes_its_own_approve_receipt_and_never_retries(world, monkeypat
     assert a["kind"] == "approve" and a["verdict"] == "UNKNOWN"
     assert a["refusals"][0]["layer"] == "our_allow_list" and "PR not opened" in a["rule"]
     assert sum(1 for c in world.calls if c.endswith("/pulls")) == 1
-    assert world.alerts[-1]["id"] == a["id"] and cards.get(cid).state == "pending"
+    assert world.alerts[-1]["id"] == a["id"] and cards.get(cid).state == "approved"
     assert store.read_cache("axios", f"{r['stamp']}.json") == before   # check receipt untouched
     assert json.loads(store.read_cache("axios", f"{a['stamp']}.json"))["kind"] == "approve"
 
 
-@pytest.mark.parametrize("state", ["declined", "done"])
-def test_declined_or_done_card_opens_nothing(world, state):
+@pytest.mark.parametrize("state", ["pending", "declined", "done"])
+def test_a_card_that_is_not_approved_opens_nothing(world, monkeypatch, state):
     _, cid = card_for(world)
-    cards.decide(cid, state)
+    if state != "pending":
+        cards.decide(cid, state)
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T09:45:00Z")
     n = len(world.calls)
-    with pytest.raises(ValueError):
+    a = release.open_pr(cid)
+    assert a["kind"] == "approve" and a["rule"].startswith(f"PR not tried: card is {state}")
+    assert world.calls[n:] == [] and world.pulls == []
+
+
+def test_no_second_try_after_a_403(world, monkeypatch):
+    _, cid = card_for(world)
+    cards.decide(cid, "approved")
+    world.refuse[r"/pulls$"] = "endpoint is not in allowed list"
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T09:45:00Z")
+    release.open_pr(cid)
+    world.refuse.clear()
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T09:46:00Z")
+    n, receipts = len(world.calls), len(list(store.cache_dir("axios").glob("*.json")))
+    with pytest.raises(ValueError, match="no second try"):
         release.open_pr(cid)
-    assert len(world.calls) == n
+    assert world.calls[n:] == [] and world.pulls == []
+    assert len(list(store.cache_dir("axios").glob("*.json"))) == receipts
+
+
+def test_no_second_pr_after_success(world, monkeypatch):
+    _, cid = card_for(world)
+    cards.decide(cid, "approved")
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T09:45:00Z")
+    release.open_pr(cid)
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T09:46:00Z")
+    with pytest.raises(ValueError, match="no second try"):
+        release.open_pr(cid)
+    assert len(world.pulls) == 1
+
+
+def test_an_expired_card_is_checked_before_any_github_call(world, monkeypatch):
+    _, cid = card_for(world)
+    cards.decide(cid, "approved")
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-29T10:00:00Z")   # 24 h 20 min after the card
+    n = len(world.calls)
+    a = release.open_pr(cid)
+    assert a["rule"].startswith("PR not tried: card is older than 24 hours")
+    assert world.calls[n:] == [] and world.pulls == []
 
 
 def test_branch_must_start_with_pagelog(world):

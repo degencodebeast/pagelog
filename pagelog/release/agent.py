@@ -147,6 +147,8 @@ def make_tools(run: Run) -> list[Callable[..., str]]:
                 return f"no answer: {str(e)[:200]}"
             except ValueError as e:
                 return f"not allowed: {str(e)[:200]}"
+            except (TypeError, AttributeError, KeyError, RecursionError) as e:
+                return f"not usable: {type(e).__name__}"
         return call
 
     def _version(v: str) -> str:
@@ -248,11 +250,23 @@ def claim_safe(text: str) -> str:
     return re.sub(r"malicious", "suspect", text, flags=re.I)
 
 
+PROMPT_EVIDENCE = 5            # evidence lines per rule in the prompt; the rest is a count
+FIXED_TOKENS = 3000            # allowance for the system message and the six tool schemas
+
+
 def _prompt(flags: list[dict[str, Any]]) -> str:
     lines = [f"Package {flags[0]['package']}, release {flags[0]['version']} "
              f"(previous {flags[0]['previous']}). Code rules that fired:"]
-    lines += [f"- {f['rule']}: {'; '.join(f['evidence'])}" for f in flags]
+    for f in flags:
+        ev = [rules.clean(e, 120) for e in f["evidence"]]
+        more = f" (and {len(ev) - PROMPT_EVIDENCE} more)" if len(ev) > PROMPT_EVIDENCE else ""
+        lines.append(f"- {f['rule']} ({len(ev)}): {'; '.join(ev[:PROMPT_EVIDENCE])}{more}")
     return "\n".join(lines)
+
+
+def first_turn_tokens(prompt: str) -> int:
+    """A high estimate of the first model turn's input: 1 token per 3 characters."""
+    return FIXED_TOKENS + len(prompt) // 3 + 1
 
 
 def _cross_check(run: Run, out: Any) -> str:
@@ -260,6 +274,10 @@ def _cross_check(run: Run, out: Any) -> str:
     seen = [t.tool_name for t in (getattr(out, "tools", None) or [])]
     logged = [c["tool"] for c in run.calls]
     return "match" if seen == logged else f"mismatch: run output {seen}, hook log {logged}"
+
+
+class _NotRun(Exception):
+    pass
 
 
 def investigate(flags: list[dict[str, Any]], context: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -278,17 +296,24 @@ def investigate(flags: list[dict[str, Any]], context: dict[str, Any] | None = No
         run.stopped_early = True
         result["found"] = f"agent not run: {e}"
     else:
+        prompt = _prompt(flags)
         try:
-            out = build_agent(run).run(_prompt(flags))
+            if not budget_allows(0.0, 0.0, first_turn_tokens(prompt), run.cap_usd):
+                run.stopped_early = True
+                raise _NotRun(f"agent not run: the first model turn would pass the USD "
+                              f"{run.cap_usd} cap")
+            out = build_agent(run).run(prompt)
             result.update(ran=True, status=str(getattr(out.status, "value", out.status)),
                           cross_check=_cross_check(run, out))
             text = out.content if isinstance(out.content, str) else ""
             if str(result["status"]).lower() == "error":
                 text = f"agent run failed: {text}"[:300]
             result["found"] = text
+        except _NotRun as e:
+            result["found"] = str(e)
         finally:
             ledger.settle(hold, round(run.spent(), 8))
-    found = " ".join((result["found"] or "").split())[:300]
+    found = rules.clean(result["found"] or "", 300)
     if not found:
         found = "agent stopped at its cost cap before a summary" if run.stopped_early \
             else "agent gave no summary"

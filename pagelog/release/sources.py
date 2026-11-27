@@ -74,7 +74,8 @@ def github(path: str, payload: dict[str, Any] | None = None) -> Any:
 def tags(repo: str) -> list[str]:
     """TC11 code step: `GET /repos/<owner>/<repo>/tags`, one page of 100."""
     try:
-        return [t["name"] for t in github(f"/repos/{check_repo(repo)}/tags?per_page=100")]
+        return [t["name"] for t in github(f"/repos/{check_repo(repo)}/tags?per_page=100")
+                if isinstance(t["name"], str)]
     except (KeyError, TypeError) as e:
         raise Unknown("GitHub tags reply has an unexpected shape (no retry)") from e
 

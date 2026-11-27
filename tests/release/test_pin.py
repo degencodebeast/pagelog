@@ -30,12 +30,18 @@ def test_a_changed_other_lockfile_entry_is_refused():
     assert "lockfile entry node_modules/mime-db changed" in pin.diff_check("axios", "1.14.0", BEFORE, after, [])
 
 
-def test_entries_of_dependencies_the_suspect_added_are_allowed():
-    after = _edit(AFTER, "package-lock.json",
-                  lambda d: d["packages"].update({"node_modules/plain-crypto-js": {"version": "4.2.1"}}))
-    before = _edit(BEFORE, "package-lock.json", lambda d: None)
-    assert pin.diff_check("axios", "1.14.0", before, after, ["plain-crypto-js"]) == []
-    assert pin.diff_check("axios", "1.14.0", before, after, []) == [
+def test_entries_of_dependencies_the_suspect_added_may_only_go_away():
+    """TC2: a flagged release's new dependency may be removed or kept, never added."""
+    entry = {"version": "4.2.1", "hasInstallScript": True}
+    with_dep = lambda files: _edit(files, "package-lock.json",
+                                   lambda d: d["packages"].update({"node_modules/plain-crypto-js": entry}))
+    assert pin.diff_check("axios", "1.14.0", with_dep(BEFORE), AFTER, ["plain-crypto-js"]) == []
+    assert pin.diff_check("axios", "1.14.0", with_dep(BEFORE), with_dep(AFTER), ["plain-crypto-js"]) == []
+    assert pin.diff_check("axios", "1.14.0", BEFORE, with_dep(AFTER), ["plain-crypto-js"]) == [
+        "lockfile entry node_modules/plain-crypto-js changed"]
+    changed = _edit(with_dep(AFTER), "package-lock.json",
+                    lambda d: d["packages"]["node_modules/plain-crypto-js"].update(version="4.2.2"))
+    assert pin.diff_check("axios", "1.14.0", with_dep(BEFORE), changed, ["plain-crypto-js"]) == [
         "lockfile entry node_modules/plain-crypto-js changed"]
 
 

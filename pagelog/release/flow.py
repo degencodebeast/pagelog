@@ -125,6 +125,7 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
     target = rules.target(doc)
     evidence = [e for f in flags for e in f["evidence"]] + rules.notes(doc, tags)
     readme = doc.get("readme") or ((doc["versions"].get(target) or {}).get("readme") or "")
+    readme = readme if isinstance(readme, str) else ""
     pkg: dict[str, Any] = {"name": package, "good": None, "bad": target if flags else None,
                            "rules_fired": sorted({f["rule"] for f in flags}), "evidence": evidence,
                            "card_id": None, "stopped_early": False, "exposure": None}
@@ -143,10 +144,8 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
             _mark_seen(watch.slug, target)
         return _write(package_receipt("NO CHANGE" if same else "IGNORED",
                                       f"no suspect rule fired on {package} {target}"))
-    if not replay and _seen(watch.slug) == target:  # this release was handled at an earlier check
+    if not replay and _seen(watch.slug) == target:  # a card for this release went out before
         return _write(package_receipt("NO CHANGE", f"{package} {target} was checked before"))
-    if not replay:
-        _mark_seen(watch.slug, target)
 
     # 3. the agent
     inv = agent.investigate(flags, {"watch": watch.slug, "stamp": stamp, "doc": doc,
@@ -190,4 +189,6 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
         r["alert"] = {"message_id": sent.message_id, "date": sent.date,
                       "prefix": saved.file_sha256[:16], "prefix_of": "file_sha256"}
         r["package"]["card_id"] = sent.card.id
+        if not replay:  # only a sent card marks the release seen; a failure tries again
+            _mark_seen(watch.slug, target)
     return _write(r)

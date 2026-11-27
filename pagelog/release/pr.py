@@ -5,15 +5,25 @@ receipt is never edited; nothing is retried. There is no merge call.
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Any
 
-from pagelog.core import clock, receipt, store
+from pagelog.core import clock, ledger, receipt, store
 from pagelog.core import interfaces as I
 from pagelog.core.interfaces import GatewayError, Receipt, Refused
-from pagelog.release import sources
+from pagelog.release import rules, sources
 from pagelog.release.agent import claim_safe, refusal_dict
 
 REPLAY_LABEL = "Replay of a saved record"
+MAX_AGE_S = 24 * 3600
+BODY_EVIDENCE = 20             # evidence lines in the PR body; the rest is a count
+ATTEMPT = "pr_attempt"         # first tool_calls entry of an approve receipt that called GitHub
+
+
+def md(text: Any, cap: int = 200) -> str:
+    """Record or advisory text for one PR body line: one line, no control characters, capped,
+    and `@` replaced by a full-width sign so it cannot mention anyone (G12)."""
+    return rules.clean(text, cap).replace("@", "\uff20")
 _BRANCH = re.compile(r"pagelog-[a-z0-9][A-Za-z0-9.-]{0,180}")
 
 
@@ -30,8 +40,8 @@ def title(package: str, good: str, bad: str) -> str:
 
 def quote(advisory: dict[str, Any]) -> str:
     """The only place the word "malicious" may appear: inside a quoted, cited advisory."""
-    summary = str(advisory.get("summary") or "").replace('"', "'")
-    return f'> "{summary}" (advisory {advisory.get("id")}, {advisory.get("url")})'
+    summary = md(advisory.get("summary") or "").replace('"', "'")
+    return f'> "{summary}" (advisory {md(advisory.get("id"), 60)}, {md(advisory.get("url"), 120)})'
 
 
 def body(r: Receipt, advisories: list[dict[str, Any]]) -> str:
@@ -41,7 +51,9 @@ def body(r: Receipt, advisories: list[dict[str, Any]]) -> str:
     lines = [REPLAY_LABEL, ""] if r.get("replay") else []
     lines += [claim_safe(x) for x in [
         f"Pagelog suspect rules fired on {pkg['name']} {pkg['bad']}: {', '.join(pkg['rules_fired'])}.",
-        "", "Evidence (code rules):", *[f"- {e}" for e in pkg["evidence"]], "",
+        "", "Evidence (code rules):", *[f"- {md(e)}" for e in pkg["evidence"][:BODY_EVIDENCE]],
+        *([f"- and {len(pkg['evidence']) - BODY_EVIDENCE} more lines in the receipt"]
+          if len(pkg["evidence"]) > BODY_EVIDENCE else []), "",
         f"This PR pins {pkg['name']} to {pkg['good']}, the newest version with no suspect flag.",
         f"Your repo before the pin: {pkg.get('exposure') or 'not checked'}.", "",
         f"Receipt: {r['id']}", f"Saved record: {r.get('copy_filename')}",
@@ -84,34 +96,72 @@ def _open(p: dict[str, Any], log: list[dict[str, Any]]) -> str:
     return pr["html_url"]
 
 
+def _attempted(watch: str, card_id: str) -> str | None:
+    """The id of an approve receipt that already called GitHub for this card, or None."""
+    d = store.cache_dir(watch)
+    for f in sorted(d.glob("*.json")) if d.is_dir() else []:
+        if f.name.endswith(".copy.json"):
+            continue
+        try:
+            r = receipt.load(f.read_bytes())
+        except ValueError:
+            continue
+        first = (r.get("tool_calls") or [{}])[0]
+        if r.get("kind") == "approve" and first.get("tool") == ATTEMPT \
+                and first.get("card_id") == card_id:
+            return r["id"]
+    return None
+
+
+def _too_old(created_utc: str) -> bool:
+    return (clock.now() - datetime.fromisoformat(created_utc)).total_seconds() > MAX_AGE_S
+
+
 def open_pr(card_id: str) -> Receipt:
+    """Open the pin PR for an approved card, at most once per card. Every refusal before a call
+    writes a "PR not tried" receipt; a card that already had a try raises ValueError and
+    writes nothing."""
     card = I.cards_get(card_id)
-    if card.state not in ("approved", "pending"):
-        raise ValueError(f"card is {card.state}: no PR")
     p = card.plan
     watch = store.slug(p["package"])
-    log: list[dict[str, Any]] = []
+    replay = p.get("replay", False)
+    done = _attempted(watch, card_id)
+    if done:
+        raise ValueError(f"card {card_id} already had a PR try ({done}); no second try")
+    why = None
+    if card.state != "approved":
+        why = f"card is {card.state}, not approved"
+    elif _too_old(card.created_utc):
+        why = "card is older than 24 hours"
+    if why:
+        r = receipt.new("approve", watch, replay=replay,
+                        rule=f"PR not tried: {why}; card {card_id}; check receipt {card.receipt_id}")
+        receipt.write(r)
+        return r
+    log: list[dict[str, Any]] = [{"tool": ATTEMPT, "card_id": card_id}]
     refusals: list[dict[str, Any]] = []
     try:
         url = _open(p, log)
     except Refused as e:
         refusals.append(refusal_dict(e.refusal))
         why = f"PR not opened: refused at {e.refusal.layer} (no retry)"
-    except (GatewayError, KeyError, TypeError) as e:
+    except (GatewayError, KeyError, TypeError, ValueError) as e:
         why = f"PR not opened: {str(e)[:200] or type(e).__name__} (no retry)"
     else:
-        I.cards_decide(card_id, "done")
         r = receipt.new("approve", watch, rule=f"PR opened: {url}; card {card_id}; "
-                        f"check receipt {card.receipt_id}", tool_calls=log, replay=p.get("replay", False))
+                        f"check receipt {card.receipt_id}", tool_calls=log, replay=replay)
         receipt.write(r)
+        try:
+            I.cards_decide(card_id, "done")
+        except ValueError as e:
+            ledger.append({"event": "card_not_done", "card_id": card_id, "what": str(e)})
         try:
             I.alert_confirm_pr(url)
         except (NotImplementedError, GatewayError):
             pass
         return r
     r = receipt.new("approve", watch, verdict="UNKNOWN", refusals=refusals, tool_calls=log,
-                    rule=f"{why}; card {card_id}; check receipt {card.receipt_id}",
-                    replay=p.get("replay", False))
+                    rule=f"{why}; card {card_id}; check receipt {card.receipt_id}", replay=replay)
     try:
         I.alert_send(r)
     except (NotImplementedError, GatewayError, ValueError):
