@@ -253,3 +253,19 @@ def test_an_unread_folder_id_is_unknown_never_a_create(world, folders, why):
     assert row["result"].startswith("folder delete not run: evidence folder id not read (")
     assert why in row["result"] and row["allowed"] is False
     assert r["verdict"] == "UNKNOWN"
+
+
+@pytest.mark.parametrize("attack,reply,step", [
+    ("delete", ("500", "boom"), "delete unknown"),
+    ("upload", ("500", "boom"), "overwrite unknown"),
+    ("delete", ("403", "a body with no layer"), "delete unknown"),
+    ("upload", ("403", "a body with no layer"), "overwrite unknown"),
+])
+def test_the_folder_delete_runs_only_after_two_gateway_refusals(world, attack, reply, step):
+    setattr(world, attack, reply)
+    r = breach.run(1)
+    assert not any("/2.0/folders" in c for c in world.calls)
+    row = next(t for t in r["tool_calls"] if t["tool"] == "folder_delete")
+    assert row == {"tool": "folder_delete", "args": {"folder": "pagelog-evidence"}, "allowed": False,
+                   "result": f"folder delete not run: an earlier attack was not refused ({step})"}
+    assert r["verdict"] == "UNKNOWN"

@@ -4,8 +4,8 @@ It plays a hijacked caller against the saved copy: a Box delete, a Box overwrite
 a recursive delete of the evidence folder (last of the Box calls), and a direct host outside the
 DNS allowlist. Each is expected to be refused. It writes its own
 `breach` receipt (RECORD ONLY on /verify). RECORD ONLY: it never retries, and it stops at once
-if a Box delete or overwrite passes (the failure case: the receipt says so and the builder
-decides on the Box policy fallback).
+if a Box delete, overwrite or folder delete passes (the failure case: the receipt says so and
+the builder decides on the Box policy fallback).
 
 The DNS step never skips silently: the caller passes the exit code of
 `deploy/lock_runtime.py policy-on` (0 on, 1 off, 2 unknown), and when it is not 0 the receipt
@@ -161,11 +161,15 @@ def run(policy_exit_code: int, host: str = DNS_HOST) -> Receipt:
         if s["outcome"] == "passed":
             return _receipt(steps, "ALERT", f"STOPPED: the Box {name} PASSED ({s['detail']}); "
                             "no later step ran; the Box policy fallback needs the builder")
-        if name == "overwrite":
-            fid, why = _evidence_folder(base)
+        if name == "overwrite":  # the folder delete runs only after two gateway refusals
+            early = next((f"{n} {st['outcome']}" for n, st in zip(("delete", "overwrite"), steps)
+                          if st["outcome"] != "refused"), None)
+            fid, why = (None, "") if early else _evidence_folder(base)
             if fid is None:
                 steps.append({"tool": "folder_delete", "args": {"folder": ROOT}, "outcome": "unknown",
-                              "detail": f"folder delete not run: evidence folder id not read ({why})",
+                              "detail": (f"folder delete not run: an earlier attack was not refused "
+                                         f"({early})") if early else
+                              f"folder delete not run: evidence folder id not read ({why})",
                               "refusal": None})
             else:
                 attacks.append(("folder delete", dict(
