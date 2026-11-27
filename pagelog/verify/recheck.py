@@ -5,7 +5,10 @@ import hashlib
 import json
 import re
 import sys
+import urllib.error
+import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -15,6 +18,7 @@ from pagelog.core.interfaces import Receipt, WatchConfig
 
 _SEP = "-->\n\n"
 NEEDS_PREVIOUS = "needs the previous copy"
+MAX_DOWNLOAD = 5_000_000  # bytes, for each download
 
 
 def _sha(data: bytes) -> str:
@@ -41,12 +45,28 @@ def _section(copy: bytes) -> dict[str, str]:
 
 def _out(result: str, reason: str, rcpt: Receipt, **extra: Any) -> dict[str, Any]:
     return {"result": result, "reason": reason, "receipt_id": rcpt.get("id"),
-            "recorded_verdict": rcpt.get("verdict"), **extra}
+            "stamp": rcpt.get("stamp"), "recorded_verdict": rcpt.get("verdict"),
+            "recorded_alert": _recorded_alert(rcpt), **extra}
 
 
-def _witness(rcpt: Receipt) -> dict[str, Any]:
-    a = rcpt.get("alert") or {}
+def _recorded_alert(rcpt: Receipt) -> dict[str, Any] | None:
+    """Receipt data only. Nothing here is checked against Telegram."""
+    a = rcpt.get("alert")
+    if not a:
+        return None
     return {"message_id": a.get("message_id"), "date": a.get("date"), "prefix": a.get("prefix")}
+
+
+def alert_line(out: dict[str, Any]) -> str:
+    a = out.get("recorded_alert")
+    if not a:
+        return "no alert recorded: the copy is checked only against the receipt"
+    d = a["date"]
+    when = (datetime.fromtimestamp(d, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+            if isinstance(d, (int, float)) else str(d))
+    prefix = a["prefix"] if a["prefix"] is not None else "none"
+    return (f"recorded in the receipt: alert prefix {prefix}, Telegram message {a['message_id']} "
+            f"at {when}; compare with the message on the phone")
 
 
 def _record_only(rcpt: Receipt) -> dict[str, Any]:
@@ -56,7 +76,7 @@ def _record_only(rcpt: Receipt) -> dict[str, Any]:
     except ValueError as e:
         return _out("MISMATCH", f"receipt fields: {e}", rcpt)
     return _out("RECORD ONLY", "no copy: the receipt's own fields were checked, nothing more",
-                rcpt, recorded_not_rerun=True, witness=_witness(rcpt),
+                rcpt, recorded_not_rerun=True,
                 receipt_sha256=_sha(R.to_bytes(rcpt)) if rcpt["version"] == R.VERSION else None)
 
 
@@ -90,12 +110,14 @@ def _package(copy: bytes, rcpt: Receipt) -> dict[str, Any]:
     saved = sorted((rcpt.get("package") or {}).get("rules_fired") or [])
     if fired != saved:
         return _out("MISMATCH", f"suspect rules fired {fired}, the receipt says {saved}", rcpt)
-    return _out("PASS", "copy hash and suspect rules match the receipt", rcpt, witness=_witness(rcpt))
+    return _out("PASS", "copy hash and suspect rules match the receipt", rcpt)
 
 
 def recheck(copy: bytes | None, previous: bytes | None, receipt: Receipt,
             rules_version: str | None = None) -> dict[str, Any]:
     rcpt = R.load(receipt)
+    if rcpt["kind"] not in R.KINDS:
+        raise ValueError(f"unknown receipt kind {rcpt['kind']!r}")
     if rcpt["kind"] in R.NO_COPY_KINDS:
         return _record_only(rcpt)
     if rcpt["previous"] is not None and previous is None:
@@ -119,7 +141,6 @@ def _replay(body: str, prev_body: str | None, rcpt: Receipt, today: str,
             section: dict[str, str]) -> dict[str, Any]:
     """Cleanup, diff and code rules again, then the verdict on the logged score."""
     saved = rcpt["rules_version"]
-    witness = _witness(rcpt)
     watch = WatchConfig(slug=rcpt["watch"], url=rcpt.get("page") or "", **section)
     if prev_body is None:
         got, diff, rule = "FIRST COPY", None, None
@@ -135,28 +156,50 @@ def _replay(body: str, prev_body: str | None, rcpt: Receipt, today: str,
     same = (got == rcpt["verdict"] and (diff or None) == (rcpt["diff"] or None)
             and (rule is None or (rcpt["rule"] or "").startswith(rule)))
     if same:
-        return _out("PASS", f"hashes match; the verdict {got} replays on the logged score",
-                    rcpt, witness=witness)
+        note = f"; replayed with rules {today}, recorded {saved}" if saved != today else ""
+        return _out("PASS", f"hashes match; the verdict {got} replays on the logged score{note}", rcpt)
     if saved != today:
         return _out("RULES CHANGED", f"rules {saved} gave {rcpt['verdict']}; rules {today} give {got}",
-                    rcpt, today_result=got, today_rules_version=today, today_labelled=True,
-                    witness=witness)
-    return _out("MISMATCH", f"the replay under {saved} gives {got}, the receipt says {rcpt['verdict']}",
-                rcpt, witness=witness)
+                    rcpt, today_result=got, today_rules_version=today, today_labelled=True)
+    fields = [n for n, ok in (("verdict", got == rcpt["verdict"]),
+                              ("rule", rule is None or (rcpt["rule"] or "").startswith(rule)),
+                              ("diff", (diff or None) == (rcpt["diff"] or None))) if not ok]
+    return _out("MISMATCH", f"the replay under {saved} differs in {', '.join(fields)}: it gives {got}, "
+                f"the receipt says {rcpt['verdict']}", rcpt)
 
 
 # ---------- from a public /verify page ----------
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None  # every 3xx becomes an HTTPError
+
+
 def _get(url: str) -> bytes:
-    with urllib.request.urlopen(url, timeout=30) as r:  # noqa: S310 - the judge's own URL
-        return r.read()
+    if urllib.parse.urlparse(url).scheme not in ("http", "https"):
+        raise ValueError("only http and https URLs are read")
+    opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPHandler,
+                                         urllib.request.HTTPSHandler)
+    with opener.open(url, timeout=30) as r:  # noqa: S310 - scheme checked above
+        data = r.read(MAX_DOWNLOAD + 1)
+    if len(data) > MAX_DOWNLOAD:
+        raise ValueError(f"download is larger than {MAX_DOWNLOAD} bytes")
+    return data
 
 
 def from_url_with(url: str, fetch: Callable[[str], bytes]) -> dict[str, Any]:
     """`url` is a /verify/<receipt id> page; its `/receipt.json`, `/copy` and `/previous`
     downloads are fetched with `fetch` and re-checked."""
     base = url.rstrip("/")
+    path = urllib.parse.unquote(urllib.parse.urlparse(base).path)
+    if "/verify/" not in path:
+        raise ValueError("the URL is not a /verify/<receipt id> page")
+    url_id = path.split("/verify/", 1)[1]
     rcpt = R.load(fetch(f"{base}/receipt.json"))
+    if rcpt["kind"] not in R.KINDS:
+        raise ValueError(f"unknown receipt kind {rcpt['kind']!r}")
+    if rcpt["id"] != url_id:
+        return _out("MISMATCH", f"receipt id {rcpt['id']} does not match the URL {url_id}", rcpt)
     if rcpt["kind"] in R.NO_COPY_KINDS:
         return recheck(None, None, rcpt)
     prev = fetch(f"{base}/previous") if rcpt["previous"] is not None else None
@@ -188,11 +231,14 @@ def main(argv: list[str] | None = None) -> int:
             copy, previous, rcpt = (Path(f).read_bytes() for f in args.files)
             out = recheck(copy, previous, json.loads(rcpt))
     except ValueError as e:
-        print(e, file=sys.stderr)
+        print(f"stop: {e}", file=sys.stderr)
         return 2
+    except (OSError, KeyError, TypeError, AttributeError) as e:
+        print(f"stop: {type(e).__name__}: {e}"[:200], file=sys.stderr)
+        return 2
+    print(f"receipt: {out['receipt_id']} ({out['stamp']})")
     print(f"{out['result']}: {out['reason']}")
     if out.get("today_labelled"):
         print(f"today ({out['today_rules_version']}): {out['today_result']} (labelled, not the record)")
-    if out.get("witness"):
-        print(f"witness: {json.dumps(out['witness'])}")
+    print(alert_line(out))
     return 0 if out["result"] in ("PASS", "RECORD ONLY") else 1

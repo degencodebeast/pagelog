@@ -61,12 +61,12 @@ def test_real_loop_then_cli_verify_pass_then_mismatch(loop, capsys):
     rcpt, paths = loop(PAGE_A, PAGE_B)
     assert rcpt["verdict"] == "ALERT"
     assert cli.main(["verify", "--files", *paths]) == 0
-    assert capsys.readouterr().out.startswith("PASS")
+    assert "\nPASS:" in capsys.readouterr().out
     data = bytearray(open(paths[0], "rb").read())
     data[-2] ^= 1
     open(paths[0], "wb").write(bytes(data))
     assert cli.main(["verify", "--files", *paths]) == 1
-    assert capsys.readouterr().out.startswith("MISMATCH")
+    assert "\nMISMATCH:" in capsys.readouterr().out
 
 
 def test_sectioned_watch_end_to_end(loop, monkeypatch, capsys):
@@ -75,4 +75,4 @@ def test_sectioned_watch_end_to_end(loop, monkeypatch, capsys):
                        "Banner: ends Monday\n## Plans\nPrice: $30 per month\n")
     assert "section_start" in open(paths[0]).read()
     assert cli.main(["verify", "--files", *paths]) == 0
-    assert capsys.readouterr().out.startswith("PASS")
+    assert "\nPASS:" in capsys.readouterr().out

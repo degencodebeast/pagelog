@@ -11,7 +11,8 @@ def test_pass_on_untouched_files(trio):
     out = recheck(copy, prev, r)
     print(out)
     assert out["result"] == "PASS"
-    assert out["witness"]["date"] == 1795000000
+    assert out["recorded_alert"]["date"] == 1795000000
+    assert "witness" not in out
 
 
 def test_mismatch_after_one_edited_byte(trio):
@@ -72,14 +73,14 @@ def test_first_copy_needs_no_previous():
     assert recheck(copy, None, r)["result"] == "PASS"
 
 
-def test_record_only_for_unknown_with_witness():
+def test_record_only_for_unknown_keeps_message_id_and_date():
     r = {"version": 3, "kind": "unknown", "id": "demo/20261127T050000Z", "watch": "demo",
          "verdict": "UNKNOWN", "rule": "fetch failed",
          "alert": {"message_id": 9, "date": 1795000100, "prefix": None, "prefix_of": None}}
     out = recheck(None, None, r)
     print(out)
     assert out["result"] == "RECORD ONLY"
-    assert out["witness"] == {"message_id": 9, "date": 1795000100, "prefix": None}
+    assert out["recorded_alert"] == {"message_id": 9, "date": 1795000100, "prefix": None}
     assert out["recorded_verdict"] == "UNKNOWN"
 
 
@@ -104,7 +105,7 @@ def test_package_says_suspect_rules_not_built(trio):
 def test_from_url_uses_injected_fetch(trio):
     copy, prev, r = trio
     files = {"/receipt.json": json.dumps(r).encode(), "/copy": copy, "/previous": prev}
-    out = from_url_with("https://x.test/verify/demo/1/", lambda u: files[u.split("/1")[1]])
+    out = from_url_with("https://x.test/verify/demo/20261127T050000Z/", lambda u: files[u.rsplit("Z", 1)[1]])
     assert out["result"] == "PASS"
 
 
@@ -115,10 +116,10 @@ def test_cli_files_and_stop(trio, tmp_path, capsys):
         (tmp_path / name).write_bytes(data)
         paths.append(str(tmp_path / name))
     assert main(["--files", *paths]) == 0
-    assert capsys.readouterr().out.startswith("PASS")
+    assert "\nPASS:" in capsys.readouterr().out
     (tmp_path / "copy").write_bytes(copy.replace(b"300000", b"300001"))
     assert main(["--files", *paths]) == 1
-    assert capsys.readouterr().out.startswith("MISMATCH")
+    assert "\nMISMATCH:" in capsys.readouterr().out
     assert main(["--files", paths[0], paths[2]]) == 2
     assert "needs the previous copy" in capsys.readouterr().err
 
