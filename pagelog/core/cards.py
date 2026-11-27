@@ -1,6 +1,6 @@
 """Fix cards: one JSON file per card under <home>/cards/.
 
-States: pending -> approved | declined | done; approved -> done.
+States: pending -> approved | declined | done; approved -> done | pending (reopen).
 `declined` and `done` are final. Every write holds a file lock.
 """
 from __future__ import annotations
@@ -94,5 +94,23 @@ def decide(card_id: str, decision: Literal["approved", "declined", "done"]) -> C
         if card.state == "pending" and now - datetime.fromisoformat(card.created_utc) > MAX_AGE:
             raise ValueError("card is older than 24 hours")
         card = Card(**{**asdict(card), "state": decision, "decided_utc": _stamp(now)})
+        _write(card)
+        return card
+
+
+def reopen(card_id: str, reason: Literal["missed", "failed to start", "job failed"]) -> Card:
+    """Under the lock of `decide`: an approved card goes back to pending. ValueError (nothing
+    written) for a bad reason, any other state, or a card older than 24 hours. The reason is
+    checked, not stored: a card has no field for it."""
+    if reason not in ("missed", "failed to start", "job failed"):
+        raise ValueError(f"bad reason: {reason!r}")
+    _read(card_id)  # unknown card: KeyError, no lock file
+    with _lock(card_id):
+        card = _read(card_id)
+        if card.state != "approved":
+            raise ValueError(f"card is {card.state}; only an approved card can reopen")
+        if _now() - datetime.fromisoformat(card.created_utc) > MAX_AGE:
+            raise ValueError("card is older than 24 hours")
+        card = Card(**{**asdict(card), "state": "pending", "decided_utc": None})
         _write(card)
         return card

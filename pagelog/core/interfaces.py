@@ -154,6 +154,8 @@ class Config:
     month_cap_usd: float = 3.00
     video_url: str = ""
     demo_repo: str = ""
+    public_url: str = ""
+    trust_fly_client_ip: bool = False
 
 
 @dataclass(frozen=True)
@@ -353,6 +355,14 @@ def cards_create(receipt_id: str, plan: dict[str, Any]) -> Card:
 @_forward("pagelog.core.cards", "decide")
 def cards_decide(card_id: str, decision: Literal["approved", "declined", "done"]) -> Card:
     """One locked write. `declined` and `done` are final; a repeat raises ValueError."""
+    ...
+
+
+@_forward("pagelog.core.cards", "reopen")
+def cards_reopen(card_id: str, reason: Literal["missed", "failed to start", "job failed"]) -> Card:
+    """Under the lock of `decide`: an approved card goes back to `pending`. Writes nothing and
+    raises ValueError for a reason other than "missed", "failed to start" or "job failed", a state other than
+    approved, or a card older than 24 hours; KeyError for an unknown card."""
     ...
 
 

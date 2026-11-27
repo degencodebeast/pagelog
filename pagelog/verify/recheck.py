@@ -100,7 +100,24 @@ def _copy_hash_check(copy: bytes, rcpt: Receipt) -> tuple[str | None, str]:
     return None, body
 
 
+def _state_shape_ok(last: Any) -> bool:
+    """last_seen is None (a first check) or a dict; versions and flagged, when present, are lists of str; target is
+    a str or None. Other keys (for example "rules") are allowed."""
+    if last is None:
+        return True
+    if not isinstance(last, dict):
+        return False
+    for k in ("versions", "flagged"):
+        v = last.get(k)
+        if k in last and not (isinstance(v, list) and all(isinstance(x, str) for x in v)):
+            return False
+    return "target" not in last or last["target"] is None or isinstance(last["target"], str)
+
+
 def _package(copy: bytes, rcpt: Receipt) -> dict[str, Any]:
+    pkg0 = rcpt.get("package") or {}
+    if "last_seen" in pkg0 and not _state_shape_ok(pkg0["last_seen"]):
+        return _out("MISMATCH", "receipt last_seen is not a state object", rcpt)
     try:
         flags = I.release_suspect(copy, rcpt.get("tags") or [],
                                   (rcpt.get("package") or {}).get("last_seen"))
@@ -118,19 +135,28 @@ def _package(copy: bytes, rcpt: Receipt) -> dict[str, Any]:
     saved = sorted(pkg.get("rules_fired") or [])
     if fired != saved:
         return _out("MISMATCH", f"suspect rules fired {fired}, the receipt says {saved}", rcpt)
-    if "last_seen" in pkg:  # a 13d receipt: the verdict and the pin target re-check too
-        want = I.release_outcome(copy, rcpt.get("tags") or [], pkg["last_seen"])
-        got = rcpt.get("verdict")
-        # Q-13d-16: only a recomputed ALERT may end as UNKNOWN, and only with the fix step
-        # named as the reason ("<rules>; fix not prepared: <problems>", from dispatch) and no
-        # fix card sent (Q-13d-17: a card goes out only after the fix is prepared).
-        if got != want["verdict"] and not (want["verdict"] == "ALERT" and got == "UNKNOWN"
-                                           and "; fix not prepared: " in (rcpt.get("rule") or "")
-                                           and pkg.get("card_id") is None):
-            return _out("MISMATCH", f"verdict {got}, the rules give {want['verdict']}", rcpt)
-        if pkg.get("good") != want["good"]:
-            return _out("MISMATCH", f"good pin target {pkg.get('good')}, the rules give "
-                        f"{want['good']}", rcpt)
+    # Q-09b-4: without a last_seen the receipt does not say which seen version it was judged
+    # against, so the verdict and the pin target cannot be recomputed: RECORD ONLY, never PASS.
+    # With a last_seen, an edited verdict, flag list or good target must agree with the rules
+    # for the last_seen the receipt records. last_seen itself is not anchored to anything, so
+    # a receipt that rewrites it to a matching state still re-checks PASS (anchoring it in
+    # data the receipt cannot change is outside 09b).
+    if "last_seen" not in pkg:
+        return _out("RECORD ONLY", "copy hash and suspect rules match; verdict and good pin not "
+                    "checked: this receipt does not record the seen version it was judged against",
+                    rcpt, recorded_not_rerun=True)
+    want = I.release_outcome(copy, rcpt.get("tags") or [], pkg["last_seen"])
+    got = rcpt.get("verdict")
+    # Q-13d-16: only a recomputed ALERT may end as UNKNOWN, and only with the fix step
+    # named as the reason ("<rules>; fix not prepared: <problems>", from dispatch) and no
+    # fix card sent (Q-13d-17: a card goes out only after the fix is prepared).
+    if got != want["verdict"] and not (want["verdict"] == "ALERT" and got == "UNKNOWN"
+                                       and "; fix not prepared: " in (rcpt.get("rule") or "")
+                                       and pkg.get("card_id") is None):
+        return _out("MISMATCH", f"verdict {got}, the rules give {want['verdict']}", rcpt)
+    if pkg.get("good") != want["good"]:
+        return _out("MISMATCH", f"good pin target {pkg.get('good')}, the rules give "
+                    f"{want['good']}", rcpt)
     return _out("PASS", "copy hash and suspect rules match the receipt", rcpt)
 
 
