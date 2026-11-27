@@ -26,7 +26,7 @@ All inputs come from arguments or the environment. Nothing private is in these f
 
 | Input | Used by | Notes |
 |---|---|---|
-| `--sprite <your-sprite>` | all | the only accepted name; another target needs a ticket |
+| `--sprite <name>` | all | must equal TARGET in deploy/common.sh (set it to your Sprite's name) |
 | `--chat-id-file <path>` | deploy | private file with the Telegram chat id: plain text, or JSON with `telegram_chat_id`. The value goes through a pipe to `pagelog config set chat_id` on the Sprite. It goes to `pagelog config set chat_id --stdin`, so it is never printed, logged or on a command line. |
 | `DEMO_PRICING_URL` | deploy | https URL of the controlled test page. Sent on stdin (`config set <key> --stdin`) and shown only as `<DEMO_PRICING_URL>`. Later moves go through `pagelog config set`. |
 | `OPENROUTER_PRICING_URL` | deploy | https URL of the OpenRouter pricing page. Sent on stdin, shown only as `<OPENROUTER_PRICING_URL>`. |
