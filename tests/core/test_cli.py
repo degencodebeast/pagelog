@@ -29,7 +29,7 @@ def test_version_prints_rules_label(capsys):
     assert capsys.readouterr().out.strip() == cli.RULES_VERSION
 
 
-@pytest.mark.parametrize("argv", [["scan"], ["breach-check"], ["approve", "abc"], ["verify", "http://x"], ["watch"]])
+@pytest.mark.parametrize("argv", [["scan"], ["breach-check"], ["approve", "--card", "abc"], ["verify", "http://x"], ["watch"]])
 def test_unbuilt_stub_says_so(argv, capsys, monkeypatch):
     def missing(*a, **k):
         raise NotImplementedError("x")
@@ -78,3 +78,26 @@ def test_budget_routes_to_existing_main(monkeypatch):
     monkeypatch.setattr(check, "main", lambda: seen.setdefault("argv", list(sys.argv)))
     assert cli.main(["budget"]) == 0
     assert seen["argv"][1:] == ["budget"]
+
+
+def test_approve_needs_card_flag(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["approve", "abc"])
+    assert "--card" in capsys.readouterr().err
+
+
+def test_summary_default_day_is_lagos(monkeypatch):
+    from datetime import datetime, timezone
+    monkeypatch.setenv("TZ", "UTC")
+    monkeypatch.setattr(cli.I, "clock_now", lambda: datetime(2026, 11, 27, 23, 30, tzinfo=timezone.utc))
+    seen = []
+    monkeypatch.setattr(cli.I, "alert_daily_summary", lambda d: seen.append(d))
+    assert cli.main(["summary"]) == 0
+    assert seen == ["2026-11-28"]
+
+
+def test_secrets_set_rejects_extra_lines(monkeypatch):
+    good = hashlib.sha256(b"k").hexdigest()
+    monkeypatch.setattr("sys.stdin", io.StringIO(good + "\nextra\n"))
+    assert cli.main(["secrets", "set", "cron"]) == 1
+    assert not secrets.check("cron", "k")

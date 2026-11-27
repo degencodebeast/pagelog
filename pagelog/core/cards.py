@@ -48,10 +48,9 @@ def _path(card_id: str):
 
 def _read(card_id: str) -> Card:
     try:
-        data = json.loads(_path(card_id).read_text())
-    except FileNotFoundError:
+        return Card(**json.loads(_path(card_id).read_text()))
+    except (OSError, ValueError, TypeError):
         raise KeyError(card_id) from None
-    return Card(**data)
 
 
 def _write(card: Card) -> None:
@@ -85,13 +84,14 @@ def create(receipt_id: str, plan: dict[str, Any]) -> Card:
 
 def decide(card_id: str, decision: str) -> Card:
     """One locked write. ValueError (nothing written) for a repeat, a move the state
-    machine forbids, or a card older than 24 hours."""
+    machine forbids, or a pending card older than 24 hours."""
+    _read(card_id)  # unknown card: KeyError, no lock file
     with _lock(card_id):
         card = _read(card_id)
         if decision not in _NEXT[card.state]:
             raise ValueError(f"card is {card.state}; cannot become {decision}")
         now = _now()
-        if now - datetime.fromisoformat(card.created_utc) > MAX_AGE:
+        if card.state == "pending" and now - datetime.fromisoformat(card.created_utc) > MAX_AGE:
             raise ValueError("card is older than 24 hours")
         card = Card(**{**asdict(card), "state": decision, "decided_utc": _stamp(now)})
         _write(card)

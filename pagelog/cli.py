@@ -9,6 +9,7 @@ import argparse
 import json
 import sys
 from typing import Any, Callable
+from zoneinfo import ZoneInfo
 
 from pagelog.core import interfaces as I
 
@@ -49,7 +50,10 @@ def _config_set(args: argparse.Namespace) -> int:
 def _secrets_set(args: argparse.Namespace) -> int:
     from pagelog.core import secrets
     try:
-        secrets.set_hash(args.name, sys.stdin.readline().strip())
+        lines = [x.strip() for x in sys.stdin.read().splitlines() if x.strip()]
+        if len(lines) != 1:
+            raise ValueError("expected one line")
+        secrets.set_hash(args.name, lines[0])
     except ValueError as e:
         print(f"pagelog secrets set: {e}", file=sys.stderr)
         return 1
@@ -57,7 +61,7 @@ def _secrets_set(args: argparse.Namespace) -> int:
 
 
 def _summary(args: argparse.Namespace) -> int:
-    day = args.day or I.clock_now().astimezone().date().isoformat()
+    day = args.day or I.clock_now().astimezone(ZoneInfo("Africa/Lagos")).date().isoformat()
     return _run("summary", I.alert_daily_summary, day)
 
 
@@ -83,7 +87,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=_summary)
 
     s = sub.add_parser("approve", help="open the pin PR for an approved card")
-    s.add_argument("card_id")
+    s.add_argument("--card", required=True, dest="card_id")
     s.set_defaults(func=lambda a: _run("approve", I.release_open_pr, a.card_id))
 
     s = sub.add_parser("verify", help="re-check a receipt from a URL")

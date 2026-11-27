@@ -47,3 +47,10 @@ def test_public_watches_hide_chat_id():
     config.set_value("watch.a.url", "https://example.com")
     out = config.public_watches(config.load())
     assert "98765" not in repr(out) and out[0]["slug"] == "a"
+
+
+@pytest.mark.parametrize("bad", ["nan", "inf", "-inf", "-0.5", "abc"])
+def test_numeric_keys_reject_bad_numbers(bad):
+    with pytest.raises(ValueError):
+        config.set_value("day_cap_usd", bad)
+    assert config.load().day_cap_usd == 0.10

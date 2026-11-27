@@ -60,3 +60,20 @@ def test_age_limit(clock):
     assert cards.get(c.id).state == "pending"
     clock["t"] = T0 + timedelta(hours=24)
     assert cards.decide(c.id, "approved").state == "approved"
+
+
+def test_done_after_24h_is_allowed_once_approved(clock):
+    c = cards.create("r", {})
+    cards.decide(c.id, "approved")
+    clock["t"] = T0 + timedelta(hours=30)
+    assert cards.decide(c.id, "done").state == "done"
+
+
+def test_corrupt_card_is_keyerror_and_unknown_makes_no_lock(clock, tmp_path):
+    (tmp_path / "cards").mkdir()
+    (tmp_path / "cards" / "0123456789abcdef.json").write_text("{not json")
+    with pytest.raises(KeyError):
+        cards.get("0123456789abcdef")
+    with pytest.raises(KeyError):
+        cards.decide("fedcba9876543210", "approved")
+    assert not (tmp_path / "cards" / "fedcba9876543210.lock").exists()

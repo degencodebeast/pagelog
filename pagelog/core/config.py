@@ -5,6 +5,7 @@ Watches are `[[watch]]` tables. Set one field with `watch.<slug>.<field>`.
 """
 from __future__ import annotations
 
+import math
 import os
 import tomllib
 from dataclasses import fields
@@ -53,6 +54,8 @@ def set_value(key: str, value: str) -> None:
     parts = key.split(".")
     if len(parts) == 1 and key in _TOP:
         raw[key] = _TOP[key](value)
+        if _TOP[key] is float and not (math.isfinite(raw[key]) and raw[key] >= 0):
+            raise ValueError(f"{key} must be a finite number, 0 or more")
     elif len(parts) == 3 and parts[0] == "watch" and parts[2] in _WATCH:
         _, slug, field = parts
         if field == "kind" and value not in ("page", "npm"):
