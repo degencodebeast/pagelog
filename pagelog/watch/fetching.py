@@ -1,6 +1,7 @@
 """Fetch one page through Apify web-fetch (spec 6, Fetch). No retry; every odd result is UNKNOWN."""
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from pagelog.core import gateway, ledger
@@ -14,14 +15,27 @@ MIN_BODY_CHARS = 1        # non-space characters; a shorter body is UNKNOWN (bui
 FINAL = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED-OUT")
 
 
+def valid_cost(x: Any) -> float | None:
+    """A reported cost is a finite number of 0 or more. NaN, inf, a negative number, a string
+    and a bool (True is not a cost) count as not reported."""
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return None
+    try:
+        f = float(x)  # a huge int raises OverflowError
+    except (OverflowError, TypeError, ValueError):
+        return None
+    return f + 0.0 if math.isfinite(f) and f >= 0 else None  # + 0.0 turns -0.0 into 0.0
+
+
 def run_cost(run: dict[str, Any]) -> float | None:
-    """USD from charged events times list price; None when an event has no price."""
+    """USD from charged events times list price; None when an event has no price or a count is
+    not a finite number of 0 or more."""
     total = 0.0
     for name, count in (run.get("chargedEventCounts") or {}).items():
-        if name not in APIFY_PRICE:
+        if name not in APIFY_PRICE or valid_cost(count) is None:
             return None
         total += APIFY_PRICE[name] * count
-    return round(total, 8)
+    return valid_cost(round(total, 8))
 
 
 def fetch(watch: WatchConfig) -> dict[str, Any]:
