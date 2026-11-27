@@ -19,11 +19,12 @@ from pagelog.release import agent, pin, pr, rules, sources, urls
 REGISTRY = "https://registry.npmjs.org"
 
 
-def npm_record(package: str) -> bytes:
-    """The full raw registry record through Apify `formats: ["raw"]` (byte-identical)."""
+def npm_record(package: str, cost: dict[str, Any] | None = None) -> bytes:
+    """The full raw registry record through Apify `formats: ["raw"]` (byte-identical).
+    `cost["usd"]` gets the run's real cost when Apify reports it."""
     if not urls.package_name_ok(package):
         raise ValueError(f"not an npm package name: {package!r}")
-    return sources.apify(f"{REGISTRY}/{package}", "raw")["body"].encode()
+    return sources.apify(f"{REGISTRY}/{package}", "raw", cost)["body"].encode()
 
 
 def _seen_path(watch: str) -> Path:
@@ -90,16 +91,17 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
         record = Path(replay).read_bytes()
     else:
         hold = ledger.reserve(sources.APIFY_USD, f"apify npm record {watch.slug}")
+        cost: dict[str, Any] = {}
         try:
-            record = npm_record(package)
+            record = npm_record(package, cost)
         except Refused as e:
             refusals.append(agent.refusal_dict(e.refusal))
             return unknown(f"record not read: refused at {e.refusal.layer}")
         except GatewayError as e:
             return unknown(f"record not read: {e}")
         finally:
-            ledger.settle(hold, None)
-            items.append({"what": "apify npm record", "usd": sources.APIFY_USD})
+            ledger.settle(hold, cost.get("usd"))  # None keeps the hold
+            items.append({"what": "apify npm record", "usd": sources.billed(cost)})
     try:
         doc = rules.load(record)
     except ValueError as e:
