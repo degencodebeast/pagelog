@@ -50,6 +50,12 @@ if not re.fullmatch(r"-?[0-9]{1,20}", v):
 sys.stdout.write(v + "\n")' "$CHAT_ID_FILE"
 }
 
+# Check every input before the first remote step.
+url_input DEMO_PRICING_URL
+url_input OPENROUTER_PRICING_URL
+chat_id > /dev/null
+echo "inputs checked: chat id file holds a chat id (value not printed)"
+
 # ---- 1. Node and npm
 step "Node and npm on the Sprite: check, install only if missing, record versions"
 remote 'if command -v node >/dev/null && command -v npm >/dev/null; then
@@ -76,8 +82,6 @@ chmod 600 \"\$f\""
 
 # ---- 6. Watches (spec G8: 4 pages, axios, the test package; every 6 hours is the cron's job)
 step "write the G8 watches to config.toml through pagelog config set"
-url_input DEMO_PRICING_URL
-url_input OPENROUTER_PRICING_URL
 TEST_PKG="pagelog-test-package-harmless"
 SETS=(
   watch.demo-pricing.kind page
@@ -108,8 +112,6 @@ step "write chat_id to config.toml: piped from the private file, never printed o
 if [ "$MODE" = live ]; then
   chat_id | remote_stdin "$(in_code 'IFS= read -r v && uv run --locked pagelog config set chat_id "$v"')"
 else
-  chat_id > /dev/null
-  echo "  chat id file: readable, holds a chat id (value not read into this output)"
   show sprite exec "${SP[@]}" --stdin -- bash -lc "$(in_code 'IFS= read -r v && uv run --locked pagelog config set chat_id "$v"')"
 fi
 
