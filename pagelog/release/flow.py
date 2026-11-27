@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from pagelog.core import clock, home, ledger, receipt, store
 from pagelog.core import interfaces as I
@@ -80,7 +80,8 @@ def _tell(r: Receipt) -> None:
         r["alert"] = None
 
 
-def _write(r: Receipt) -> Receipt:
+def _write(r: Receipt, then: Callable[[], None] | None = None) -> Receipt:
+    """Write the receipt; `then` runs only when the write worked (Q-13i-4)."""
     try:
         receipt.write(r)
     except Exception as e:  # a card or alert may be out already: never send a second one
@@ -89,6 +90,9 @@ def _write(r: Receipt) -> Receipt:
                            "message_id": (r.get("alert") or {}).get("message_id")})
         except OSError:
             pass
+    else:
+        if then:
+            then()
     return r
 
 
@@ -200,7 +204,7 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
                  if any(f["rule"] == rule for f in flags)]
         r = package_receipt(o["verdict"], "; ".join(parts))
         if r["verdict"] == "REVIEW":   # Q-20b-4: never sent at once; the 19:00 summary shows it once
-            mark()
+            return _write(r, then=mark)   # Q-13i-3: the pointer moves only after a written receipt
         else:   # an ALERT marks only when it was sent
             _tell(r)
             if r["alert"]:
