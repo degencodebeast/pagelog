@@ -144,6 +144,7 @@ class Config:
     day_cap_usd: float = 0.10
     month_cap_usd: float = 3.00
     video_url: str = ""
+    demo_repo: str = ""
 
 
 @dataclass(frozen=True)
@@ -354,6 +355,12 @@ def config_load() -> Config:
 @_forward("pagelog.core.config", "set_value")
 def config_set_value(key: str, value: str) -> None:
     """`pagelog config set <key> <value>`."""
+    ...
+
+
+@_forward("pagelog.core.config", "check_repo")
+def config_check_repo(repo: str) -> str:
+    """The repo when it is a GitHub owner/name, else ValueError."""
     ...
 
 

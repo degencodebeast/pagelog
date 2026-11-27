@@ -1,12 +1,13 @@
 """Private config file <home>/config.toml (outside the repo).
 
-Top level keys: chat_id, day_cap_usd, month_cap_usd, video_url.
+Top level keys: chat_id, day_cap_usd, month_cap_usd, video_url, demo_repo.
 Watches are `[[watch]]` tables. Set one field with `watch.<slug>.<field>`.
 """
 from __future__ import annotations
 
 import math
 import os
+import re
 import tomllib
 from dataclasses import fields
 from typing import Any
@@ -16,9 +17,17 @@ import tomli_w
 from pagelog.core import home
 from pagelog.core.interfaces import Config, WatchConfig
 
-_TOP = {"chat_id": str, "video_url": str, "day_cap_usd": float, "month_cap_usd": float}
+_TOP = {"chat_id": str, "video_url": str, "day_cap_usd": float, "month_cap_usd": float,
+        "demo_repo": str}
 _WATCH = {f.name: f.type for f in fields(WatchConfig)}
 _INT = {"render_wait_ms"}
+REPO = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}")
+
+
+def check_repo(repo: str) -> str:
+    if not isinstance(repo, str) or not REPO.fullmatch(repo) or ".." in repo:
+        raise ValueError(f"not an owner/repo name: {repo!r}")
+    return repo
 
 
 def path():
@@ -53,6 +62,13 @@ def set_value(key: str, value: str) -> None:
     raw = _raw()
     parts = key.split(".")
     if len(parts) == 1 and key in _TOP:
+        if key == "demo_repo":
+            try:
+                check_repo(value)
+            except ValueError:
+                raise ValueError(
+                    "demo_repo must look like owner/name (a GitHub owner and repository name)"
+                ) from None
         raw[key] = _TOP[key](value)
         if _TOP[key] is float and not (math.isfinite(raw[key]) and raw[key] >= 0):
             raise ValueError(f"{key} must be a finite number, 0 or more")
