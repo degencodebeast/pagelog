@@ -157,7 +157,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 | The key and login scan never prints a matched value. | test: tests/scan/test_scan.py::test_no_value_leaks |
 | The live key scan found no key pattern and counts one login file from the Sprite base image. | [TAKE: receipt link] |
 | A repository move is read back at most 20 stable releases. | file: pagelog/release/rules.py |
-| npm hooks were sunset in July 2024. | url: https://github.blog/changelog/2024-07-16-sunset-notice-npm-hooks-api-endpoints |
+| npm hooks were sunset in July 2024. | url: https://github.blog/changelog/2024-07-16-sunset-notice-npm-hooks-api-endpoints/ |
 
 ## Credits
 
