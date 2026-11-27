@@ -1,4 +1,4 @@
-"""The 17 labelled cases (ticket 21), offline: fake transport, fake scorer, in-memory Box."""
+"""The 17 labelled cases, offline: fake transport, fake scorer, in-memory Box."""
 import json
 
 import pytest

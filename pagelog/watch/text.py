@@ -1,6 +1,6 @@
 """Text rules of the page loop: cleanup, diff, number rule, time zones, injection flags.
 
-Pure functions. The rules follow spec section 6 and tickets 14 and 21. A change to any
+Pure functions. The rules follow spec section 6. A change to any
 rule here changes the rules version label.
 """
 from __future__ import annotations

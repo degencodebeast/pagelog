@@ -1,4 +1,4 @@
-"""Watch list commands: add, list, remove (Q-07-1). The chat id is never read or printed."""
+"""Watch list commands: add, list, remove. The chat id is never read or printed."""
 from __future__ import annotations
 
 import os

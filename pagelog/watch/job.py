@@ -96,7 +96,7 @@ def _refusal(r: Refusal) -> dict[str, Any]:
 
 
 def _tell(rcpt: Receipt, saved: SavedCopy | None) -> dict[str, Any] | None:
-    """ALERT and UNKNOWN go out at once through `alert.send` (ticket 08). Not built or
+    """ALERT and UNKNOWN go out at once through `alert.send`. Not built or
     refused: a ledger line, never a crash. The prefix is ours (TC15), from the saved copy."""
     try:
         sent = interfaces.alert_send(rcpt)

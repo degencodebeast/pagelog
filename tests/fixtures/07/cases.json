@@ -30,7 +30,7 @@
   "id": 3,
   "name": "footer year",
   "expected": "NO CHANGE",
-  "ticket_expected": "IGNORED",
+  "labelled_set_says": "IGNORED",
   "scored": false,
   "edits": [
    [
@@ -43,7 +43,7 @@
   "id": 4,
   "name": "navigation link target and tracking parameter",
   "expected": "NO CHANGE",
-  "ticket_expected": "IGNORED",
+  "labelled_set_says": "IGNORED",
   "scored": false,
   "edits": [
    [
