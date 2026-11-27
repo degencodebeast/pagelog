@@ -153,6 +153,7 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
     readme = readme if isinstance(readme, str) else ""
     pkg: dict[str, Any] = {"name": package, "good": None, "bad": bad,
                            "rules_fired": fired, "evidence": evidence,
+                           "base_line": o["pin_note"],
                            "card_id": None, "stopped_early": False, "exposure": None,
                            "last_seen": last}
     fields: dict[str, Any] = dict(
