@@ -41,7 +41,7 @@ These counts come only from receipts that exist. They are not a rate.
 
 - The Sprite holds no key. Pagelog sends no API key on a model call, and it stores a secret only as its SHA-256. The key and login scan never prints a matched value. Live scan: [TAKE: receipt link]
 - Pagelog records a gateway 403 refusal with its layer: our block list, our allow list or the connector list. A 403 with any other body is an unknown result. Live 403 lines: [TAKE: live 403 lines]
-- The agent has no delete tool, and the Box allow list has no delete or overwrite path. Pagelog's own Box calls are a folder list, a folder create and a file upload, and an upload to a name that exists stops with no overwrite.
+- The agent has no delete tool, and the Box allow list has no delete or overwrite path. The evidence store's Box calls are a folder list, a folder create and a file upload; an upload to a name that exists stops with no overwrite. Only the breach check (`pagelog breach-check`) sends a Box delete and an overwrite, on purpose, to test the allow list.
 - Anyone can re-check a verdict at `/verify` for free. One edited byte in a copy gives MISMATCH. Receipt: [TAKE: receipt link]
 
 ## Connector rights
@@ -69,7 +69,7 @@ Each new watched repository needs its `/tags` path on the allow list. Until then
 
 ## Keys and logins
 
-The key and login scan reports counts and pattern names only, never a matched value. It runs once in each check that includes a page watch, and every receipt of that check holds its counts. The key scan on each check found no key pattern. Files with login-file names exist in the Sprite's base image; each receipt counts them by name, for example `login:bashrc`. Receipt: [TAKE: receipt link]
+The key and login scan reports counts and pattern names only, never a matched value. It runs once in each check that includes a page watch, and every page receipt of that check holds its counts. The key scan on each check found no key pattern. Files with login-file names exist in the Sprite's base image; each page receipt counts them by name, for example `login:bashrc`. Receipt: [TAKE: receipt link]
 
 ## Failures and their controls
 
@@ -182,7 +182,8 @@ The key and login scan reports counts and pattern names only, never a matched va
 | A takeover base is never judged and never pinned. | test: tests/release/test_repository_rule.py::test_a_takeover_base_is_not_judged_and_not_pinned |
 | The alert carries the hash prefix and the Re-check link, even with long text. | test: tests/alert/test_alert.py::test_long_free_text_never_cuts_hash_or_recheck |
 | A saved copy is written to Box and checked before the Sprite cache gets it. | file: pagelog/core/store.py |
-| Pagelog's Box calls are a folder list, a folder create and a file upload; a name that exists stops with no overwrite. | file: pagelog/core/store.py |
+| The evidence store's Box calls are a folder list, a folder create and a file upload; an upload to a name that exists stops with no overwrite. | file: pagelog/core/store.py |
+| Only the breach check (`pagelog breach-check`) sends a Box delete and an overwrite, on purpose, to test the allow list. | test: tests/scan/test_breach.py::test_both_box_calls_get_403_with_their_layers_and_the_copy_is_unchanged |
 | A re-check never calls the model. | test: tests/verify/test_recheck.py::test_never_calls_the_model |
 | The key and login scan never prints a matched value. | test: tests/scan/test_scan.py::test_no_value_leaks |
 | The Sprite holds no key. | [TAKE: receipt link] |
@@ -195,7 +196,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 | A re-check after one edited byte gives MISMATCH. | test: tests/verify/test_recheck.py::test_mismatch_after_one_edited_byte |
 | `/verify` passes on a real loop receipt with no paid call. | test: tests/service/test_service_pages.py::test_verify_pass_on_a_real_loop_receipt_with_no_paid_call |
 | A live receipt re-checks PASS at `/verify`. | [TAKE: receipt link] |
-| The key scan runs once per check and its counts go into every receipt of that check. | test: tests/watch/test_scan_call.py::test_scan_call_once_per_run_and_counts_in_every_receipt |
+| The key scan runs once per check and its counts go into every page receipt of that check. | test: tests/watch/test_scan_call.py::test_scan_call_once_per_run_and_counts_in_every_receipt |
 | A check of npm watches only runs no key scan. | test: tests/watch/test_scan_call.py::test_no_scan_when_every_selected_watch_is_npm |
 | The scan counts each login-file name it finds. | test: tests/scan/test_scan.py::test_login_presence |
 | The key scan on each check found no key pattern, and files with login-file names exist in the Sprite's base image. | [TAKE: receipt] |
