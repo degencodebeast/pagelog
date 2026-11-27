@@ -569,7 +569,8 @@ def good_version(doc: dict[str, Any], bad: str, tags: list[str],
 
 NO_CLEAN = "no clean earlier version to compare"
 NO_CLEAN_JUDGED = ("no clean judged version to compare with; the watch stays UNKNOWN until a "
-                   "clean version can be compared")
+                   "clean version can be compared. If you checked a version yourself (its tag and release "
+                   "notes): pagelog watch approve <watch> <version>")
 
 
 def outcome(doc: dict[str, Any], tags: list[str],
