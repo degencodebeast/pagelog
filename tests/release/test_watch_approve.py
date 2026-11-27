@@ -358,3 +358,14 @@ def test_the_lock_is_not_held_while_the_rules_run(monkeypatch):
     approve.approve("w", "1.0.0")
     approve.accept_repo("w", "real/pkg")
     assert held == [False, False]
+
+
+def test_a_version_judged_earlier_and_flagged_by_this_check_leaves_judged():
+    """Q-13g-14 D1: the tag of 1.0.0 was deleted, so this check flags it; a flag wins over the
+    earlier approve, and over the stored list."""
+    _two_version_state()
+    approve.approve("w", "1.0.0")
+    assert _state()["judged"] == ["1.0.0"]
+    flow._mark_seen("w", "1.0.1", ["no_matching_tag"], ["1.0.0", "1.0.1"], ["1.0.0"], ["1.0.0", "1.0.1"])
+    got = _state()
+    assert got["judged"] == ["1.0.1"] and got["flagged"] == ["1.0.0"]

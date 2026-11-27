@@ -63,6 +63,7 @@ def _mark_seen(watch: str, version: str, fired: list[str], versions: list[str],
             kept = stored.get("accepted_repository")
             if isinstance(kept, str) and kept.strip():
                 state["accepted_repository"] = kept
+        state["judged"] = [x for x in state["judged"] if x not in flagged]   # Q-13g-14 D1: a flag wins
         tmp.write_text(json.dumps(state))
         tmp.replace(p)
 
