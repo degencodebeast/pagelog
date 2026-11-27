@@ -8,6 +8,7 @@ before the receipt is written, and this module writes the card's `message_id`, `
 from __future__ import annotations
 
 import json
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -45,13 +46,14 @@ def _mark_seen(watch: str, version: str, fired: list[str], versions: list[str],
                flagged: list[str], judged: list[str], accepted: Any = None) -> None:
     p = _seen_path(watch)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
+    tmp = p.with_name(f".{p.name}.{uuid.uuid4().hex}.tmp")   # one temp name per write (Q-13g-10)
     state = {"target": version, "rules": fired, "versions": versions, "flagged": flagged,
              "judged": judged}
     if accepted is not None:   # only kept: `pagelog watch accept-repo` (13g) is what sets it
         state["accepted_repository"] = accepted
-    tmp.write_text(json.dumps(state))
-    tmp.replace(p)
+    with ledger._locked():   # the lock of `approve`: a read-modify-write there is not lost (Q-13g-10)
+        tmp.write_text(json.dumps(state))
+        tmp.replace(p)
 
 
 def _cost(items: list[dict[str, Any]]) -> dict[str, Any]:
