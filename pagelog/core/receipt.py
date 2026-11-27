@@ -9,8 +9,9 @@ VERSION = 3
 KINDS = ("page", "package", "unknown", "breach", "approve")
 NO_COPY_KINDS = ("unknown", "breach", "approve")
 VERDICTS = ("ALERT", "REVIEW", "IGNORED", "NO CHANGE", "UNKNOWN", "FIRST COPY")
-# Fields that have no value when there is no copy (spec 5.1). The alert's `prefix` is
-# also null; its message id and date stay, because an UNKNOWN alert is still sent (Q-05a-1).
+# Fields that have no value when there is no copy (spec 5.1). `alert` is null for breach and
+# approve. An `unknown` receipt keeps the alert's message id and date, with prefix and
+# prefix_of null, because an UNKNOWN alert is still sent (TC50).
 COPY_FIELDS = ("copy_filename", "hashes", "box_path", "box_file_id", "file_bytes",
                "previous", "diff", "score")
 
@@ -63,7 +64,10 @@ def validate(r: Receipt) -> None:
         raise ValueError(f"verdict {r['verdict']!r} not in {VERDICTS}")
     if r["kind"] in NO_COPY_KINDS:
         filled = [k for k in COPY_FIELDS if r.get(k) is not None]
-        if r.get("alert") and r["alert"].get("prefix") is not None:
+        alert = r.get("alert")
+        if alert and r["kind"] != "unknown":
+            filled.append("alert")
+        elif alert and (alert.get("prefix") is not None or alert.get("prefix_of") is not None):
             filled.append("alert.prefix")
         if filled:
             raise ValueError(f"{r['kind']} receipt has no copy; these fields must be null: {filled}")

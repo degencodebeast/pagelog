@@ -38,14 +38,22 @@ def test_no_copy_kinds_need_null_copy_fields(kind):
             receipt.validate(receipt.new(kind, "w", **{field: value}))
 
 
-def test_unknown_alert_has_message_id_but_no_prefix():
-    ok = receipt.new("unknown", "w", alert={"message_id": 5, "date": 1, "prefix": None,
-                                            "prefix_of": "file_sha256"})
-    receipt.validate(ok)
-    bad = receipt.new("unknown", "w", alert={"message_id": 5, "date": 1, "prefix": "a" * 16,
-                                             "prefix_of": "file_sha256"})
-    with pytest.raises(ValueError):
-        receipt.validate(bad)
+def test_unknown_alert_keeps_message_id_and_date_with_null_prefix():
+    alert = {"message_id": 5, "date": 1795000000, "prefix": None, "prefix_of": None}
+    r = receipt.new("unknown", "w", alert=alert)
+    receipt.validate(r)
+    assert receipt.load(receipt.to_bytes(r))["alert"] == alert
+    for bad in ({"prefix": "a" * 16, "prefix_of": "file_sha256"}, {"prefix_of": "file_sha256"}):
+        with pytest.raises(ValueError):
+            receipt.validate(receipt.new("unknown", "w", alert={**alert, **bad}))
+
+
+@pytest.mark.parametrize("kind", ["breach", "approve"])
+def test_breach_and_approve_keep_alert_null(kind):
+    assert receipt.new(kind, "w")["alert"] is None
+    with pytest.raises(ValueError, match="alert"):
+        receipt.validate(receipt.new(kind, "w", alert={"message_id": 1, "date": 1,
+                                                       "prefix": None, "prefix_of": None}))
 
 
 def test_alert_prefix_must_name_file_hash():
