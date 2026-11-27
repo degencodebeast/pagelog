@@ -713,7 +713,7 @@
    "dependencies": {
     "follow-redirects": "^1.15.11",
     "form-data": "^4.0.5",
-    "plain-crypto-js": "^4.2.1",
+    "plain-crypto-js": "4.2.1",
     "proxy-from-env": "^2.1.0"
    },
    "name": "axios",

@@ -7,7 +7,8 @@
   is gone from the registry, so its entry is staged from the incident sources: the axios
   post-mortem (axios#10636) says 1.14.1 added `plain-crypto-js@4.2.1`; the StepSecurity
   write-up says no tag or commit matches 1.14.1 and that it had no trusted publisher and no
-  `gitHead`. The sources name version 4.2.1, not the range string; `^4.2.1` is our choice.
+  `gitHead`. The staged dependency entry is exactly `"plain-crypto-js": "4.2.1"`, as the
+  sources show it; no range string is staged.
   `dist-tags.latest` is set to 1.14.1, as at the time of the incident.
 - `axios_tags.synthetic.json`: synthetic, labelled tag list (v1.14.0 exists, v1.14.1 does not).
 - `testpkg_record.synthetic.json`: synthetic, labelled record of the Pagelog test package

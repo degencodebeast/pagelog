@@ -11,8 +11,9 @@ from typing import Any
 from pagelog.core import direct
 from pagelog.core import interfaces as I
 from pagelog.core.interfaces import Unknown
+from pagelog.watch.fetching import FINAL, run_cost
 
-APIFY_USD = 0.002          # spec 6: a web-fetch run is priced at USD 0.002 until the build confirms
+APIFY_USD = 0.002          # the hold for one web-fetch run; the real cost is read after the run
 MAX_CHARGE_USD = 0.05
 OSV_HOST = "api.osv.dev"
 OSV_MAX_BYTES = 200_000
@@ -33,9 +34,16 @@ def _json(body: bytes, what: str) -> Any:
         raise Unknown(f"{what}: reply is not JSON (no retry)") from e
 
 
-def apify(url: str, fmt: str) -> dict[str, Any]:
+def billed(cost: dict[str, Any]) -> float:
+    """The real cost of a run, or the hold when the cost is missing or bad (spec 5.1)."""
+    return APIFY_USD if cost.get("usd") is None else cost["usd"]
+
+
+def apify(url: str, fmt: str, cost: dict[str, Any] | None = None) -> dict[str, Any]:
     """One Apify web-fetch run. `fmt` is "raw" (npm records, byte-identical) or "markdown".
-    Returns {"body", "run_id", "dataset_id"}."""
+    Returns {"body", "run_id", "dataset_id"}. When the run is final, `cost["usd"]` gets its real
+    cost from the charged events (None when an event or count is not valid)."""
+    cost = {} if cost is None else cost
     base = I.gateway_urls()["apify"]
     run = _json(I.gateway_call(
         "POST", f"{base}/v2/actors/apify~web-fetch/runs?waitForFinish=150"
@@ -45,6 +53,9 @@ def apify(url: str, fmt: str) -> dict[str, Any]:
     try:
         data = run["data"]
         run_id, dataset = data.get("id"), data.get("defaultDatasetId")
+        if data.get("status") in FINAL:  # no event counts at all is a missing cost, not 0
+            counts = data.get("chargedEventCounts")
+            cost["usd"] = run_cost(data) if isinstance(counts, dict) and counts else None
         if data.get("status") != "SUCCEEDED":
             raise Unknown(f"Apify run status {data.get('status')} (no retry)")
         items = _json(I.gateway_call("GET", f"{base}/v2/datasets/{dataset}/items").body,
