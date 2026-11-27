@@ -140,7 +140,7 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
 
     def mark() -> None:
         if may_mark:
-            judged = rules.judged_now(doc, last)   # Q-13f-11: what this check compared and judged
+            judged = rules.judged_now(doc, last, tags or [])   # Q-13f-11: what this check compared and judged
             _mark_seen(watch.slug, target, rules.state_rules(doc, tags or [], flagged, judged),
                        rules.releases(doc), flagged, judged)
     evidence = [e for f in flags for e in f["evidence"]] + rules.notes(doc, tags)

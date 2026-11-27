@@ -196,14 +196,18 @@ def _pool(last: dict[str, Any]) -> list[str]:
     return last["judged"] if "judged" in last else last.get("versions") or []
 
 
-def judged_now(doc: dict[str, Any], last: dict[str, Any] | None) -> list[str]:
+def judged_now(doc: dict[str, Any], last: dict[str, Any] | None,
+               tags: list[str] | None = None) -> list[str]:
     """The `judged` list a check writes: the earlier ones, this target and the versions this
-    check walked as new."""
+    check walked as new. With no state, the base joins only when it is pinnable (Q-13f-12):
+    `repository_changed` did not fire and the base has a matching tag."""
     last = _state(last)
     got = set((last or {}).get("judged") or []) | set(new_versions(doc, last))
     v = target(doc)
-    if v and not isinstance((last or {}).get("versions"), list):
-        got.add(previous(doc, v) or v)   # no state: the base the target was compared with
+    b = previous(doc, v) if v and not isinstance((last or {}).get("versions"), list) else None
+    if b and tag_matches(doc.get("name") if isinstance(doc.get("name"), str) else "", b, tags or []) \
+            and not [f for f in flags_for(doc, v, tags or []) if f["rule"] == "repository_changed"]:
+        got.add(b)
     return sorted(got | ({v} if v else set()), key=lambda x: semver_key(x) or (0,))
 
 
@@ -470,10 +474,6 @@ def outcome(doc: dict[str, Any], tags: list[str],
     bad = max(full, key=semver_key) if full else None
     before = set((last or {}).get("flagged") or [])
     v = target(doc)
-    if v and not isinstance((last or {}).get("versions"), list) and previous(doc, v):
-        p = previous(doc, v)   # no state: the base is judged too, on its own flags
-        if [f for f in flags_for(doc, p, tags) if f["rule"] not in ("version_removed",) + DROP_ALONE]:
-            suspects.append(p)
     flagged = sorted(before | set(suspects), key=lambda x: semver_key(x) or (0,))
     seen = bool(last) and not new_versions(doc, last) and not gone \
         and last.get("target") == target(doc) and last.get("rules") == fired

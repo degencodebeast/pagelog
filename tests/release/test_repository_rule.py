@@ -478,9 +478,9 @@ def test_c1_then_c2_or_c3_is_unknown_with_no_read_from_an_unjudged_repository(wo
     assert "repository differs between 1.0.2 and 1.0.3; Pagelog has not judged either one" in r1["package"]["evidence"]
     o = rules.outcome(world.record, world.tags)
     _state({"target": "1.0.3", "rules": o["fired"], "versions": rules.releases(world.record),
-            "flagged": o["flagged"], "judged": rules.judged_now(world.record, None)})
+            "flagged": o["flagged"], "judged": rules.judged_now(world.record, None, world.tags)})
     state = _saved(world)
-    assert state["judged"] == ["1.0.2", "1.0.3"] and state["flagged"] == ["1.0.2", "1.0.3"]
+    assert state["judged"] == ["1.0.3"] and state["flagged"] == ["1.0.3"]   # the base 1.0.2 is not pinnable
     world.calls.clear()
     world.record = _series_doc(C1 + [("1.0.4", B)], dep)
     monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T10:40:00Z")
@@ -561,3 +561,16 @@ def test_unknown_still_runs_the_rules_that_need_no_reference():
     assert o["verdict"] == "UNKNOWN" and o["stopped"].startswith(rules.NO_CLEAN_JUDGED)
     assert o["fired"] == ["no_matching_tag", "trusted_publisher_dropped"]
     assert "found: no tag 1.0.4" in o["stopped"] and "1.0.3 had a trusted publisher" in o["stopped"]
+
+
+def test_a_base_with_no_tag_is_not_judged_and_the_next_release_gives_unknown():
+    """Q-13f-12 (c): on a first check the base joins `judged` only if it is pinnable."""
+    doc = _series_doc([("1.0.0", A), ("1.0.1", A)])
+    tags_without_base = ["v1.0.1"]
+    assert rules.judged_now(doc, None, tags_without_base) == ["1.0.1"]
+    assert rules.judged_now(doc, None, ["v1.0.0", "v1.0.1"]) == ["1.0.0", "1.0.1"]
+    assert rules.judged_now(_series_doc(C1), None, [f"v1.0.{i}" for i in range(4)]) == ["1.0.3"]
+    state = {"target": "1.0.1", "versions": ["1.0.0", "1.0.1"], "flagged": ["1.0.1"], "judged": ["1.0.1"]}
+    nxt = _series_doc([("1.0.0", A), ("1.0.1", A), ("1.0.2", A)])
+    out = rules.outcome(nxt, ["v1.0.1", "v1.0.2"], state)
+    assert out["verdict"] == "UNKNOWN" and out["stopped"].startswith(rules.NO_CLEAN_JUDGED)
