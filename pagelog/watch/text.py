@@ -87,6 +87,21 @@ _COUNTER = re.compile(rf"{_NUM}\s*(?:views?|stars?|downloads?)\b", re.I)
 _NUMBER_TOKEN = re.compile(rf"\b(?:{_NUM}|(?:{_WORD})(?=[\s-]+{_UNIT_WORDS}\b))", re.I)
 
 
+# Q-07-5: a count followed by a period. It forces ALERT only with a plan name or a price on the
+# same line. Otherwise it does not force; it is not exempt either, so the scorer sees it (Q-07e-6).
+_COUNT_PERIOD = re.compile(
+    rf"{_NUM}\s*(?:[A-Za-z\u2019'-]+(?:\s+|(?=/))){{0,3}}"
+    r"(?:/\s*(?:mo|month|day)|per\s+(?:month|day|mo)|a\s+(?:month|day)|(?:/\s*)?(?:daily|monthly))\b", re.I)
+_PLAN_OR_PRICE = re.compile(
+    r"[$€£¥]|\b(?:usd|eur|gbp)\b"
+    r"|\b(?:free|pro|scale|enterprise|starter|team|business|developer|basic|premium|plans?)\b", re.I)
+
+
+def _period_counter(line: str) -> bool:
+    return (bool(_COUNT_PERIOD.search(line)) and not _PLAN_OR_PRICE.search(line)
+            and not _NUMBER_TOKEN.search(_COUNT_PERIOD.sub("", line)))
+
+
 def _is_counter_line(line: str) -> bool:
     return bool(_COUNTER.search(line)) and not _NUMBER_TOKEN.search(_COUNTER.sub("", line))
 
@@ -100,7 +115,10 @@ def _unit_lines(lines: list[str]) -> Counter[tuple[str, tuple[float, ...]]]:
     "\u00a9" lines and counters followed by "views", "stars" or "downloads" are ignored."""
     found: Counter[tuple[str, tuple[float, ...]]] = Counter()
     for line in lines:
-        if "\u00a9" in line or not (_UNIT_LINE.search(line) or _DATE_LINE.search(line)):
+        if "\u00a9" in line or _period_counter(line):
+            continue
+        if not (_UNIT_LINE.search(line) or _DATE_LINE.search(line)
+                or (_COUNT_PERIOD.search(line) and _PLAN_OR_PRICE.search(line))):
             continue
         line = _COUNTER.sub("", line)
         nums = tuple(float(_WORDS[t.lower()]) if t.lower() in _WORDS else float(t.replace(",", ""))

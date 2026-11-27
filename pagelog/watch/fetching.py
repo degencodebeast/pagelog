@@ -8,7 +8,7 @@ from pagelog.core.interfaces import Refused, Unknown, WatchConfig
 
 HOLD_USD = 0.002          # spec: a page fetch is priced at USD 0.002 until the build confirms
 MAX_CHARGE_USD = 0.05     # `maxTotalChargeUsd`
-MIN_BODY_CHARS = 1        # non-space characters; a shorter body is UNKNOWN (builder may raise it)
+MIN_BODY_CHARS = 200      # non-space characters; a shorter body is UNKNOWN (Q-07-3 d)
 FINAL = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED-OUT")
 
 
@@ -60,8 +60,8 @@ def fetch(watch: WatchConfig) -> dict[str, Any]:
             out["reason"] = f"fetch status missing ({status!r})"
         elif not 200 <= status < 300:
             out["reason"] = f"fetch status {status}, body {len(body.strip())} chars"
-        elif len(body.strip()) < MIN_BODY_CHARS:
-            out["reason"] = f"fetch status {status} with a body of {len(body.strip())} chars"
+        elif len("".join(body.split())) < MIN_BODY_CHARS:
+            out["reason"] = f"page too short: {len(''.join(body.split()))} chars"
         else:
             out.update(ok=True, body=body)
     except Refused as e:

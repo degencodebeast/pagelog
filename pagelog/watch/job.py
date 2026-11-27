@@ -104,36 +104,44 @@ def _refusal(r: Refusal) -> dict[str, Any]:
 
 
 _key_scan: dict[str, Any] | None = None  # this run's scan: counts and pattern names only
-_sent: set[str] = set()  # watches that got an alert in this run: no second alert (G32)
 
 
-def _tell(rcpt: Receipt) -> dict[str, Any] | None:
+class _Run:
+    """State of one `check()` call. `sent` holds the watches that got an alert in this run: no
+    second alert (G32, TC56). It is per call, so two checks in one process never block each other."""
+
+    def __init__(self) -> None:
+        self.sent: set[str] = set()
+
+
+def _tell(rcpt: Receipt, run: _Run) -> dict[str, Any] | None:
     """ALERT and UNKNOWN go out at once through `alert.send`, which writes its own ledger line
     when it cannot send. Not built or refused: no alert on the receipt, never a crash."""
     try:
         sent = interfaces.alert_send(rcpt)
     except (NotImplementedError, Refused, Unknown):
         return None
-    _sent.add(rcpt["watch"])
+    run.sent.add(rcpt["watch"])
     return {"message_id": sent.get("message_id"), "date": sent.get("date"),
             "prefix": sent.get("prefix"), "prefix_of": sent.get("prefix_of")}
 
 
-def _sent_since(day: str, mark: int | None, slug: str) -> bool:
+def _sent_since(day: str, mark: int | None, slug: str) -> bool | None:
     """True when an alert or a fix card for `slug` went out after ledger line `mark` (G32).
     The alert module writes one `alert` or `fix_card` line per send, with `receipt_id`
     `<watch>/<stamp>`. Only lines after `mark` count: an earlier run's alert hides nothing.
     If the Lagos day changed during the dispatch, the whole new day counts too. When the ledger
-    cannot be read (no mark, or a damaged line), say True: the safe side is no second alert."""
+    cannot be read (no mark, or a damaged line), say None: the caller sends the UNKNOWN alert
+    with the line "may repeat an earlier alert" (Q-07d-2 B)."""
     if mark is None:
-        return True
+        return None
     try:
         lines = ledger.read(day)[mark:]
         now_day = clock.lagos_day()
         if now_day != day:
             lines += ledger.read(now_day)
     except Exception:
-        return True
+        return None
     return any(e.get("event") in ("alert", "fix_card")
                and str(e.get("receipt_id", "")).startswith(slug + "/") for e in lines)
 
@@ -149,10 +157,10 @@ def _scan_once() -> dict[str, Any] | None:
         return None
 
 
-def _finish(rcpt: Receipt) -> Receipt:
+def _finish(rcpt: Receipt, run: _Run) -> Receipt:
     rcpt["key_scan"] = _key_scan
     if rcpt["verdict"] in ("ALERT", "UNKNOWN"):
-        rcpt["alert"] = _tell(rcpt)
+        rcpt["alert"] = _tell(rcpt, run)
     try:
         receipt.write(rcpt)
     except Exception as e:  # the alert may be out already; never send another
@@ -167,13 +175,13 @@ def _cost(items: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _unknown(w: WatchConfig, reason: str, common: dict[str, Any], items: list[dict[str, Any]],
-             refusals: list[dict[str, Any]]) -> Receipt:
+             refusals: list[dict[str, Any]], run: _Run) -> Receipt:
     r = receipt.new("unknown", w.slug, verdict="UNKNOWN", rule=reason, cost=_cost(items),
                     refusals=refusals, **common)
-    return _finish(r)
+    return _finish(r, run)
 
 
-def _check_one(w: WatchConfig, replay: str | None) -> Receipt:
+def _check_one(w: WatchConfig, replay: str | None, run: _Run) -> Receipt:
     stamp, now = clock.stamp(), clock.now()
     if replay:
         res = {"ok": True, "replay": True, "body": Path(replay).read_text(), "status": None,
@@ -189,23 +197,24 @@ def _check_one(w: WatchConfig, replay: str | None) -> Receipt:
               "replay": bool(replay), "fetch": {"status": res["status"], "loaded_url": res["loaded_url"]},
               "apify_run": res["run_id"], "apify_dataset": res["dataset_id"]}
     if not res["ok"]:
-        return _unknown(w, res["reason"], common, items, refusals)
+        return _unknown(w, res["reason"], common, items, refusals, run)
     body_sha = hashlib.sha256(res["body"].encode()).hexdigest()
     lost = False
     try:
         prev = _previous(w.slug)
     except (ValueError, OSError, KeyError):  # pointer or cached copy damaged or missing
         prev, lost = None, True
-        ledger.append({"event": "baseline_lost", "watch": w.slug,
-                       "what": "previous copy missing from the cache; new baseline"})
+        if not replay:  # a replay takes no baseline: no lost line, no alert
+            ledger.append({"event": "baseline_lost", "watch": w.slug,
+                           "what": "previous copy missing from the cache; new baseline"})
     try:
         saved = store.save_copy(w.slug, stamp, "page",
                                 _copy_bytes(w, common["fetched_utc"], res, body_sha))
     except Refused as e:
         return _unknown(w, f"copy not saved: refused at {e.refusal.layer}", common, items,
-                        refusals + [_refusal(e.refusal)])
+                        refusals + [_refusal(e.refusal)], run)
     except Unknown as e:  # includes NotVerified (Box SHA-1 differs)
-        return _unknown(w, f"copy not saved: {e}", common, items, refusals)
+        return _unknown(w, f"copy not saved: {e}", common, items, refusals, run)
 
     diff = sc = None
     if prev is None:
@@ -245,7 +254,9 @@ def _check_one(w: WatchConfig, replay: str | None) -> Receipt:
         copy_filename=saved.name, hashes=receipt.hash_block(saved, body_sha),
         box_path=saved.box_path, box_file_id=saved.box_file_id,
         file_bytes=len(_copy_bytes(w, common["fetched_utc"], res, body_sha)), **common)
-    return _finish(r)
+    if lost and not replay:  # the receipt stays FIRST COPY; the alert says what was lost (Q-07-4 B)
+        r["alert"] = _tell({**r, "verdict": "UNKNOWN", "rule": "baseline lost, new baseline taken"}, run)
+    return _finish(r, run)
 
 
 def check(watch_id: str | None = None, replay: str | None = None) -> list[Receipt]:
@@ -257,8 +268,8 @@ def check(watch_id: str | None = None, replay: str | None = None) -> list[Receip
     global _key_scan
     _key_scan = _scan_once() if any(w.kind != "npm" for w in watches) else None  # npm: no page scan
     out: list[Receipt] = []
+    run = _Run()
     for w in watches:
-        _sent.discard(w.slug)
         day = clock.lagos_day()
         mark: int | None = None
         try:
@@ -269,20 +280,27 @@ def check(watch_id: str | None = None, replay: str | None = None) -> list[Receip
                     pass
                 out.append(interfaces.release_dispatch(w, replay=replay))
             else:
-                out.append(_check_one(w, replay))
+                out.append(_check_one(w, replay, run))
         except BudgetExhausted as e:
             ledger.append({"event": "check_skipped", "watch": w.slug, "what": str(e)})
             break
         except Exception as e:  # one watch's bug must not stop the others
-            if w.slug in _sent or (w.kind == "npm" and _sent_since(day, mark, w.slug)):
-                # an alert is out: no second one
+            seen = _sent_since(day, mark, w.slug) if w.kind == "npm" and w.slug not in run.sent \
+                else w.slug in run.sent
+            if seen:  # an alert is out: no second one
                 ledger.append({"event": "check_failed", "watch": w.slug, "what": type(e).__name__})
                 continue
+            reason = f"check failed: {type(e).__name__}: {e}"
+            if seen is None:  # the ledger cannot say: send, and say the alert may repeat
+                reason += "; may repeat an earlier alert"
             try:
-                out.append(_unknown(w, f"check failed: {type(e).__name__}: {e}",
+                out.append(_unknown(w, reason,
                                     {"stamp": clock.stamp(), "page": w.url, "replay": bool(replay),
                                      "fetched_utc": clock.now().isoformat(timespec="seconds")},
-                                    [], []))
+                                    [], [], run))
+                failed = seen is None
             except Exception:
+                failed = True
+            if failed:
                 ledger.append({"event": "check_failed", "watch": w.slug, "what": type(e).__name__})
     return out
