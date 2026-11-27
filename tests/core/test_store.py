@@ -162,3 +162,16 @@ def test_odd_folder_reply_is_unknown(monkeypatch, env):
     with pytest.raises(Unknown):
         store.save_copy("w", "20261127T120000Z", "page", b"x")
     gateway.reset()
+
+
+@pytest.mark.parametrize("stamp", ["../../../escaped", "x/../../y", "20261127T120000Z/x"])
+def test_bad_stamp_never_reaches_box(env, stamp):
+    with pytest.raises(ValueError):
+        store.save_copy("w", stamp, "page", b"x")
+    with pytest.raises(ValueError):
+        store.save_receipt("w", stamp, b"{}")
+    with pytest.raises(ValueError):
+        receipt.write(receipt.new("unknown", "w", stamp=stamp, verdict="UNKNOWN"))
+    assert store.BOX.files == {} and not (env / "cache").exists()
+    from pagelog.core import ledger
+    assert all(e["event"] != "receipt" for e in ledger.read("2026-11-27"))

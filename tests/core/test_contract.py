@@ -7,6 +7,8 @@ from pagelog.core import interfaces
 
 
 def _fits(declared: inspect.Signature, actual: inspect.Signature) -> str | None:
+    if declared.return_annotation != actual.return_annotation:
+        return f"return type differs: {declared.return_annotation} vs {actual.return_annotation}"
     d, a = list(declared.parameters.values()), list(actual.parameters.values())
     if len(a) < len(d):
         return "fewer parameters than declared"
@@ -14,6 +16,8 @@ def _fits(declared: inspect.Signature, actual: inspect.Signature) -> str | None:
         if (x.name, x.kind, x.default is inspect.Parameter.empty) != \
            (y.name, y.kind, y.default is inspect.Parameter.empty):
             return f"parameter {x.name!r} differs"
+        if x.annotation != y.annotation:
+            return f"annotation of {x.name!r} differs: {x.annotation} vs {y.annotation}"
         if x.default is not inspect.Parameter.empty and x.default != y.default:
             return f"default of {x.name!r} differs"
     for y in a[len(d):]:
@@ -28,7 +32,8 @@ def test_implementation_matches_declared_signature(name):
     impl = interfaces.resolve(module, fn)
     if impl is None:
         pytest.skip(f"{module}.{fn} is built by a later ticket")
-    assert _fits(inspect.signature(stub), inspect.signature(impl)) is None
+    assert _fits(inspect.signature(stub, eval_str=True),
+                 inspect.signature(impl, eval_str=True)) is None
 
 
 def test_unbuilt_function_raises_not_implemented():
@@ -67,3 +72,17 @@ def test_new_declarations():
         assert n in interfaces.DECLARED
     assert interfaces.store_slug("@u/p") == "u-p"
     assert interfaces.rules_version()
+
+
+def test_fits_compares_types():
+    stub = interfaces.DECLARED["ledger_reserve"][2]
+
+    def right(amount_usd: float, what: str) -> interfaces.Reservation: ...
+    def wrong_param(amount_usd: str, what: str) -> interfaces.Reservation: ...
+    def wrong_return(amount_usd: float, what: str) -> None: ...
+
+    sig = lambda f: inspect.signature(f, eval_str=True)  # noqa: E731
+    declared = sig(stub)
+    assert _fits(declared, sig(right)) is None
+    assert "annotation" in _fits(declared, sig(wrong_param))
+    assert "return" in _fits(declared, sig(wrong_return))

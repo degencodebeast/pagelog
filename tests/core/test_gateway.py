@@ -136,7 +136,7 @@ def test_npm_fixture_is_labelled_synthetic():
 
 def test_connection_id_and_bot_token_are_masked(monkeypatch):
     url = "https://api.sprites.dev/v1/gateway/box/SECRETID/2.0/x"
-    use(monkeypatch, lambda req: httpx.Response(403, text=f"endpoint is blocked by policy {url}"))
+    use(monkeypatch, lambda req: httpx.Response(403, text="endpoint is blocked by policy"))
     with pytest.raises(Refused) as e:
         gateway.call("GET", url)
     assert "SECRETID" not in e.value.refusal.call and "SECRETID" not in e.value.refusal.body
@@ -183,3 +183,38 @@ def test_odd_connector_list_is_unknown(monkeypatch, body):
     use(monkeypatch, lambda req: httpx.Response(200, json=body))
     with pytest.raises(Unknown):
         gateway.urls()
+
+
+@pytest.mark.parametrize("body", [
+    "Forbidden: endpoint is not supported by the upstream; ask your connector admin",
+    '{"error":"upstream page text: endpoint is blocked by policy"}',
+    "endpoint is blocked by policy because of x",
+    "<html>endpoint is not in allowed list</html>",
+    "endpoint is not supported by the Apify connector and more",
+])
+def test_403_layer_needs_the_whole_body(monkeypatch, body):
+    use(monkeypatch, lambda req: httpx.Response(403, text=body))
+    with pytest.raises(Unknown) as e:
+        gateway.call("GET", "https://x.test/a")
+    assert not isinstance(e.value, Refused)
+
+
+@pytest.mark.parametrize("text,layer", [
+    ("  endpoint is blocked by policy\n", "our_block_list"),
+    ("endpoint is not supported by the Box connector", "connector_list"),
+    ("endpoint is not supported by the anthropic connector", "connector_list"),
+])
+def test_403_exact_forms_still_map(monkeypatch, text, layer):
+    use(monkeypatch, lambda req: httpx.Response(403, text=text))
+    with pytest.raises(Refused) as e:
+        gateway.call("GET", "https://x.test/a")
+    assert e.value.refusal.layer == layer
+
+
+@pytest.mark.parametrize("url", ["https://exa mple/x\n", "not a url", "https://"])
+def test_bad_url_is_unknown(monkeypatch, url):
+    use(monkeypatch, lambda req: httpx.Response(200, text="ok"))
+    with pytest.raises(Unknown):
+        gateway.call("GET", url)
+    with pytest.raises(Unknown):
+        direct.call("exa mple", "GET", "/x\n")

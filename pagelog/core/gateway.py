@@ -23,14 +23,18 @@ def mask(text: str) -> str:
     return _BOT.sub("bot<token>", _CONN.sub(r"\1<id>", text))
 
 
+_CONNECTOR_FORM = re.compile(r"endpoint is not supported by the [\w.-]+ connector")
+
+
 def refusal_layer(text: str) -> Layer | None:
-    """Spec 5.2: the layer a 403 body names, or None when the body is not one of the three."""
-    t = text.lower()
-    if "endpoint is blocked by policy" in t:
+    """Spec 5.2: the layer of a 403 whose whole trimmed body is one of the three gateway forms.
+    Any other body (upstream text, JSON quoting a page) has no layer."""
+    t = text.strip().lower()
+    if t == "endpoint is blocked by policy":
         return "our_block_list"
-    if "endpoint is not in allowed list" in t:
+    if t == "endpoint is not in allowed list":
         return "our_allow_list"
-    if "endpoint is not supported by the" in t and "connector" in t:
+    if _CONNECTOR_FORM.fullmatch(t):
         return "connector_list"
     return None
 
@@ -41,7 +45,7 @@ def send(method: str, url: str, body: bytes | None, headers: Mapping[str, str] |
     try:
         with httpx.Client(transport=TRANSPORT, follow_redirects=False, timeout=timeout) as c:
             r = c.request(method, url, content=body, headers=dict(headers or {}))
-    except httpx.HTTPError as e:
+    except (httpx.HTTPError, httpx.InvalidURL, httpx.StreamError, ValueError) as e:
         raise Unknown(mask(f"{method} {url} -> {type(e).__name__} (no retry)")) from e
     return Response(r.status_code, r.content, dict(r.headers))
 

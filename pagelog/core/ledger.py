@@ -7,6 +7,7 @@ replaces it with the real cost; failed checks therefore count.
 import contextlib
 import fcntl
 import json
+import math
 import uuid
 from datetime import timedelta
 from typing import Any, Iterator
@@ -73,12 +74,20 @@ def _caps() -> tuple[float, float]:
         cfg: Config = config_load()
     except (NotImplementedError, FileNotFoundError):  # no config yet: defaults
         return DAY_CAP_USD, MONTH_CAP_USD
-    return cfg.day_cap_usd, cfg.month_cap_usd
+    day, month = cfg.day_cap_usd, cfg.month_cap_usd
+    valid = all(isinstance(c, (int, float)) and math.isfinite(c) and c >= 0 for c in (day, month))
+    if valid:
+        return day, month
+    today = clock.lagos_day()
+    if not any(e.get("event") == "invalid_cap" for e in read(today)):
+        append({"event": "invalid_cap", "what": "configured cap is not a finite number of 0 or more; "
+                                              "default caps used"})
+    return DAY_CAP_USD, MONTH_CAP_USD
 
 
 def _check_amount(amount: float) -> None:
-    if not amount >= 0:  # also rejects NaN
-        raise ValueError(f"amount must be 0 or more, got {amount}")
+    if not (math.isfinite(amount) and amount >= 0):
+        raise ValueError(f"amount must be a finite number, 0 or more, got {amount}")
 
 
 def reserve(amount_usd: float, what: str) -> Reservation:

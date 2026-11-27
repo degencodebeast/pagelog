@@ -111,3 +111,40 @@ def test_broken_config_is_not_hidden(monkeypatch):
     monkeypatch.setattr(interfaces, "config_load", broken)
     with pytest.raises(ValueError):
         ledger.reserve(0.01, "a")
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_amounts_are_refused(bad):
+    with pytest.raises(ValueError):
+        ledger.reserve(bad, "x")
+    with pytest.raises(ValueError):
+        ledger.settle(ledger.reserve(0.01, "ok"), bad)
+    for _ in range(11):  # the day cap still holds
+        try:
+            ledger.reserve(0.01, "n")
+        except BudgetExhausted:
+            return
+    pytest.fail("cap did not hold")
+
+
+@pytest.mark.parametrize("cap", [float("nan"), float("inf"), -1.0])
+def test_invalid_configured_cap_falls_back_to_default_and_is_logged_once(monkeypatch, cap):
+    from pagelog.core import interfaces
+    from pagelog.core.interfaces import Config
+    monkeypatch.setattr(interfaces, "config_load", lambda: Config(day_cap_usd=cap, month_cap_usd=cap))
+    for _ in range(10):
+        ledger.reserve(0.01, "a")
+    with pytest.raises(BudgetExhausted):
+        ledger.reserve(1000.0, "big")
+    with pytest.raises(BudgetExhausted):
+        ledger.reserve(0.01, "over default 0.10")
+    events = [e["event"] for e in ledger.read("2026-11-27")]
+    assert events.count("invalid_cap") == 1
+
+
+def test_valid_configured_cap_is_used(monkeypatch):
+    from pagelog.core import interfaces
+    from pagelog.core.interfaces import Config
+    monkeypatch.setattr(interfaces, "config_load", lambda: Config(day_cap_usd=0.25, month_cap_usd=3.0))
+    ledger.reserve(0.25, "a")
+    assert "invalid_cap" not in [e["event"] for e in ledger.read("2026-11-27")]

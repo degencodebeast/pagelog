@@ -4,7 +4,7 @@ import re
 from typing import Any
 
 from pagelog.core import clock, rules, store
-from pagelog.core.interfaces import Receipt, SavedCopy, SavedReceipt
+from pagelog.core.interfaces import Receipt, ReceiptKind, SavedCopy, SavedReceipt
 
 VERSION = 3
 KINDS = ("page", "package", "unknown", "breach", "approve")
@@ -32,7 +32,7 @@ def _defaults() -> Receipt:
     }
 
 
-def new(kind: str, watch: str, **fields: Any) -> Receipt:
+def new(kind: ReceiptKind, watch: str, **fields: Any) -> Receipt:
     stamp = fields.pop("stamp", None) or clock.stamp()
     r = _defaults()
     unknown = set(fields) - set(r)
