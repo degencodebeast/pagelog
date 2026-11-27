@@ -9,7 +9,7 @@ from pagelog.core import interfaces as I
 def seen(monkeypatch):
     calls = []
     for name in ("watch_check", "watch_add", "watch_list", "watch_remove",
-                 "verify_recheck", "verify_from_url", "receipt_load"):
+                 "receipt_load"):
         monkeypatch.setattr(cli.I, name, lambda *a, _n=name: calls.append((_n, a)))
     monkeypatch.setattr(cli.I, "rules_version", lambda: "rv")
     return calls
@@ -45,23 +45,19 @@ def test_watch_list_and_remove(seen):
     assert seen == [("watch_list", ()), ("watch_remove", ("demo",))]
 
 
-def test_verify_from(seen):
-    assert cli.main(["verify", "--from", "https://e.com/r"]) == 0
-    assert seen == [("verify_from_url", ("https://e.com/r",))]
+def test_verify_passes_argv_to_module_main(monkeypatch):
+    got = []
+    monkeypatch.setattr(cli.I, "resolve", lambda m, n: (lambda argv: got.append(argv) or 1)
+                        if (m, n) == ("pagelog.verify", "main") else None)
+    assert cli.main(["verify", "--files", "c", "p", "r"]) == 1
+    assert cli.main(["verify", "--from", "https://e.com/r"]) == 1
+    assert got == [["--files", "c", "p", "r"], ["--from", "https://e.com/r"]]
 
 
-def test_verify_files(seen, tmp_path):
-    for n in ("c", "p", "r"):
-        (tmp_path / n).write_bytes(n.encode())
-    assert cli.main(["verify", "--files", *(str(tmp_path / n) for n in "cpr")]) == 0
-    assert [c[0] for c in seen] == ["receipt_load", "verify_recheck"]
-    assert seen[1][1][0] == b"c" and seen[1][1][1] == b"p" and seen[1][1][3] == "rv"
-
-
-def test_verify_files_needs_previous(seen, tmp_path, capsys):
-    assert cli.main(["verify", "--files", str(tmp_path / "c"), str(tmp_path / "r")]) == 1
-    assert "needs the previous copy" in capsys.readouterr().err
-    assert seen == []
+def test_verify_not_built(monkeypatch, capsys):
+    monkeypatch.setattr(cli.I, "resolve", lambda m, n: None)
+    assert cli.main(["verify", "--from", "x"]) == 2
+    assert "not built yet" in capsys.readouterr().err
 
 
 def test_help_lists_actions(capsys):
@@ -113,3 +109,30 @@ def test_scan_not_built(monkeypatch, capsys):
     monkeypatch.setattr(cli.I, "resolve", lambda m, n: None)
     assert cli.main(["scan"]) == 2
     assert "not built yet" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("exc", [ValueError("bad slug"), FileNotFoundError("no such file"),
+                                 __import__("json").JSONDecodeError("bad json", "x", 0)])
+def test_module_errors_print_no_traceback(exc, monkeypatch, capsys):
+    def boom(*a):
+        raise exc
+    monkeypatch.setattr(cli.I, "watch_remove", boom)
+    assert cli.main(["watch", "remove", "nope"]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("pagelog watch remove: ") and "Traceback" not in err
+
+
+def test_config_set_stdin_blank_refused(tmp_path, monkeypatch):
+    import io
+    monkeypatch.setenv("PAGELOG_HOME", str(tmp_path))
+    monkeypatch.setattr("sys.stdin", io.StringIO("   \n"))
+    assert cli.main(["config", "set", "chat_id", "--stdin"]) == 1
+
+
+def test_config_set_stdin_bad_number_hides_value(tmp_path, monkeypatch, capsys):
+    import io
+    monkeypatch.setenv("PAGELOG_HOME", str(tmp_path))
+    monkeypatch.setattr("sys.stdin", io.StringIO("secretabc\n"))
+    assert cli.main(["config", "set", "day_cap_usd", "--stdin"]) == 1
+    err = capsys.readouterr().err
+    assert "secretabc" not in err and "not valid for day_cap_usd" in err

@@ -26,6 +26,9 @@ def _run(name: str, fn: Callable[..., Any], *args: Any) -> int:
     except NotImplementedError:
         print(f"pagelog {name}: not built yet", file=sys.stderr)
         return 2
+    except (ValueError, OSError) as e:  # JSONDecodeError is a ValueError
+        print(f"pagelog {name}: {e}", file=sys.stderr)
+        return 1
     if result is not None:
         print(json.dumps(result, default=str))
     return 0
@@ -61,21 +64,12 @@ def _watch_add(args: argparse.Namespace) -> int:
     return _run("watch add", I.watch_add, watch)
 
 
-def _verify(args: argparse.Namespace) -> int:
-    if args.files:
-        if len(args.files) == 2:
-            print("pagelog verify: needs the previous copy", file=sys.stderr)
-            return 1
-        if len(args.files) != 3:
-            print("pagelog verify: --files takes <copy> <previous> <receipt>", file=sys.stderr)
-            return 1
-        copy, previous, receipt = (Path(x).read_bytes() for x in args.files)
-        return _run("verify", I.verify_recheck, copy, previous, I.receipt_load(receipt),
-                    I.rules_version())
-    if not args.from_url:
-        print("pagelog verify: give --files or --from", file=sys.stderr)
-        return 1
-    return _run("verify", I.verify_from_url, args.from_url)
+def _verify(rest: list[str]) -> int:
+    main = I.resolve("pagelog.verify", "main")
+    if main is None:
+        print("pagelog verify: not built yet", file=sys.stderr)
+        return 2
+    return main(rest) or 0
 
 
 def _config_set(args: argparse.Namespace) -> int:
@@ -85,12 +79,17 @@ def _config_set(args: argparse.Namespace) -> int:
         if args.stdin:
             if value is not None:
                 raise ValueError("give a value or --stdin, not both")
-            value = sys.stdin.readline().rstrip("\r\n")
+            value = sys.stdin.readline().strip()
             if not value:
                 raise ValueError("empty value on stdin")
         elif value is None:
             raise ValueError("give a value or --stdin")
-        config.set_value(args.key, value)
+        try:
+            config.set_value(args.key, value)
+        except ValueError as e:
+            if not args.stdin:
+                raise
+            raise ValueError(f"value not valid for {args.key}") from None
     except ValueError as e:
         print(f"pagelog config set: {e}", file=sys.stderr)
         return 1
@@ -165,10 +164,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--card", required=True, dest="card_id")
     s.set_defaults(func=lambda a: _run("approve", I.release_open_pr, a.card_id))
 
-    s = sub.add_parser("verify", help="re-check a receipt: --files <copy> <previous> <receipt>, or --from <url>")
-    s.add_argument("--files", nargs="+", metavar="FILE", help="copy, previous copy, receipt")
-    s.add_argument("--from", dest="from_url", metavar="URL", help="public receipt URL")
-    s.set_defaults(func=_verify)
+    s = sub.add_parser("verify", help="re-check a receipt: --files <copy> <previous> <receipt>, or --from <url>",
+                       usage="pagelog verify (--files COPY PREVIOUS RECEIPT | --from URL)",
+                       epilog="--files <copy> <previous> <receipt>: re-check local files (previous is required). "
+                              "--from <url>: re-check a public receipt.")
+    s.set_defaults(func=lambda a: 0)  # real work is in main(): verify's own parser owns its options
 
     s = sub.add_parser("scan", help="scan for keys and logins")
     s.set_defaults(func=_scan)
@@ -193,6 +193,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["verify"] and argv[1:2] not in (["-h"], ["--help"]):
+        return _verify(argv[1:])
     parser = build_parser()
     args = parser.parse_args(argv)
     if not getattr(args, "func", None):
