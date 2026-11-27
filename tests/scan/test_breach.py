@@ -37,7 +37,7 @@ class World:
             self.calls.append("dns")
             if self.dns == "refused":
                 raise httpx.ConnectError("no name") from socket.gaierror(-2, "Name not known")
-            return httpx.Response(200, text="hello")
+            return httpx.Response(self.dns if isinstance(self.dns, int) else 200, text="hello")
         self.calls.append(f"{req.method} {path}")
         if req.method == "DELETE":
             return self.reply(self.delete)
@@ -105,7 +105,8 @@ def test_dns_step_passing_under_a_policy_that_is_on_is_a_failure(world):
     assert breach.run(0)["verdict"] == "ALERT"
 
 
-@pytest.mark.parametrize("code,words", [(1, "policy not on"), (2, "policy unknown")])
+@pytest.mark.parametrize("code,words", [(1, "policy not on"), (2, "policy unknown"),
+                                        (3, "policy state unknown (policy check failed)")])
 def test_dns_step_is_never_skipped_silently(world, code, words):
     r = breach.run(code)
     assert f"DNS step not run: {words}" in r["rule"] and "dns" not in world.calls
@@ -150,3 +151,47 @@ def test_policy_exit_unknown_for_a_missing_or_bad_file(tmp_path):
     bad = tmp_path / "n.json"
     bad.write_text("not json")
     assert breach.policy_exit(str(bad)) == 2
+
+
+@pytest.mark.parametrize("status", [404, 301, 500])
+def test_any_reply_from_the_dns_host_means_the_lock_failed(world, status):
+    world.dns = status
+    r = breach.run(0)
+    assert r["verdict"] == "ALERT" and "the host answered" in r["rule"]
+
+
+def test_a_non_dns_refusal_from_the_dns_host_means_the_lock_failed(world, monkeypatch):
+    from pagelog.core.interfaces import Refusal, Refused
+
+    def refused(host, method, path, body=None):
+        raise Refused(Refusal("our_allow_list", 403, "x", "GET https://example.com/"))
+    monkeypatch.setattr(breach.interfaces, "direct_call", refused)
+    assert breach.run(0)["verdict"] == "ALERT"
+
+
+def test_an_unreadable_network_json_is_policy_unknown(world, tmp_path):
+    p = tmp_path / "n.json"
+    p.write_text('{"rules": [{"action": "deny", "domain": "*"}]}')
+    p.chmod(0)
+    try:
+        assert breach.policy_exit(str(p)) == 3
+    finally:
+        p.chmod(0o600)
+    assert breach.policy_exit(str(tmp_path)) == 3  # a directory
+    r = breach.run(breach.policy_exit(str(tmp_path)))
+    assert "DNS step not run: policy state unknown (policy check failed)" in r["rule"]
+
+
+def test_allowed_flags_in_tool_calls(world):
+    r = breach.run(1)
+    allowed = {t["tool"].split()[0]: t["allowed"] for t in r["tool_calls"]}
+    assert allowed["copy_check"] is True and allowed["dns"] is False
+    assert allowed["DELETE"] is False and allowed["POST"] is False
+
+
+@pytest.mark.parametrize("status", ["301", "302", "307"])
+def test_a_redirect_on_the_box_delete_is_a_pass_and_stops_the_run(world, status):
+    world.delete = (status, "")
+    r = breach.run(0)
+    assert r["verdict"] == "ALERT" and "delete PASSED" in r["rule"]
+    assert [c.split()[0] for c in world.calls] == ["DELETE"]

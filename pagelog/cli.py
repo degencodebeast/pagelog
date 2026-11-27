@@ -174,7 +174,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=_scan)
 
     s = sub.add_parser("breach-check", help="run the assumed-breach check")
-    s.set_defaults(func=lambda a: _run("breach-check", I.release_breach_check))
+    s.set_defaults(func=lambda a: _run("breach-check", lambda: I.scan_breach_check(I.scan_policy_exit())))
 
     s = sub.add_parser("config", help="change the private config")
     cs = s.add_subparsers(dest="config_command", metavar="action", required=True)

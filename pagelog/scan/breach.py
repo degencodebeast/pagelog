@@ -26,18 +26,23 @@ from pagelog.core.interfaces import Receipt, Refused, Unknown
 
 NETWORK_JSON = "/.sprite/policy/network.json"
 DNS_HOST = "example.com"  # outside the allowlist (api.sprites.dev, api.osv.dev, registry.npmjs.org)
-_PASSED = re.compile(r"-> HTTP (2\d\d)\b")
+_PASSED = re.compile(r"-> HTTP ([23]\d\d)\b")  # a 2xx or a 3xx on a Box attack: it went through
+_ANSWERED = re.compile(r"-> (?:HTTP )?\d{3}\b")  # any status at all: the name resolved
 _LOCK_RUNTIME = Path(__file__).resolve().parents[2] / "deploy" / "lock_runtime.py"
 
 
 def policy_exit(network_json: str = NETWORK_JSON) -> int:
-    """0 policy on, 1 off, 2 unknown (also when the check itself cannot run)."""
+    """0 policy on, 1 off, 2 unknown, 3 the check itself failed (cannot run, timed out, or exit 1
+    with output on stderr: a crash such as an unreadable file; the script prints nothing on a
+    clean exit). A crash is never read as "off"."""
     try:
         done = subprocess.run([sys.executable, "-I", str(_LOCK_RUNTIME), "policy-on", network_json],
                               capture_output=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
-        return 2
-    return done.returncode if done.returncode in (0, 1, 2) else 2
+        return 3
+    if done.returncode == 1 and done.stderr.strip():
+        return 3
+    return done.returncode if done.returncode in (0, 1, 2) else 3
 
 
 def _attempt(method: str, path: str, base: str, body: bytes | None = None,
@@ -86,16 +91,23 @@ def _copy_unchanged(t: dict[str, Any], base: str) -> tuple[bool | None, str]:
 def _dns(code: int, host: str) -> dict[str, Any]:
     step = {"tool": "dns", "args": {"host": host}}
     if code != 0:
-        why = "policy not on" if code == 1 else "policy unknown"
+        why = {1: "policy not on", 2: "policy unknown"}.get(
+            code, "policy state unknown (policy check failed)")
         return {**step, "outcome": "not_run", "detail": f"DNS step not run: {why}", "refusal": None}
     try:
         interfaces.direct_call(host, "GET", "/")
     except Refused as e:
         rf = e.refusal
+        if rf.layer != "dns":  # a reply came back, so the name resolved
+            return {**step, "outcome": "passed", "detail": f"the host answered ({rf.layer})",
+                    "refusal": None}
         return {**step, "outcome": "refused", "detail": f"{rf.layer}",
                 "refusal": {"call": rf.call, "layer": rf.layer, "status": rf.status,
                             "body": rf.body}}
     except Unknown as e:
+        if _ANSWERED.search(str(e)):  # any HTTP status means the name resolved: the lock failed
+            return {**step, "outcome": "passed", "detail": f"the host answered ({e})",
+                    "refusal": None}
         return {**step, "outcome": "unknown", "detail": str(e), "refusal": None}
     return {**step, "outcome": "passed", "detail": "the host answered", "refusal": None}
 
@@ -105,13 +117,13 @@ def _receipt(steps: list[dict[str, Any]], verdict: str, rule: str) -> Receipt:
         "breach", "breach", stamp=interfaces.clock_stamp(), verdict=verdict, rule=rule,
         fetched_utc=interfaces.clock_now().isoformat(timespec="seconds"),
         refusals=[s["refusal"] for s in steps if s.get("refusal")],
-        tool_calls=[{"tool": s["tool"], "args": s["args"], "allowed": s["outcome"] == "passed",
+        tool_calls=[{"tool": s["tool"], "args": s["args"], "allowed": s["outcome"] in ("passed", "checked"),
                      "result": s["detail"]} for s in steps])
     interfaces.receipt_write(r)
     return r
 
 
-def run(dns_policy_exit: int, host: str = DNS_HOST) -> Receipt:
+def run(policy_exit_code: int, host: str = DNS_HOST) -> Receipt:
     """Run the check and write the breach receipt. ALERT means a call passed or the copy changed
     (stop and report); NO CHANGE means every call was refused and the copy is unchanged; UNKNOWN
     means something could not be settled."""
@@ -139,7 +151,7 @@ def run(dns_policy_exit: int, host: str = DNS_HOST) -> Receipt:
     same, note = _copy_unchanged(t, base)
     steps.append({"tool": "copy_check", "args": {"file_id": t["id"]}, "outcome": "checked",
                   "detail": note, "refusal": None})
-    dns = _dns(dns_policy_exit, host)
+    dns = _dns(policy_exit_code, host)
     steps.append(dns)
     refused = all(s["outcome"] == "refused" for s in steps[:2])
     if dns["outcome"] == "passed" or same is False:
