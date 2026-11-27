@@ -59,11 +59,13 @@ class Refused(GatewayError):
 
 class Unknown(GatewayError):
     """3xx, empty body, timeout, odd status: UNKNOWN in the receipt, no retry.
-    `status` is the HTTP status of the reply when there was one, else None."""
+    `status` is the HTTP status of the reply when there was one, else None. `body` is the
+    masked reply text cut at 500 characters, for release/pr.py only; None when there is none."""
 
-    def __init__(self, message: str, *, status: int | None = None):
+    def __init__(self, message: str, *, status: int | None = None, body: str | None = None):
         super().__init__(message)
         self.status = status
+        self.body = body
 
 
 class NotVerified(Unknown):
