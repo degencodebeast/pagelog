@@ -180,36 +180,33 @@ def _has_prov(m: dict[str, Any]) -> bool:
 def repository_changed(old: dict[str, Any], new: dict[str, Any],
                        ref: dict[str, Any] | None = None) -> str | None:
     """Q-13d-D, D1 split by severity. "dropped": the base `old` names a repository and `new`
-    none (REVIEW only, see `outcome`). "changed": `new` names one that differs from `ref`, the
-    last earlier version that named a repository and has no full-level flag (looking past
-    versions that dropped it). None otherwise; a repository that appears where the reference
-    has none does not fire (Q-13f-1)."""
-    n = _repo(new)
-    if not n:
+    none (REVIEW only, see `outcome`). "changed": `new` names one that differs from the one of
+    `ref` (see `reference`) or from the one of the base `old`; each comparison needs both sides
+    to name one. None otherwise; a repository that appears where the other side has none does
+    not fire (Q-13f-1)."""
+    if not _repo(new):
         return "dropped" if _repo(old) else None
-    r = _key(ref) if ref else ""
-    return "changed" if r and _key(new) != r else None
+    return "changed" if any(_repo(x) and _key(x) != _key(new) for x in (ref, old) if x) else None
 
 
-def _refs(doc: dict[str, Any], tags: list[str]) -> dict[str, tuple[str, dict[str, Any], str] | None]:
-    """The reference for `repository_changed` of every release, in one walk in order:
-    (version, manifest, first) of the last earlier release that names a repository and has no
-    full-level flag; `first` is the first release after it that names the same repository as
-    this release (for the "still" line). None when no release before it qualifies."""
-    out: dict[str, Any] = {}
-    ref, stable, firsts = None, None, {}
-    for c in releases(doc):
-        m = doc["versions"][c]
-        here = None
-        if ref:
-            here = (ref[0], ref[1], firsts.setdefault(_key(m), c) if _repo(m) else None)
-        out[c] = here
-        if _repo(m) and not [f for f in _flags(doc, c, tags, stable, None, here)
-                             if f["rule"] not in SOFT]:
-            ref, firsts = (c, m), {}
-        if semver_key(c)[3] == 1:   # `stable` is the release just below the next one
-            stable = c
-    return out
+def reference(doc: dict[str, Any], last: dict[str, Any]) -> tuple[str, dict[str, Any], dict[str, str]] | None:
+    """Q-13f-7: with state, the reference of `repository_changed`: the highest version the last
+    check saw (not above its target), still in the registry, not flagged, that names a
+    repository. Never a version this check walks as new. The third part maps a repository to
+    the first release above the reference that names it (the "still" line). With no state, or
+    no such version, the reference is the base (see `_flags`)."""
+    flagged, top = set(last.get("flagged") or []), semver_key(last.get("target"))
+    ok = [x for x in last.get("versions") or [] if x in doc["versions"] and x not in flagged
+          and semver_key(x) and (top is None or semver_key(x) <= top)
+          and _repo(doc["versions"][x])]
+    if not ok:
+        return None
+    rv = max(ok, key=semver_key)
+    firsts: dict[str, str] = {}
+    for x in releases(doc):
+        if semver_key(x) > semver_key(rv) and _repo(doc["versions"][x]):
+            firsts.setdefault(_key(doc["versions"][x]), x)
+    return rv, doc["versions"][rv], firsts
 
 
 def tag_matches(name: str, version: str, tags: list[str]) -> bool:
@@ -219,18 +216,10 @@ def tag_matches(name: str, version: str, tags: list[str]) -> bool:
 def flags_for(doc: dict[str, Any], version: str, tags: list[str],
               prev: str | None = None,
               first: dict[str, str] | None = None,
-              refs: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+              ref: tuple[str, dict[str, Any], dict[str, str]] | None = None) -> list[dict[str, Any]]:
     """Flags of `version` against `prev` (default: the release just below it). `first` maps a
     dependency to the flagged release that first added it, for the "still carries" line.
-    `refs` is `_refs(doc, tags)`, when the caller has it (a walk of many versions)."""
-    ref = (refs if refs is not None else _refs(doc, tags)).get(version) \
-        if _repo(doc["versions"][version]) else None
-    return _flags(doc, version, tags, prev, first, ref)
-
-
-def _flags(doc: dict[str, Any], version: str, tags: list[str], prev: str | None,
-           first: dict[str, str] | None,
-           ref: tuple[str, dict[str, Any], str] | None) -> list[dict[str, Any]]:
+    `ref` is `reference(doc, last)` (default: the base `prev`, with no state)."""
     name = doc.get("name") if isinstance(doc.get("name"), str) else ""
     new = doc["versions"][version]
     prev = prev or previous(doc, version)
@@ -261,12 +250,15 @@ def _flags(doc: dict[str, Any], version: str, tags: list[str], prev: str | None,
     if _has_tp(old) and _has_prov(old) and not _has_tp(new) and not _has_prov(new):
         flag("trusted_publisher_dropped",
              [f"{prev} had a trusted publisher and provenance; {version} has neither"])
-    repo = repository_changed(old, new, ref[1] if ref else None)
+    rv, rm, firsts = ref or (prev, old, {})
+    repo = repository_changed(old, new, rm)
     if repo == "changed":
-        fv = ref[2]   # the first release after the reference with this URL
+        far = _repo(rm) and _key(rm) != _key(new)   # differs from the reference, else from the base
+        at, other = (rv, rm) if far else (prev, old)
+        fv = firsts.get(_key(new), version)   # the first release after the reference with this URL
         flag("repository_changed", [
-            f"repository still {_repo(new)}, first changed in {fv}" if fv != version else
-            f"repository {_repo(new)} differs from {_repo(ref[1])} at {ref[0]}"])
+            f"repository still {_repo(new)}, first changed in {fv}" if fv != version and far else
+            f"repository {_repo(new)} differs from {_repo(other)} at {at}"])
     elif repo == "dropped":
         flag("repository_dropped", [f"repository dropped: {prev} named {_repo(old)}, "
                                     f"{version} names none"])
@@ -297,11 +289,11 @@ def check(doc: dict[str, Any], tags: list[str],
     for fv in sorted((x for x in flagged if x in doc["versions"]), key=semver_key):
         for d in _deps(doc["versions"][fv]):
             first.setdefault(d, fv)
-    refs = _refs(doc, tags)   # once for the walk
+    ref = reference(doc, last)   # once for the walk
     if not new:
-        return (flags_for(doc, v, tags, _below(doc, last, v), first, refs) if v else []) + gone
+        return (flags_for(doc, v, tags, _below(doc, last, v), first, ref) if v else []) + gone
     b = walk_base(doc, last)
-    return [f for x in new for f in flags_for(doc, x, tags, b, first, refs)] + gone
+    return [f for x in new for f in flags_for(doc, x, tags, b, first, ref)] + gone
 
 
 def _below(doc: dict[str, Any], last: dict[str, Any], v: str) -> str | None:
@@ -342,13 +334,17 @@ def new_versions(doc: dict[str, Any], last: dict[str, Any] | None) -> list[str]:
 
 
 def tag_repo(doc: dict[str, Any], last: dict[str, Any] | None) -> str | None:
-    """The GitHub `owner/repo` the tag list is read from: the reference of the target (the last
-    earlier version that named a repository and has no full-level flag; the tag rule needs the
-    tags, so it is not counted here). Never the target's own repository. None with no clean base."""
+    """The GitHub `owner/repo` the tag list and the release page read: with state, the
+    reference (`reference`); with none, the base. Never a version new in this check, never
+    the target's own. None with no clean base."""
     v = target(doc)
-    ref = _refs(doc, []).get(v) if v and base(doc, last) else None
+    b = base(doc, last) if v else None
+    if not b:
+        return None
     from pagelog.release import urls
-    return urls.repo_of(ref[1]) if ref else None
+    state = isinstance((last or {}).get("versions"), list)
+    ref = reference(doc, last) if state else None
+    return urls.repo_of(ref[1] if ref else doc["versions"][b]) if ref or not state else None
 
 
 def base(doc: dict[str, Any], last: dict[str, Any] | None) -> str | None:
@@ -391,15 +387,15 @@ def good_version(doc: dict[str, Any], bad: str, tags: list[str],
     `exclude` (versions flagged by this check or an earlier one), and carries no dependency or
     install script that a flagged release added (`flags`, default: `bad`'s)."""
     key = semver_key(bad)
-    refs, below, stable = _refs(doc, tags), {}, None
+    below, stable = {}, None
     for r in releases(doc):   # the release just below each one, in one pass (no sort per call)
         below[r] = stable
         stable = r if semver_key(r)[3] == 1 else stable
-    deps, scripts = _carried(doc, flags if flags is not None else flags_for(doc, bad, tags, refs=refs))
+    deps, scripts = _carried(doc, flags if flags is not None else flags_for(doc, bad, tags))
     for v in reversed(releases(doc)):
         m = doc["versions"][v]
         if semver_key(v)[3] == 1 and semver_key(v) < key and v not in (exclude or set()) \
-                and not [f for f in flags_for(doc, v, tags, below[v], refs=refs) if f["rule"] not in DROP_ALONE] \
+                and not [f for f in flags_for(doc, v, tags, below[v]) if f["rule"] not in DROP_ALONE] \
                 and not set(_deps(m)) & deps and not set(_install(m).items()) & scripts:
             return v
     return None

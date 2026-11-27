@@ -239,12 +239,12 @@ def test_a_none_a_reviews_then_nothing(switch):
 
 
 def test_a_b_b_fires_on_both_b_versions_each_against_a_and_the_repeat_says_still():
-    doc = _series(A, B, B)
-    ev = {v: [f for f in rules.flags_for(doc, v, ALLTAGS) if f["rule"] == "repository_changed"]
-          for v in ("1.0.1", "1.0.2")}
-    assert ev["1.0.1"][0]["evidence"] == [
-        "repository attacker1/pkg differs from example-owner/pagelog-test-package at 1.0.0"]
-    assert ev["1.0.2"][0]["evidence"] == ["repository still attacker1/pkg, first changed in 1.0.1"]
+    """The two B releases are new together: both compare with A, the reference."""
+    state = {"target": "1.0.0", "versions": ["1.0.0"], "flagged": []}
+    flags = [f for f in rules.check(_series(A, B, B), ALLTAGS, state) if f["rule"] == "repository_changed"]
+    assert [(f["version"], f["evidence"]) for f in flags] == [
+        ("1.0.1", ["repository attacker1/pkg differs from example-owner/pagelog-test-package at 1.0.0"]),
+        ("1.0.2", ["repository still attacker1/pkg, first changed in 1.0.1"])]
 
 
 def test_the_same_repository_in_other_spellings_does_not_fire():
@@ -257,36 +257,41 @@ def test_the_same_repository_in_other_spellings_does_not_fire():
     assert fired(_series("https://gitlab.com/a/b", "https://gitlab.com/A/b")) == ["repository_changed"]
 
 
-# ---------- one walk for the references: same results as the slow path ----------
+# ---------- the reference: one pass per check, the same as a scan per version ----------
 
-def _slow_ref(doc, version, tags):
-    """The reference found by a scan below `version` for each version (the first build), with
-    the first release after it that names this version's repository."""
-    key, ref = rules.semver_key(version), None
-    for c in rules.releases(doc):
-        if rules.semver_key(c) >= key:
-            break
-        if rules._repo(doc["versions"][c]) and not [
-                f for f in rules._flags(doc, c, tags, None, None, ref) if f["rule"] not in rules.SOFT]:
-            ref = (c, doc["versions"][c], None)
-    if ref:
-        k = rules._key(doc["versions"][version])
-        first = next(x for x in rules.releases(doc) if rules.semver_key(x) > rules.semver_key(ref[0])
-                     and rules._key(doc["versions"][x]) == k)
-        ref = (*ref[:2], first)
-    return ref
+def _slow_reference(doc, last):
+    """The highest unflagged version the last check saw (not above its target) that names a
+    repository, by a plain scan; the first release above it with each repository."""
+    top = rules.semver_key(last["target"])
+    ok = [x for x in last["versions"] if x in doc["versions"] and x not in last["flagged"]
+          and rules.semver_key(x) <= top and rules._repo(doc["versions"][x])]
+    if not ok:
+        return None
+    rv = max(ok, key=rules.semver_key)
+    firsts = {}
+    for x in sorted(doc["versions"], key=rules.semver_key):
+        if rules.semver_key(x) > rules.semver_key(rv) and rules._repo(doc["versions"][x]):
+            firsts.setdefault(rules._key(doc["versions"][x]), x)
+    return rv, doc["versions"][rv], firsts
 
 
-def test_the_walk_gives_the_same_flags_and_pin_target_as_the_slow_path():
-    doc = _series(A, None, B, B, None, A, "gitlab:a/b", None, A, B)
-    doc["versions"]["1.0.5"]["dependencies"] = {"evil": "1"}
-    doc["versions"]["1.0.8"]["scripts"] = {"postinstall": "x"}
-    tags = [f"v1.0.{i}" for i in range(10) if i != 6]
-    for v in rules.releases(doc):
-        slow = rules._flags(doc, v, tags, None, None, _slow_ref(doc, v, tags)
-                            if rules._repo(doc["versions"][v]) else None)
-        assert rules.flags_for(doc, v, tags) == slow, v
-        assert rules.flags_for(doc, v, tags, refs=rules._refs(doc, tags)) == slow, v
+def test_the_reference_equals_the_slow_scan_and_check_uses_it_on_random_histories():
+    import random
+    rnd, alphabet = random.Random(13), [A, B, None, "gitlab:a/b", "git@github.com:Example-Owner/pagelog-test-package.git"]
+    for _ in range(300):
+        n = rnd.randint(3, 12)
+        doc = _series(*[rnd.choice(alphabet) for _ in range(n)])
+        k = rnd.randint(1, n - 1)
+        seen = [f"1.0.{i}" for i in range(k)]
+        state = {"target": seen[-1], "versions": seen,
+                 "flagged": [x for x in seen if rnd.random() < 0.4]}
+        assert rules.reference(doc, state) == _slow_reference(doc, state)
+        if rules.no_clean_base(doc, state):
+            continue
+        ref, b = _slow_reference(doc, state), rules.walk_base(doc, state)
+        want = [f for x in rules.new_versions(doc, state)
+                for f in rules.flags_for(doc, x, ALLTAGS, b, None, ref)]
+        assert rules.check(doc, ALLTAGS, state) == want
 
 
 # ---------- two checks in a row (E1, E2) and the tag read ----------
@@ -343,8 +348,10 @@ def test_the_number_of_sorts_does_not_grow_with_the_history(monkeypatch):
     counts = []
     for n in (60, 240):
         doc = _moving(n, 5)
+        seen = [f"1.0.{i}" for i in range(n - 15)]   # 15 new releases, the repository moves in them
+        state = {"target": seen[-1], "versions": seen, "flagged": []}
         del calls[:]
-        out = rules.outcome(doc, [f"v1.0.{i}" for i in range(n)])
+        out = rules.outcome(doc, [f"v1.0.{i}" for i in range(n)], state)
         assert "repository_changed" in out["fired"]
         counts.append(len(calls))
     assert counts[0] == counts[1], counts
@@ -358,9 +365,6 @@ def test_a_dot_segment_is_never_resolved():
 
 
 # ---------- poisoning: a low version nobody uses must not become the reference ----------
-
-POISON = "the reference rule for a low, never-used version waits on the controller"
-
 
 def _poison_doc(*, last_dep=False):
     doc = json.loads(TESTPKG.read_text())
@@ -378,7 +382,6 @@ def _tag_calls(world):
     return [c for c in world.calls if "/tags" in c]
 
 
-@pytest.mark.xfail(strict=True, reason=POISON)
 def test_poison_single_check_a_low_version_with_the_attackers_repository(world):
     config.set_value("demo_repo", DEMO)
     world.record = _poison_doc()
@@ -391,7 +394,6 @@ def test_poison_single_check_a_low_version_with_the_attackers_repository(world):
     assert r["package"]["good"] != "0.0.1"
 
 
-@pytest.mark.xfail(strict=True, reason=POISON)
 def test_poison_two_checks_the_low_version_first_then_the_move_with_a_bad_dependency(
         world, monkeypatch):
     config.set_value("demo_repo", DEMO)
