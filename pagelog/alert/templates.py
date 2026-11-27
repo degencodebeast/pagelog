@@ -109,6 +109,15 @@ def _base_line(pkg: dict[str, Any]) -> str | None:
     return trim(line, 300) if isinstance(line, str) and line else None
 
 
+REFUSED_LAYERS_SHOWN = 5   # the Refused line names this many layers, then "and K more"
+
+
+def _layer_list(layers: list[str]) -> str:
+    shown = ", ".join(trim(x, 60) for x in layers[:REFUSED_LAYERS_SHOWN])
+    extra = len(layers) - REFUSED_LAYERS_SHOWN
+    return f"{shown} and {extra} more" if extra > 0 else shown
+
+
 def fix_card(r: dict[str, Any], found: str, prefix: str | None) -> str:
     pkg = r.get("package") or {}
     refusals = r.get("refusals") or []
@@ -126,16 +135,14 @@ def fix_card(r: dict[str, Any], found: str, prefix: str | None) -> str:
             exposure=trim(pkg.get("exposure") or EMPTY["exposure"], 200)),
         "fix": f["fix"].format(name=name, good=trim(pkg.get("good"), 50)),
         "base": _base_line(pkg),
-        "reason": (MESSAGE["reason"].format(reason=trim(r.get("rule") or EMPTY["rule"], 500))
-                   if r.get("verdict") == "UNKNOWN" else None),
-        "refused": (f["refused_layers"].format(count=len(refusals), layers=", ".join(layers))
+        "refused": (f["refused_layers"].format(count=len(refusals), layers=_layer_list(layers))
                     if layers else f["refused"].format(count=len(refusals))),
         "hash": hash_line(prefix),
         "cost": cost_line(r.get("cost")),
         "recheck": recheck_line(r.get("id"), _public_url()),
     }
     i = FIX_CARD_ORDER.index("fix") + 1
-    return _lay_out(FIX_CARD_ORDER[:i] + ("base", "reason") + FIX_CARD_ORDER[i:], lines)
+    return _lay_out(FIX_CARD_ORDER[:i] + ("base",) + FIX_CARD_ORDER[i:], lines)
 
 
 APPROVE = BUTTONS["approve"]

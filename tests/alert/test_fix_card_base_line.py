@@ -1,5 +1,5 @@
 """08d (Q-13f-16): the fix card prints the release-rule base line from the package evidence,
-and an UNKNOWN card prints its reason. Receipts come from the axios replay world."""
+and a card with many refused layers stays whole. Receipts come from the axios replay world."""
 import sys
 from pathlib import Path
 
@@ -36,15 +36,14 @@ def test_axios_replay_card_holds_the_base_line_under_the_pin_line(world):
     assert lines[i + 1] == BASE
 
 
-def test_unknown_card_holds_its_reason(world):
-    world.tags = [t for t in world.tags if t != "v1.14.0"]
-    world.script = axios_script()
-    r = release.dispatch(AXIOS)
-    assert r["verdict"] == "UNKNOWN" and "no judged clean version to pin" in r["rule"]
-    lines = templates.fix_card(r, "", None).splitlines()
-    assert text.MESSAGE["reason"].format(reason=r["rule"]) in lines
-    assert r["package"]["base_line"] == "no judged clean version to pin"
-    assert "no judged clean version to pin" in lines
+def test_sixty_refusal_layers_keep_the_refused_line_and_the_limit():
+    r = {"id": "a/1", "verdict": "ALERT", "package": {"name": "p", "good": "1", "bad": "2"},
+         "refusals": [{"layer": f"layer_{n:02d}_" + "x" * 50} for n in range(60)]}
+    got = templates.fix_card(r, "", None)
+    line = next(x for x in got.splitlines() if x.startswith("Refused calls:"))
+    extra = 60 - templates.REFUSED_LAYERS_SHOWN
+    assert line.endswith(f"and {extra} more)") and "(60)" not in line
+    assert len(got) <= templates.MAX_TEXT
 
 
 def test_an_old_receipt_with_no_base_line_shows_none_and_does_not_crash():
