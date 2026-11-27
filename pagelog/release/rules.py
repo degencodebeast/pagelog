@@ -17,7 +17,7 @@ import json
 import re
 import unicodedata
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from pagelog.core.interfaces import TooManyReleases
 
@@ -148,6 +148,8 @@ def _norm(m: dict[str, Any]) -> tuple[str, str] | None:
     elif u.split(":", 1)[0] in _HOSTS and ":" in u:
         host, path = _HOSTS[u.split(":", 1)[0]], u.split(":", 1)[1]
     path = path.strip("/")
+    if any(unquote(x) in (".", "..") for x in path.split("/")):   # never resolve a dot segment
+        return "", clean(raw, 120)
     if host == "github.com" and path.count("/") > 1:   # a /tree/main or /issues path
         path = "/".join(path.split("/")[:2])
     path = path[:-4] if path.endswith(".git") else path
@@ -189,17 +191,22 @@ def repository_changed(old: dict[str, Any], new: dict[str, Any],
     return "changed" if r and _key(new) != r else None
 
 
-def _refs(doc: dict[str, Any], tags: list[str]) -> dict[str, tuple[str, dict[str, Any]] | None]:
-    """The reference for `repository_changed` of every release, in one walk in order: the last
-    earlier release that names a repository and has no full-level flag."""
-    out: dict[str, tuple[str, dict[str, Any]] | None] = {}
-    ref, stable = None, None
+def _refs(doc: dict[str, Any], tags: list[str]) -> dict[str, tuple[str, dict[str, Any], str] | None]:
+    """The reference for `repository_changed` of every release, in one walk in order:
+    (version, manifest, first) of the last earlier release that names a repository and has no
+    full-level flag; `first` is the first release after it that names the same repository as
+    this release (for the "still" line). None when no release before it qualifies."""
+    out: dict[str, Any] = {}
+    ref, stable, firsts = None, None, {}
     for c in releases(doc):
-        out[c] = ref
         m = doc["versions"][c]
-        if _repo(m) and not [f for f in _flags(doc, c, tags, stable, None, ref)
+        here = None
+        if ref:
+            here = (ref[0], ref[1], firsts.setdefault(_key(m), c) if _repo(m) else None)
+        out[c] = here
+        if _repo(m) and not [f for f in _flags(doc, c, tags, stable, None, here)
                              if f["rule"] not in SOFT]:
-            ref = (c, m)
+            ref, firsts = (c, m), {}
         if semver_key(c)[3] == 1:   # `stable` is the release just below the next one
             stable = c
     return out
@@ -223,7 +230,7 @@ def flags_for(doc: dict[str, Any], version: str, tags: list[str],
 
 def _flags(doc: dict[str, Any], version: str, tags: list[str], prev: str | None,
            first: dict[str, str] | None,
-           ref: tuple[str, dict[str, Any]] | None) -> list[dict[str, Any]]:
+           ref: tuple[str, dict[str, Any], str] | None) -> list[dict[str, Any]]:
     name = doc.get("name") if isinstance(doc.get("name"), str) else ""
     new = doc["versions"][version]
     prev = prev or previous(doc, version)
@@ -256,8 +263,7 @@ def _flags(doc: dict[str, Any], version: str, tags: list[str], prev: str | None,
              [f"{prev} had a trusted publisher and provenance; {version} has neither"])
     repo = repository_changed(old, new, ref[1] if ref else None)
     if repo == "changed":
-        fv = next(x for x in releases(doc) if semver_key(x) > semver_key(ref[0])
-                  and _key(doc["versions"][x]) == _key(new))   # the first release with this URL
+        fv = ref[2]   # the first release after the reference with this URL
         flag("repository_changed", [
             f"repository still {_repo(new)}, first changed in {fv}" if fv != version else
             f"repository {_repo(new)} differs from {_repo(ref[1])} at {ref[0]}"])

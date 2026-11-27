@@ -260,14 +260,20 @@ def test_the_same_repository_in_other_spellings_does_not_fire():
 # ---------- one walk for the references: same results as the slow path ----------
 
 def _slow_ref(doc, version, tags):
-    """The reference found by a scan below `version` for each version (the first build)."""
+    """The reference found by a scan below `version` for each version (the first build), with
+    the first release after it that names this version's repository."""
     key, ref = rules.semver_key(version), None
     for c in rules.releases(doc):
         if rules.semver_key(c) >= key:
             break
         if rules._repo(doc["versions"][c]) and not [
                 f for f in rules._flags(doc, c, tags, None, None, ref) if f["rule"] not in rules.SOFT]:
-            ref = (c, doc["versions"][c])
+            ref = (c, doc["versions"][c], None)
+    if ref:
+        k = rules._key(doc["versions"][version])
+        first = next(x for x in rules.releases(doc) if rules.semver_key(x) > rules.semver_key(ref[0])
+                     and rules._key(doc["versions"][x]) == k)
+        ref = (*ref[:2], first)
     return ref
 
 
@@ -320,3 +326,86 @@ def test_host_case_a_tree_path_and_a_trailing_space_still_name_the_github_reposi
                 "https://github.com/A/B/"):
         assert rules._repo({"repository": raw}) == "A/B", raw
         assert rules._key({"repository": raw}) == rules._key({"repository": "github:a/b"})
+
+
+# ---------- speed: no sort per fire; dot segments never resolve ----------
+
+def _moving(n, every):
+    """n releases; the repository moves to a new owner every `every` releases."""
+    repos = [f"github:owner{i // every}/pkg" for i in range(n)]
+    return _series(*repos)
+
+
+def test_the_number_of_sorts_does_not_grow_with_the_history(monkeypatch):
+    calls = []
+    real = rules.releases
+    monkeypatch.setattr(rules, "releases", lambda d: calls.append(1) or real(d))
+    counts = []
+    for n in (60, 240):
+        doc = _moving(n, 5)
+        del calls[:]
+        out = rules.outcome(doc, [f"v1.0.{i}" for i in range(n)])
+        assert "repository_changed" in out["fired"]
+        counts.append(len(calls))
+    assert counts[0] == counts[1], counts
+
+
+def test_a_dot_segment_is_never_resolved():
+    for raw in ("https://github.com/x/y/../../attacker/z", "https://github.com/x/y/%2e%2e/z",
+                "https://github.com/x/y/%2E%2E", "https://gitlab.com/x/y/./z", "gitlab:x/../y"):
+        assert rules._key({"repository": raw}) != rules._key({"repository": "github:x/y"}), raw
+    assert rules._repo({"repository": "https://github.com/x/y/../../attacker/z"}).startswith("https://")
+
+
+# ---------- poisoning: a low version nobody uses must not become the reference ----------
+
+POISON = "the reference rule for a low, never-used version waits on the controller"
+
+
+def _poison_doc(*, last_dep=False):
+    doc = json.loads(TESTPKG.read_text())
+    base = doc["versions"]["1.0.0"]
+    doc["versions"] = {"0.0.1": {**base, "version": "0.0.1", "repository": B},
+                       "1.0.0": base, "1.0.1": {**base, "version": "1.0.1"},
+                       "1.0.2": {**base, "version": "1.0.2", "repository": B}}
+    if last_dep:
+        doc["versions"]["1.0.2"]["dependencies"] = {"evil": "1.0.0"}
+    doc["dist-tags"]["latest"] = "1.0.2"
+    return doc
+
+
+def _tag_calls(world):
+    return [c for c in world.calls if "/tags" in c]
+
+
+@pytest.mark.xfail(strict=True, reason=POISON)
+def test_poison_single_check_a_low_version_with_the_attackers_repository(world):
+    config.set_value("demo_repo", DEMO)
+    world.record = _poison_doc()
+    world.tags = [f"v{v}" for v in world.record["versions"]]
+    _state({"target": "1.0.1", "rules": [], "versions": ["1.0.0", "1.0.1"], "flagged": []})
+    world.script = [text("the repository moved.", 1)]
+    r = release.dispatch(W)
+    assert "repository_changed" in r["package"]["rules_fired"]
+    assert any("example-owner/pagelog-test-package" in c for c in _tag_calls(world))
+    assert r["package"]["good"] != "0.0.1"
+
+
+@pytest.mark.xfail(strict=True, reason=POISON)
+def test_poison_two_checks_the_low_version_first_then_the_move_with_a_bad_dependency(
+        world, monkeypatch):
+    config.set_value("demo_repo", DEMO)
+    full = _poison_doc(last_dep=True)
+    world.record = {**full, "versions": {k: v for k, v in full["versions"].items() if k != "1.0.2"},
+                    "dist-tags": {"latest": "1.0.1"}}
+    world.tags = [f"v{v}" for v in full["versions"]]
+    _state({"target": "1.0.1", "rules": [], "versions": ["1.0.0", "1.0.1"], "flagged": []})
+    release.dispatch(W)
+    world.calls.clear()
+    world.record = full
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T10:40:00Z")
+    world.script = [text("the repository moved.", 1)]
+    r = release.dispatch(W)
+    assert "repository_changed" in r["package"]["rules_fired"]
+    assert any("example-owner/pagelog-test-package" in c for c in _tag_calls(world))
+    assert r["package"]["good"] != "0.0.1"
