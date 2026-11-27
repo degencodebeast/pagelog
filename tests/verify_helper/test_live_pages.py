@@ -66,6 +66,19 @@ def test_pass_word_on_a_non_200_still_fails(gate, loop, no_paid, monkeypatch, ca
     assert out.rstrip().endswith("FAIL pages (live): GET / is 200")
 
 
+def test_pass_page_with_a_503_on_verify_only_fails(gate, loop, no_paid, monkeypatch, capsys):
+    """Home answers 200; /verify sends the real PASS page but with status 503."""
+    real = V.http_get
+    monkeypatch.setattr(V, "http_get", lambda url: (
+        lambda s, b: (503 if "/verify/" in url else s, b))(*real(url)))
+    monkeypatch.setenv("PAGELOG_LIVE_RECEIPT", loop["id"])
+    assert V.live(args()) == 1
+    out = capsys.readouterr().out
+    assert "GET / -> 200" in out and f"GET /verify/{loop['id']} -> 503" in out
+    assert "shows the PASS word: found" in out
+    assert out.rstrip().endswith(f"FAIL pages (live): GET /verify/{loop['id']} is 200")
+
+
 def test_unknown_receipt_is_404_and_fails(gate, home, no_paid, monkeypatch, capsys):
     monkeypatch.setenv("PAGELOG_LIVE_RECEIPT", "demo/20261127T080000Z")
     assert V.live(args()) == 1
