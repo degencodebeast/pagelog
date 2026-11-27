@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from pathlib import Path
 
 from pagelog.core import home as pagelog_home
@@ -14,18 +15,30 @@ from pagelog.core.interfaces import ScanResult
 MAX_BYTES = 1_000_000
 
 _BOUND = r"(?<![A-Za-z0-9_])"
+_TOKCH = r"A-Za-z0-9_-"
 PATTERNS: dict[str, re.Pattern[str]] = {
-    "sk-": re.compile(r"(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}"),
+    # key-like body: a digit and a letter, and not a lowercase hyphen slug such as sk-word-word-word
+    "sk-": re.compile(
+        r"(?<![A-Za-z0-9_-])sk-(?=[" + _TOKCH + r"]*\d)(?=[" + _TOKCH + r"]*[A-Za-z])"
+        r"(?![a-z]+(?:-[a-z0-9]+){2,}(?![" + _TOKCH + r"]))[" + _TOKCH + r"]{20,}"
+    ),
     "ghp_": re.compile(_BOUND + r"ghp_[A-Za-z0-9]{36}(?![A-Za-z0-9])"),
     "github_pat_": re.compile(_BOUND + r"github_pat_[A-Za-z0-9_]{22,}"),
-    "telegram bot token": re.compile(r"(?<![A-Za-z0-9])\d{8,10}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])"),
-    "Bearer": re.compile(r"\bBearer[ \t]+[A-Za-z0-9._~+/=-]{20,}"),
+    # id:secret after a line start or a = : " ' ( [ { , or "bot" boundary, not after a word
+    "telegram bot token": re.compile(
+        r"(?:^[ \t]*|(?<=[=:\"'(\[{,])|(?<=bot))\d{8,10}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])",
+        re.M,
+    ),
+    # token shape: no leading "/", at least one digit, length 20 or more
+    "Bearer": re.compile(
+        r"(?i)\bbearer[ \t]+(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+=-][A-Za-z0-9._~+/=-]{19,}"
+    ),
     "Box token": re.compile(
         r"(?i)\bbox[\w .-]{0,20}(?:token|secret)[\"']?[ \t]*[:=][ \t]*[\"']?[A-Za-z0-9]{32}(?![A-Za-z0-9])"
     ),
 }
 
-LOGIN_KINDS = ("claude_json", "gh_config", "npmrc", "netrc")
+LOGIN_KINDS = ("claude_json", "gh_config", "npmrc", "netrc", "git_credentials", "bashrc", "profile", "zshrc")
 
 
 def _login_paths(home: Path) -> list[tuple[str, Path]]:
@@ -39,37 +52,66 @@ def _login_paths(home: Path) -> list[tuple[str, Path]]:
     out.append(("gh_config", home / ".config" / "gh"))
     out.append(("npmrc", home / ".npmrc"))
     out.append(("netrc", home / ".netrc"))
+    out.append(("git_credentials", home / ".git-credentials"))
+    out.append(("bashrc", home / ".bashrc"))
+    out.append(("profile", home / ".profile"))
+    out.append(("zshrc", home / ".zshrc"))
     return out
 
 
 def _files(root: Path, counts: dict[str, int]):
-    """Yield regular files under root. Never follow a link out of root."""
+    """Yield paths under root. Never follow a link out of root."""
     try:
         real_root = root.resolve()
     except OSError:
         counts["skipped_unreadable"] += 1
         return
-    if root.is_file():
+    if not root.is_dir():
         yield root
         return
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False,
-                                                onerror=lambda e: counts.__setitem__(
-                                                    "skipped_unreadable", counts["skipped_unreadable"] + 1)):
+
+    def inside(p: Path) -> bool:
+        try:
+            p.resolve().relative_to(real_root)
+            return True
+        except (OSError, ValueError):
+            return False
+
+    def on_error(_e: OSError) -> None:
+        counts["skipped_unreadable"] += 1
+
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=on_error):
+        for d in dirnames:
+            p = Path(dirpath) / d
+            if p.is_symlink() and not inside(p):
+                counts["skipped_symlink"] += 1
         for name in filenames:
             p = Path(dirpath) / name
-            if p.is_symlink():
-                try:
-                    target = p.resolve()
-                    target.relative_to(real_root)
-                except (OSError, ValueError):
-                    counts["skipped_symlink"] += 1
-                    continue
+            if p.is_symlink() and not inside(p):
+                counts["skipped_symlink"] += 1
+                continue
             yield p
 
 
-def _scan_file(p: Path, counts: dict[str, int]) -> None:
+def _count(text: str, counts: dict[str, int]) -> bool:
+    hit = False
+    for name, rx in PATTERNS.items():
+        n = sum(1 for _ in rx.finditer(text))
+        counts[name] += n
+        hit = hit or n > 0
+    return hit
+
+
+def _scan_file(p: Path, counts: dict[str, int], seen: set[tuple[int, int]]) -> None:
     try:
-        if p.stat().st_size > MAX_BYTES:
+        st = os.stat(p)
+        if not stat.S_ISREG(st.st_mode):  # a FIFO or device would block or never end
+            counts["skipped_special"] += 1
+            return
+        if (st.st_dev, st.st_ino) in seen:
+            return
+        seen.add((st.st_dev, st.st_ino))
+        if st.st_size > MAX_BYTES:
             counts["skipped_large"] += 1
             return
         data = p.read_bytes()
@@ -79,19 +121,20 @@ def _scan_file(p: Path, counts: dict[str, int]) -> None:
     if b"\0" in data[:8192]:
         counts["skipped_binary"] += 1
         return
-    text = data.decode("utf-8", errors="ignore")
     counts["files_scanned"] += 1
-    for name, rx in PATTERNS.items():
-        counts[name] += sum(1 for _ in rx.finditer(text))
+    _count(data.decode("utf-8", errors="ignore"), counts)
 
 
-def scan_roots(home: Path, pl_home: Path) -> ScanResult:
+SKIP_KEYS = ("skipped_unreadable", "skipped_binary", "skipped_large", "skipped_symlink", "skipped_special")
+
+
+def scan_roots(home: Path, pl_home: Path, env: dict[str, str] | None = None) -> ScanResult:
     counts: dict[str, int] = {name: 0 for name in PATTERNS}
-    for k in ("files_scanned", "skipped_unreadable", "skipped_binary", "skipped_large", "skipped_symlink"):
+    for k in ("files_scanned", "env_vars_scanned", "env_vars_matched", *SKIP_KEYS):
         counts[k] = 0
     for kind in LOGIN_KINDS:
         counts[f"login:{kind}"] = 0
-    seen: set[Path] = set()
+    seen: set[tuple[int, int]] = set()
     targets: list[Path] = [pl_home]
     for kind, p in _login_paths(home):
         if p.exists() or p.is_symlink():
@@ -101,33 +144,36 @@ def scan_roots(home: Path, pl_home: Path) -> ScanResult:
         if not (root.exists() or root.is_symlink()):
             continue
         for f in _files(root, counts):
-            try:
-                key = f.resolve()
-            except OSError:
-                counts["skipped_unreadable"] += 1
-                continue
-            if key in seen:
-                continue
-            seen.add(key)
-            _scan_file(f, counts)
+            _scan_file(f, counts, seen)
+    for value in (env or {}).values():  # values are matched, never stored or printed
+        counts["env_vars_scanned"] += 1
+        if _count(value, counts):
+            counts["env_vars_matched"] += 1
     found = [n for n in PATTERNS if counts[n] > 0]
     return ScanResult(counts=counts, patterns=found, found=bool(found))
 
 
 def run() -> ScanResult:
-    return scan_roots(Path.home(), pagelog_home())
+    return scan_roots(Path.home(), pagelog_home(), dict(os.environ))
 
 
 def main() -> int:
     r = run()
     c = r.counts
+    skipped = sum(c[k] for k in SKIP_KEYS)
+    n = c["files_scanned"]
     if r.found:
-        print("key patterns found: " + ", ".join(f"{n} x{c[n]}" for n in r.patterns))
+        print("key patterns found: " + ", ".join(f"{p} x{c[p]}" for p in r.patterns))
+    elif n == 0:
+        print("nothing scanned")
+    elif skipped:
+        print(f"no known key pattern found in {n} files; {skipped} skipped")
     else:
-        print("no known key pattern found")
-    logins = ", ".join(f"{k} {c[f'login:{k}']}" for k in LOGIN_KINDS)
-    print(f"login files present: {logins}")
-    print(f"files scanned: {c['files_scanned']}; skipped: unreadable {c['skipped_unreadable']}, "
-          f"binary {c['skipped_binary']}, large {c['skipped_large']}, symlink {c['skipped_symlink']}")
-    print("This reports this machine only.")
+        print(f"no known key pattern found in {n} files")
+    present = sum(c[f"login:{k}"] > 0 for k in LOGIN_KINDS)
+    print(f"scanned: {n} files in the Pagelog home and {present} of {len(LOGIN_KINDS)} login paths, "
+          f"and {c['env_vars_scanned']} environment values ({c['env_vars_matched']} matched)")
+    print("login files present: " + ", ".join(f"{k} {c[f'login:{k}']}" for k in LOGIN_KINDS))
+    print("skipped: " + ", ".join(f"{k[8:]} {c[k]}" for k in SKIP_KEYS))
+    print("This reports this machine only. Other folders are not read.")
     return 0
