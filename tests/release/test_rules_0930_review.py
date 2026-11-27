@@ -238,3 +238,15 @@ def test_unknown_without_the_fix_step_as_reason_is_a_mismatch(demo):
     edited["rule"] = edited["rule"].replace("; fix not prepared: ", "; card not sent: (fix not prepared) ")
     assert "fix not prepared" in edited["rule"] and "; fix not prepared: " not in edited["rule"]
     assert _recheck(edited)["result"] == "MISMATCH"
+
+
+def test_an_alert_with_a_card_edited_to_fix_not_prepared_is_a_mismatch(demo):
+    """Q-13d-17: a fix card went out, so the fix was prepared; the exception does not apply."""
+    world = demo
+    world.script = axios_script()
+    r = release.dispatch(AXIOS)
+    assert r["verdict"] == "ALERT" and r["package"]["card_id"] and _recheck(r)["result"] == "PASS"
+    edited = json.loads(json.dumps(r))
+    edited["verdict"] = "UNKNOWN"
+    edited["rule"] += "; fix not prepared: x"
+    assert _recheck(edited)["result"] == "MISMATCH"
