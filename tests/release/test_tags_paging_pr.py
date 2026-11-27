@@ -84,3 +84,17 @@ def test_pr_body_leaves_the_receipt_unchanged(world):
     before = copy.deepcopy(r)
     pr.body(r, [])
     assert r == before and TAG_READ in r["package"]["evidence"]
+
+
+def test_a_dependency_named_like_the_tag_line_keeps_its_line_in_the_pr_body(world, monkeypatch, tmp_path):
+    # Q-13j-5: only Pagelog's own tag-read lines are left out, not a rule line that starts the same
+    doc = json.loads(REPLAY.read_text())
+    doc["versions"]["1.14.1"]["dependencies"]["tags read: x"] = "^1.0.0"
+    saved = tmp_path / "dep_named_like_the_tag_line.json"
+    saved.write_text(json.dumps(doc))
+    r = check(world, saved)
+    dep = "tags read: x@^1.0.0 is new since 1.14.0"
+    assert dep in r["package"]["evidence"] and TAG_READ in r["package"]["evidence"]
+    lines = shown(pr_body(world, monkeypatch, r))
+    assert "- " + dep.replace("@", "\uff20") in lines   # the body writes @ as a full-width sign
+    assert f"- {TAG_READ}" not in lines
