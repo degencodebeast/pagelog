@@ -69,3 +69,12 @@ def test_secrets_set_rejects_plain_secret(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert captured.out == "" and "my-plain-secret" not in captured.err
     assert not secrets.check("cron", "my-plain-secret")
+
+
+def test_budget_routes_to_existing_main(monkeypatch):
+    import sys
+    from pagelog import check
+    seen = {}
+    monkeypatch.setattr(check, "main", lambda: seen.setdefault("argv", list(sys.argv)))
+    assert cli.main(["budget"]) == 0
+    assert seen["argv"][1:] == ["budget"]

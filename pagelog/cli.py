@@ -31,7 +31,7 @@ def _run(name: str, fn: Callable[..., Any], *args: Any) -> int:
 
 def _check(args: argparse.Namespace) -> int:
     from pagelog import check
-    sys.argv = ["pagelog", "check", *args.rest]
+    sys.argv = ["pagelog", args.command, *args.rest]
     check.main()
     return 0
 
@@ -67,6 +67,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", metavar="command")
 
     s = sub.add_parser("check", help="run one check: pagelog check <slug> <url>")
+    s.add_argument("rest", nargs=argparse.REMAINDER)
+    s.set_defaults(func=_check)
+
+    s = sub.add_parser("budget", help="spend so far against the full-loop budget")
     s.add_argument("rest", nargs=argparse.REMAINDER)
     s.set_defaults(func=_check)
 
