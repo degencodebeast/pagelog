@@ -84,8 +84,8 @@ PAGE = {
     "footer": "Read only. No paid call runs on this page.",
     "sample": "sample data",
     # /
-    "sentence": ("Pagelog is a keyless agent on a Fly.io Sprite. It watches the packages and "
-                 "pages you depend on, proves what changed, and hands you the fix."),
+    "sentence": ("Pagelog is an agent on a Fly.io Sprite that holds no keys. It watches the "
+                 "packages and pages you depend on, proves what changed, and gives you the fix."),
     "video": "Watch the 3-minute video",
     "video_coming": "Video coming",
     "receipts": "Latest receipts",
