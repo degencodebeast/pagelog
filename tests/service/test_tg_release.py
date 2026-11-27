@@ -136,19 +136,6 @@ def job(ran, gh, monkeypatch):
     return ran
 
 
-@pytest.fixture
-def reopened(monkeypatch):
-    """Until the core ticket adds the reason "job failed" to `cards.reopen`, a fake with the
-    core rules accepts it. `reopened` lists the reasons asked for."""
-    asked = []
-
-    def reopen(card_id, reason):
-        asked.append(reason)
-        return cards.reopen(card_id, "missed" if reason == "job failed" else reason)
-    monkeypatch.setattr(interfaces, "cards_reopen", reopen)
-    return asked
-
-
 def tap(client, card_id):
     update = {"update_id": next(_ids),
               "callback_query": {"id": "cq-9", "data": f"approve:{card_id}",
@@ -176,13 +163,13 @@ def test_approve_opens_the_pr_sets_done_and_confirms_with_the_link(client, card,
 
 
 def test_a_killed_job_reopens_the_card_and_a_second_tap_gives_one_pr(
-        client, card, gh, job, reopened):
+        client, card, gh, job):
     gh.kill_at = "/git/refs"  # killed after the commit, before the branch ref
     tap(client, card.id)
     assert BRANCH not in gh.refs and gh.pulls == [] and approve_receipts() == []
     assert events("approve_job")[-1] == {**events("approve_job")[-1], "status": "failed",
                                          "exit": "timeout"}
-    assert reopened == ["job failed"] and cards.get(card.id).state == "pending"
+    assert cards.get(card.id).state == "pending"
     assert events("card_reopened")[-1]["why"] == "approve job failed (exit timeout)"
 
     gh.kill_at = None
@@ -193,20 +180,19 @@ def test_a_killed_job_reopens_the_card_and_a_second_tap_gives_one_pr(
     assert [a["rule"].split(";")[0] for a in approve_receipts()] == [f"PR opened: {PR_URL}"]
 
 
-def test_an_unknown_pr_result_with_exit_0_does_not_reopen_the_card(client, card, gh, job, reopened):
+def test_an_unknown_pr_result_with_exit_0_does_not_reopen_the_card(client, card, gh, job):
     gh.fail_at = "/pulls"
     tap(client, card.id)
     assert approve_receipts()[0]["verdict"] == "UNKNOWN" and gh.pulls == []
     assert events("approve_job")[-1]["status"] == "done"
-    assert reopened == [] and cards.get(card.id).state == "approved"
+    assert events("card_reopened") == [] and cards.get(card.id).state == "approved"
 
 
 def test_job_failed_on_the_real_core(client, card, gh, job):
-    """The real `cards.reopen`, no fake. Until core ticket 05k accepts "job failed", core
-    refuses it: the card stays approved with a `card_not_reopened` line. After 05k, change the
-    two lines marked "05k"."""
+    """The real `cards.reopen` (core ticket 05k accepts "job failed"): the card is pending
+    again, with one `card_reopened` line."""
     gh.kill_at = "/git/refs"
     tap(client, card.id)
-    assert cards.get(card.id).state == "approved"  # 05k: "pending"
-    [line] = events("card_not_reopened")  # 05k: events("card_reopened")
+    assert cards.get(card.id).state == "pending"
+    [line] = events("card_reopened")
     assert line["why"] == "approve job failed (exit timeout)"
