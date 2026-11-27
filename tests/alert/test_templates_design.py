@@ -1,9 +1,18 @@
 """08b: the alert templates show the final words and line order from pagelog/design."""
+import pytest
+
 from pagelog.alert import templates
+from pagelog.core import config
 from pagelog.design import text
 
 M, F = text.MESSAGE, text.FIX_CARD
 PREFIX = "9b17e4d0a6c25f38"
+
+
+@pytest.fixture(autouse=True)
+def home(monkeypatch, tmp_path):
+    monkeypatch.setenv("PAGELOG_HOME", str(tmp_path))
+    return tmp_path
 
 
 def page(verdict="ALERT", **kw):
@@ -30,7 +39,7 @@ def package(**kw):
 
 
 def recheck(rid):
-    return M["recheck"].format(public_url=templates.PUBLIC_URL, receipt_id=rid)
+    return M["recheck"].format(public_url="", receipt_id=rid)
 
 
 def test_alert_lines_and_order_come_from_design():
@@ -104,6 +113,21 @@ def test_cost_item_without_a_name_shows_the_design_word():
     assert templates.cost_line({"items": [], "total": 0}) == M["cost"].format(total="0.0000")
 
 
-def test_no_public_url_keeps_the_relative_recheck_link():
-    # Q-08b-1: no config key names the public base URL, so the link stays relative.
+def test_no_public_url_keeps_the_relative_recheck_link(home):
+    # Q-08b-3: public_url defaults to "", so the link stays relative.
+    assert config.load().public_url == ""
     assert templates.recheck_line("a/b") == "Re-check: /verify/a/b"
+
+
+def test_public_url_from_config_goes_in_the_recheck_link(home):
+    config.set_value("public_url", "https://host.test")
+    assert templates.recheck_line("a/b") == "Re-check: https://host.test/verify/a/b"
+
+
+@pytest.mark.parametrize("bad", ["http://host.test", "https://host.test/"])
+def test_bad_public_url_fails_on_set_and_on_load(home, bad):
+    with pytest.raises(ValueError, match="public_url must start with https://"):
+        config.set_value("public_url", bad)
+    config.path().write_text(f'public_url = "{bad}"\n')
+    with pytest.raises(ValueError, match="public_url must start with https://"):
+        config.load()

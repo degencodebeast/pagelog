@@ -1,6 +1,6 @@
 """Private config file <home>/config.toml (outside the repo).
 
-Top level keys: chat_id, day_cap_usd, month_cap_usd, video_url, demo_repo.
+Top level keys: chat_id, day_cap_usd, month_cap_usd, video_url, demo_repo, public_url.
 Watches are `[[watch]]` tables. Set one field with `watch.<slug>.<field>`.
 """
 from __future__ import annotations
@@ -18,7 +18,7 @@ from pagelog.core import home
 from pagelog.core.interfaces import Config, WatchConfig
 
 _TOP = {"chat_id": str, "video_url": str, "day_cap_usd": float, "month_cap_usd": float,
-        "demo_repo": str}
+        "demo_repo": str, "public_url": str}
 _WATCH = {f.name: f.type for f in fields(WatchConfig)}
 _INT = {"render_wait_ms"}
 REPO = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}")
@@ -28,6 +28,13 @@ def check_repo(repo: str) -> str:
     if not isinstance(repo, str) or not REPO.fullmatch(repo) or ".." in repo:
         raise ValueError(f"not an owner/repo name: {repo!r}")
     return repo
+
+
+def check_public_url(url: str) -> str:
+    """"" (relative Re-check links) or an https:// base URL with no trailing slash."""
+    if url and (not isinstance(url, str) or not url.startswith("https://") or url.endswith("/")):
+        raise ValueError(f"public_url must start with https:// and have no trailing slash: {url!r}")
+    return url
 
 
 def path():
@@ -50,6 +57,7 @@ def load() -> Config:
             raise ValueError(f"watch {w.get('slug')!r}: kind must be page or npm")
         watches.append(WatchConfig(**{k: v for k, v in w.items() if k in _WATCH}))
     top = {k: raw[k] for k in _TOP if k in raw}
+    check_public_url(top.get("public_url", ""))
     return Config(watches=tuple(watches), **top)
 
 
@@ -69,6 +77,8 @@ def set_value(key: str, value: str) -> None:
                 raise ValueError(
                     "demo_repo must look like owner/name (a GitHub owner and repository name)"
                 ) from None
+        if key == "public_url":
+            check_public_url(value)
         raw[key] = _TOP[key](value)
         if _TOP[key] is float and not (math.isfinite(raw[key]) and raw[key] >= 0):
             raise ValueError(f"{key} must be a finite number, 0 or more")

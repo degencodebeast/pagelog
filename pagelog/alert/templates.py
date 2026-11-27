@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from pagelog.core import config
 from pagelog.design.text import (ALERT_ORDER, BUTTONS, EMPTY, FIX_CARD, FIX_CARD_ORDER, MESSAGE,
                                  REPLY, UNKNOWN_ORDER, cost_name)
 
@@ -18,7 +19,6 @@ MAX_TEXT = 4096  # Telegram's limit for one message
 CUT_NOTE = "(cut; the full record is in the ledger)"
 _LIST_PREFIX = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 FIXED = ("hash", "cost", "recheck")  # never cut by `fit`
-PUBLIC_URL = ""  # no config key names the public base URL yet (Q-06-9, Q-08b-1)
 
 
 def trim(text: Any, cap: int = 200) -> str:
@@ -70,7 +70,7 @@ def hash_line(prefix: str | None) -> str:
 
 
 def recheck_line(receipt_id: str | None) -> str:
-    return MESSAGE["recheck"].format(public_url=PUBLIC_URL, receipt_id=receipt_id)
+    return MESSAGE["recheck"].format(public_url=config.load().public_url, receipt_id=receipt_id)
 
 
 def _lay_out(order: tuple[str, ...], lines: dict[str, str | None]) -> str:
