@@ -118,19 +118,20 @@ def _package(copy: bytes, rcpt: Receipt) -> dict[str, Any]:
     saved = sorted(pkg.get("rules_fired") or [])
     if fired != saved:
         return _out("MISMATCH", f"suspect rules fired {fired}, the receipt says {saved}", rcpt)
-    if "last_seen" in pkg:  # a 13d receipt: the verdict and the pin target re-check too
-        want = I.release_outcome(copy, rcpt.get("tags") or [], pkg["last_seen"])
-        got = rcpt.get("verdict")
-        # Q-13d-16: only a recomputed ALERT may end as UNKNOWN, and only with the fix step
-        # named as the reason ("<rules>; fix not prepared: <problems>", from dispatch) and no
-        # fix card sent (Q-13d-17: a card goes out only after the fix is prepared).
-        if got != want["verdict"] and not (want["verdict"] == "ALERT" and got == "UNKNOWN"
-                                           and "; fix not prepared: " in (rcpt.get("rule") or "")
-                                           and pkg.get("card_id") is None):
-            return _out("MISMATCH", f"verdict {got}, the rules give {want['verdict']}", rcpt)
-        if pkg.get("good") != want["good"]:
-            return _out("MISMATCH", f"good pin target {pkg.get('good')}, the rules give "
-                        f"{want['good']}", rcpt)
+    # TC69: every package receipt re-checks the verdict and the pin target; without a
+    # last_seen the rules run with no walk state, so a receipt cannot pick its scope.
+    want = I.release_outcome(copy, rcpt.get("tags") or [], pkg.get("last_seen"))
+    got = rcpt.get("verdict")
+    # Q-13d-16: only a recomputed ALERT may end as UNKNOWN, and only with the fix step
+    # named as the reason ("<rules>; fix not prepared: <problems>", from dispatch) and no
+    # fix card sent (Q-13d-17: a card goes out only after the fix is prepared).
+    if got != want["verdict"] and not (want["verdict"] == "ALERT" and got == "UNKNOWN"
+                                       and "; fix not prepared: " in (rcpt.get("rule") or "")
+                                       and pkg.get("card_id") is None):
+        return _out("MISMATCH", f"verdict {got}, the rules give {want['verdict']}", rcpt)
+    if pkg.get("good") != want["good"]:
+        return _out("MISMATCH", f"good pin target {pkg.get('good')}, the rules give "
+                    f"{want['good']}", rcpt)
     return _out("PASS", "copy hash and suspect rules match the receipt", rcpt)
 
 
