@@ -145,10 +145,13 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
     # reference version's manifest (`rules.tag_repo`): the release under check is the attacker's input.
     last = None if replay else _seen(watch.slug)
     target = rules.target(doc)
-    repo, tags = rules.tag_repo(doc, last), None
+    repo, tags, tag_line = rules.tag_repo(doc, last), None, []
     if repo:
         try:
-            tags = sources.tags(repo)
+            tags, pages = sources.tags_read(repo)
+            tag_line = [f"tags read: {pages} pages, {len(tags)} tags"]
+        except sources.TooManyTags:
+            tag_line = ["tag list not used: too many tags (more than 2000)"]
         except Refused as e:
             refusals.append(agent.refusal_dict(e.refusal))
         except GatewayError:
@@ -169,7 +172,7 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
             kept = kept if isinstance(kept, str) and kept.strip() else None
             _mark_seen(watch.slug, target, rules.state_rules(doc, tags or [], flagged, judged, kept),
                        rules.releases(doc), flagged, judged, kept)
-    evidence = [e for f in flags for e in f["evidence"]] + rules.notes(doc, tags)
+    evidence = [e for f in flags for e in f["evidence"]] + rules.notes(doc, tags) + tag_line
     readme = doc.get("readme") or ((doc["versions"].get(target) or {}).get("readme") or "")
     readme = readme if isinstance(readme, str) else ""
     pkg: dict[str, Any] = {"name": package, "good": None, "bad": bad,

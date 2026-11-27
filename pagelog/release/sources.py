@@ -82,13 +82,33 @@ def github(path: str, payload: dict[str, Any] | None = None) -> Any:
     return _json(r.body, f"GitHub {path}")
 
 
+class TooManyTags(Unknown):
+    """The tag list is longer than the cap (TC86): unknown, no retry."""
+
+
+def tags_read(repo: str) -> tuple[list[str], int]:
+    """TC11 code step, TC86 paging: `GET /repos/<owner>/<repo>/tags?per_page=100&page=N`
+    until a page has fewer than 100 entries. Returns (names, pages read). More than 2000
+    tags (page 21 not empty): raises TooManyTags. A failed page: no partial list."""
+    repo, names, page = check_repo(repo), [], 0
+    while True:
+        page += 1
+        got = github(f"/repos/{repo}/tags?per_page=100&page={page}")
+        if not isinstance(got, list):
+            raise Unknown("GitHub tags reply has an unexpected shape (no retry)")
+        if page == 21 and got:
+            raise TooManyTags("too many tags (more than 2000) (no retry)")
+        try:
+            names += [t["name"] for t in got if isinstance(t["name"], str)]
+        except (KeyError, TypeError) as e:
+            raise Unknown("GitHub tags reply has an unexpected shape (no retry)") from e
+        if len(got) < 100:
+            return names, page
+
+
 def tags(repo: str) -> list[str]:
-    """TC11 code step: `GET /repos/<owner>/<repo>/tags`, one page of 100."""
-    try:
-        return [t["name"] for t in github(f"/repos/{check_repo(repo)}/tags?per_page=100")
-                if isinstance(t["name"], str)]
-    except (KeyError, TypeError) as e:
-        raise Unknown("GitHub tags reply has an unexpected shape (no retry)") from e
+    """The tag names of `tags_read` (the agent's tag tool)."""
+    return tags_read(repo)[0]
 
 
 def repo_files(repo: str, paths: tuple[str, ...]) -> dict[str, Any]:
