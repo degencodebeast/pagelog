@@ -7,8 +7,13 @@
   is gone from the registry, so its entry is staged from the sources below. It is the
   `package.json` of 1.14.0 with two changes: `"plain-crypto-js": "^4.2.1"` is added to
   `dependencies`, and the `"prepare": "husky"` script is absent. Every other `package.json`
-  field, including `repository`, equals 1.14.0. Registry metadata of 1.14.1 has no
-  `trustedPublisher` and no `gitHead`.
+  field, including `repository`, equals 1.14.0. No registry metadata is staged for 1.14.1
+  (`_npmUser`, `dist`, `_id`, `_nodeVersion`, `_npmVersion`, `_hasShrinkwrap`, `directories`,
+  `gitHead`). So the entry has no trusted publisher and no provenance attestation, and the
+  rule `trusted_publisher_dropped` reads both facts from that absence. Sources for it:
+  StepSecurity ("no OIDC binding and no gitHead") and derp.ca ("No GitHub commit, tag, or
+  OIDC binding exists for either malicious version"), both listed below. `directories` is npm
+  publish metadata, not `package.json`.
   `dist-tags.latest` is set to 1.14.1, as at the time of the incident.
 - `axios_tags.synthetic.json`: synthetic, labelled tag list (v1.14.0 exists, v1.14.1 does not).
 - `testpkg_record.synthetic.json`: synthetic, labelled record of the Pagelog test package

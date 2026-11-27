@@ -709,7 +709,7 @@
    "version": "1.14.0"
   },
   "1.14.1": {
-   "_pagelog_replay": "staged from the incident sources (see README): package.json of 1.14.0 plus plain-crypto-js ^4.2.1, without the prepare script; no trusted publisher, no gitHead; no tag",
+   "_pagelog_replay": "staged from the incident sources (see README): package.json of 1.14.0 plus plain-crypto-js ^4.2.1, without the prepare script. No registry metadata is staged (_npmUser, dist, _id, _nodeVersion, _npmVersion, _hasShrinkwrap, directories, gitHead), so the entry has no trusted publisher and no provenance attestation; sources: StepSecurity (no OIDC binding, no gitHead) and derp.ca (no GitHub commit, tag, or OIDC binding). directories is npm publish metadata, not package.json. No tag.",
    "author": {
     "name": "Matt Zabriskie"
    },
