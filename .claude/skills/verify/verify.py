@@ -163,18 +163,23 @@ def drive_page_loop():
     behind `pagelog check --watch`) in a throwaway home. FAKED here: Apify and Telegram (one mock
     gateway transport), the scorer, the Box (MemoryBox), the clock and the scan. REAL here: the
     fetch, clean, diff and verdict rules, the receipt, the alert text, the ledger and the budget."""
-    sys.path.insert(0, ROOT)
-    sys.path.insert(0, os.path.join(ROOT, "tests", "integration", "page_loop"))
-    from pathlib import Path
-    from pagelog import watch
-    from page_world import PAGE_A, Patch, World
-
-    print("  faked: Apify, Telegram, scorer, Box, clock, scan. real: watch.job chain, rules, alert text.")
-    patch = Patch()
+    added = [ROOT, os.path.join(ROOT, "tests", "integration", "page_loop")]
+    for d in added:
+        sys.path.insert(0, d)
+    patch = None
     try:
+        from pathlib import Path
+        from pagelog import watch
+        from page_world import PAGE_A, Patch, World
+
+        print("  faked: Apify, Telegram, scorer, Box, clock, scan. real: watch.job chain, rules, alert text.")
+        patch = Patch()
         return _drive_page_loop(patch, World, PAGE_A, Path(os.environ["HOME"]) / "pagelog-home", watch)
     finally:
-        patch.undo()  # the drive may run inside a larger process: leave no fake or env behind
+        if patch:
+            patch.undo()  # the drive may run inside a larger process: leave no fake or env behind
+        for d in added:
+            sys.path.remove(d)
 
 
 def _drive_page_loop(patch, World, PAGE_A, home, watch):
@@ -194,16 +199,21 @@ def _drive_page_loop(patch, World, PAGE_A, home, watch):
     step("baseline copy", PAGE_A, "2026-11-27T08:00:00+00:00", "FIRST COPY", 0, 0)
     step("cosmetic edit is silent", PAGE_A.replace("Price:", "**Price:**").replace("# Plans\n", "# Plans\n\n\n"),
          "2026-11-27T09:00:00+00:00", "NO CHANGE", 0, 0)
-    r = step("price edit", PAGE_A.replace("$20", "$30"), "2026-11-27T10:00:00+00:00", "ALERT", 1, 1)
+    reword = PAGE_A.replace("shared inbox", "team inbox")
+    world.score = 0
+    step("wording edit, scorer says 0: IGNORED and silent", reword, "2026-11-27T09:30:00+00:00",
+         "IGNORED", 0, 1)
+    world.score = 2
+    r = step("price edit", reword.replace("$20", "$30"), "2026-11-27T10:00:00+00:00", "ALERT", 1, 2)
     text = world.messages()[0]
     results.append(("alert shows the change and the cost line",
                     all(t in text for t in ("$20", "$30", "Cost: USD")) and r["alert"]["message_id"],
                     text.splitlines()[0]))
-    r = step("failed fetch (empty page)", "", "2026-11-27T11:00:00+00:00", "UNKNOWN", 2, 1)
+    r = step("failed fetch (empty page)", "", "2026-11-27T11:00:00+00:00", "UNKNOWN", 2, 2)
     last = world.messages()[-1]
-    results.append(("UNKNOWN names the reason, has no copy and made no score call",
+    results.append(("UNKNOWN names the reason, has no copy and made no new score call",
                     last.startswith("UNKNOWN: demo") and "Reason:" in last and "Hash: no copy" in last
-                    and r["kind"] == "unknown" and len(world.score_calls) == 1, last.splitlines()[0]))
+                    and r["kind"] == "unknown" and len(world.score_calls) == 2, last.splitlines()[0]))
     for name, good, detail in results:
         print(f"  drive [{'ok' if good else 'FAIL'}] {name} {detail}")
     return 0 if all(r[1] for r in results) else 1

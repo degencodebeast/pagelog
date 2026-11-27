@@ -39,7 +39,7 @@ def test_drive_calls_the_watch_job_and_not_the_old_route(in_home, monkeypatch, c
     monkeypatch.setattr(job, "check", spy)
     monkeypatch.setattr(watch, "check", spy)
     assert V.drive_page_loop() == 0
-    assert len(calls) == 4  # first copy, cosmetic edit, price edit, failed fetch
+    assert len(calls) == 5  # first copy, cosmetic, wording, price, failed fetch
     assert "pagelog.check" not in sys.modules
     assert "watch.job chain" in capsys.readouterr().out
 
@@ -76,7 +76,7 @@ def _state():
     env = {k: os.environ.get(k) for k in ("PAGELOG_HOME", "PAGELOG_NOW", "HOME", "NO_PROXY",
                                           "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
                                           "PAGELOG_SAMPLE_DATA")}
-    return {"transport": gateway.TRANSPORT, "box": store.BOX, "urls": gateway._urls,
+    return {"path": list(sys.path), "transport": gateway.TRANSPORT, "box": store.BOX, "urls": gateway._urls,
             "score": scoring.score, "scan_run": interfaces.scan_run, "env": env}
 
 
