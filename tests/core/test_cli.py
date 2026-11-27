@@ -102,3 +102,11 @@ def test_secrets_set_rejects_extra_lines(monkeypatch):
     monkeypatch.setattr("sys.stdin", io.StringIO(good + "\nextra\n"))
     assert cli.main(["secrets", "set", "cron"]) == 1
     assert not secrets.check("cron", "k")
+
+
+def test_breach_check_calls_both_functions_with_no_extra_arguments(monkeypatch):
+    calls = []
+    monkeypatch.setattr(cli.I, "scan_policy_exit", lambda *a, **k: calls.append(("policy_exit", a, k)) or 0)
+    monkeypatch.setattr(cli.I, "scan_breach_check", lambda *a, **k: calls.append(("breach_check", a, k)) or {})
+    assert cli.main(["breach-check"]) == 0
+    assert calls == [("policy_exit", (), {}), ("breach_check", (0,), {})]

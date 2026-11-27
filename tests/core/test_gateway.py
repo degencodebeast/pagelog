@@ -218,3 +218,44 @@ def test_bad_url_is_unknown(monkeypatch, url):
         gateway.call("GET", url)
     with pytest.raises(Unknown):
         direct.call("exa mple", "GET", "/x\n")
+
+
+@pytest.mark.parametrize("reply,status,message", [
+    (httpx.Response(302, headers={"location": "https://x.test/b"}), 302,
+     "GET https://x.test/a -> HTTP 302 (no retry)"),
+    (httpx.Response(500, text="boom"), 500, "GET https://x.test/a -> HTTP 500 (no retry)"),
+    (httpx.Response(204), 204, "GET https://x.test/a -> HTTP 204 with an empty body (no retry)"),
+    (httpx.Response(403, text="nope"), 403,
+     "GET https://x.test/a -> 403 with an unknown body (no retry)"),
+])
+def test_unknown_carries_the_http_status_and_keeps_its_message(monkeypatch, reply, status, message):
+    use(monkeypatch, lambda req: reply)
+    with pytest.raises(Unknown) as e:
+        gateway.call("GET", "https://x.test/a")
+    assert e.value.status == status and str(e.value) == message
+
+
+def test_unknown_from_a_send_error_has_no_status(monkeypatch):
+    def boom(req):
+        raise httpx.ConnectError("down")
+
+    use(monkeypatch, boom)
+    with pytest.raises(Unknown) as e:
+        gateway.call("GET", "https://x.test/a")
+    assert e.value.status is None and "ConnectError (no retry)" in str(e.value)
+    assert Unknown("x").status is None
+
+
+def test_a_reply_that_is_not_json_gives_unknown_with_its_status(monkeypatch):
+    use(monkeypatch, lambda req: httpx.Response(200, content=b"<html>"))
+    with pytest.raises(Unknown) as e:
+        gateway.call_json("GET", "https://x.test/a")
+    assert e.value.status == 200
+    assert str(e.value) == "GET https://x.test/a -> body is not JSON (no retry)"
+
+
+def test_unknown_takes_one_message_and_a_keyword_only_status():
+    with pytest.raises(TypeError):
+        Unknown("a", 403)
+    e = Unknown("a", status=403)
+    assert e.args == ("a",) and str(e) == "a" and e.status == 403

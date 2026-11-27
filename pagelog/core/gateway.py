@@ -57,12 +57,12 @@ def classify(method: str, url: str, r: Response) -> Response:
     if r.status == 403:
         layer = refusal_layer(text)
         if layer is None:
-            raise Unknown(f"{call} -> 403 with an unknown body (no retry)")
+            raise Unknown(f"{call} -> 403 with an unknown body (no retry)", status=403)
         raise Refused(Refusal(layer, 403, text[:500], call))
     if not 200 <= r.status < 300:
-        raise Unknown(f"{call} -> HTTP {r.status} (no retry)")
+        raise Unknown(f"{call} -> HTTP {r.status} (no retry)", status=r.status)
     if not r.body.strip():
-        raise Unknown(f"{call} -> HTTP {r.status} with an empty body (no retry)")
+        raise Unknown(f"{call} -> HTTP {r.status} with an empty body (no retry)", status=r.status)
     return r
 
 
@@ -77,7 +77,7 @@ def call_json(method: str, url: str, payload: Any = None, timeout: float = 200) 
     try:
         return json.loads(r.body)
     except ValueError as e:
-        raise Unknown(mask(f"{method} {url} -> body is not JSON (no retry)")) from e
+        raise Unknown(mask(f"{method} {url} -> body is not JSON (no retry)"), status=r.status) from e
 
 
 def urls() -> dict[str, str]:
