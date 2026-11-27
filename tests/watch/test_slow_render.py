@@ -85,3 +85,15 @@ def test_a_non_list_read_is_a_shape_error_with_no_further_read(world, slept, rep
     assert r["verdict"] == "UNKNOWN" and "Apify reply has an unexpected shape" in r["rule"]
     assert len(reads(world)) == 1 and slept == []
     assert not any(e["event"] == "fetch_pending" for e in world.ledger())
+
+
+@pytest.mark.parametrize("run", [{"id": "R1", "status": "READY"},
+                                 {"id": "R1", "defaultDatasetId": None, "status": "READY"}])
+def test_a_non_final_run_with_no_dataset_id_is_a_shape_error_with_no_read(world, slept, run):
+    world.run = {"data": run}
+    world.reads = [[GOOD]]
+    r = world.run_check()[0]
+    assert r["verdict"] == "UNKNOWN" and "Apify reply has an unexpected shape" in r["rule"]
+    assert reads(world) == [] and slept == []
+    assert not any(e["event"] == "fetch_pending" for e in world.ledger())
+    assert any(e["event"] == "fetch_run" and e["run_id"] == "R1" for e in world.ledger())

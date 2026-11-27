@@ -56,6 +56,8 @@ def fetch(watch: WatchConfig) -> dict[str, Any]:
             out["reason"] = f"Apify run status {run.get('status')}"
             return out
         else:  # not final: read the same run's dataset, never a second run
+            if out["dataset_id"] is None:
+                raise TypeError("non-final run has no dataset id")
             for n in range(READS):
                 if n:
                     SLEEP(READ_GAP_S)
