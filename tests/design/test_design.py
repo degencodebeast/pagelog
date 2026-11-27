@@ -53,13 +53,27 @@ def ratio(a: str, b: str) -> float:
 
 # --- no outside host -------------------------------------------------------------------
 
+REMOTE = re.compile(r"([a-z][a-z0-9+.-]*:|//)", re.I)
+
+
+def remote_targets(css: str) -> list[str]:
+    """Targets of url() and @import that name a scheme or another host."""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    targets = re.findall(r"url\(\s*['\"]?([^'\")]*)", css, flags=re.I)
+    targets += re.findall(r"@import\s+(?:url\()?\s*['\"]?([^'\")\s;]+)", css, flags=re.I)
+    return [t for t in targets if REMOTE.match(t.strip())]
+
+
 def test_css_calls_no_other_host():
-    for target in re.findall(r"url\(\s*['\"]?([^'\")]*)", NO_COMMENTS, flags=re.I):
-        assert not re.match(r"([a-z][a-z0-9+.-]*:|//)", target, flags=re.I), target
-    for target in re.findall(r"@import\s+(?:url\()?\s*['\"]?([^'\")\s;]+)", NO_COMMENTS,
-                             flags=re.I):
-        assert not re.match(r"([a-z][a-z0-9+.-]*:|//)", target, flags=re.I), target
+    assert remote_targets(SOURCE) == []
     assert "googleapis" not in SOURCE and "gstatic" not in SOURCE
+
+
+def test_host_check_allows_own_relative_font_files():
+    own = "@font-face{font-family:'Public Sans';src:url(fonts/public-sans-400.woff2) format('woff2');font-display:swap}"
+    assert remote_targets(own) == []
+    assert remote_targets(own.replace("fonts/", "https://cdn.example/")) != []
+    assert remote_targets("@import '//fonts.example/x.css';") != []
 
 
 def test_fonts_named_in_one_block_with_system_fallback():
@@ -71,7 +85,7 @@ def test_fonts_named_in_one_block_with_system_fallback():
         assert VARS[name].endswith(fallback)
     for sel, decls in RULES.items():
         for k, v in decls.items():
-            if not k.startswith("--font-") and re.search(r"Bricolage|Public Sans|JetBrains", v):
+            if sel != "@font-face" and not k.startswith("--font-") and re.search(r"Bricolage|Public Sans|JetBrains", v):
                 pytest.fail(f"{sel} names a font outside the font block")
 
 
