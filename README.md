@@ -37,6 +37,13 @@ These counts come only from receipts that exist. They are not a rate.
 - Two spend caps stop paid calls. The code defaults are USD 0.10 a day (`day_cap_usd`) and USD 3.00 a month (`month_cap_usd`). This deployment sets [TAKE: deployed caps from the live config, USD 0.20 a day and USD 4.50 a month]. When the day cap is spent, checks pause until the next day.
 - The release agent has six read tools and no write, merge or Box tool. Its tool call limit is six.
 
+## Why a Sprite
+
+- The Sprite holds no key. Pagelog sends no API key on a model call, and it stores a secret only as its SHA-256. The key and login scan never prints a matched value. Live scan: [TAKE: receipt link]
+- Pagelog records a gateway 403 refusal with its layer: our block list, our allow list or the connector list. A 403 with any other body is an unknown result. Live refusals: [TAKE: live 403 lines]
+- The release agent has no Box tool. The breach check tries a Box delete and a Box overwrite of a saved copy, records each refusal, and stops if one passes. Live result: [TAKE: breach-check receipt link]
+- Anyone can re-check a verdict at `/verify` for free. One edited byte in a copy gives MISMATCH. Receipt: [TAKE: receipt link]
+
 ## Connector rights
 
 Read rights: the tag list of each watched repository, and ref, commit, tree and blob reads on the demo repo. Write rights: branch, commit and pull request on the demo repo only; main is blocked.
@@ -155,6 +162,20 @@ The key and login scan reports counts and pattern names only, never a matched va
 | A saved copy is written to Box and checked before the Sprite cache gets it. | file: pagelog/core/store.py |
 | A re-check never calls the model. | test: tests/verify/test_recheck.py::test_never_calls_the_model |
 | The key and login scan never prints a matched value. | test: tests/scan/test_scan.py::test_no_value_leaks |
+| The Sprite holds no key. | [TAKE: receipt link] |
+| The key and login scan never prints a value it scans in the environment. | test: tests/scan/test_scan.py::test_env_values_scanned_never_printed |
+| A 403 refusal from our block list is recorded with its layer. | test: tests/core/test_gateway.py::test_403_body_maps_to_layer[our_block_list] |
+| A 403 refusal from the connector list is recorded with its layer. | test: tests/core/test_gateway.py::test_403_body_maps_to_layer[connector_list] |
+| A 403 with any other body is an unknown result. | test: tests/core/test_gateway.py::test_unknown_403_body_is_unknown |
+| The live gateway refuses paths outside the allow lists with 403. | [TAKE: live 403 lines] |
+| The breach check records the Box delete and overwrite refusals with their layers, and the copy stays unchanged. | test: tests/scan/test_breach.py::test_both_box_calls_get_403_with_their_layers_and_the_copy_is_unchanged |
+| The breach check stops and records an ALERT when a Box delete passes. | test: tests/scan/test_breach.py::test_a_passed_delete_stops_the_run_and_is_recorded |
+| The breach check stops and records an ALERT when a Box overwrite passes. | test: tests/scan/test_breach.py::test_a_passed_overwrite_stops_the_run_and_is_recorded |
+| The live gateway refuses a Box delete and a Box overwrite of a saved copy. | [TAKE: breach-check receipt link] |
+| A re-check of untouched files gives PASS. | test: tests/verify/test_recheck.py::test_pass_on_untouched_files |
+| A re-check after one edited byte gives MISMATCH. | test: tests/verify/test_recheck.py::test_mismatch_after_one_edited_byte |
+| `/verify` passes on a real loop receipt with no paid call. | test: tests/service/test_service_pages.py::test_verify_pass_on_a_real_loop_receipt_with_no_paid_call |
+| A live receipt re-checks PASS at `/verify`. | [TAKE: receipt link] |
 | The live key scan found no key pattern and counts one login file from the Sprite base image. | [TAKE: receipt link] |
 | A repository move is read back at most 20 stable releases. | file: pagelog/release/rules.py |
 | npm hooks were sunset in July 2024. | url: https://github.blog/changelog/2024-07-16-sunset-notice-npm-hooks-api-endpoints/ |
