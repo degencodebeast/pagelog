@@ -1,4 +1,5 @@
 """pagelog.design: the stylesheet and the final words from the design export (ticket 06)."""
+import hashlib
 import re
 
 import pytest
@@ -87,6 +88,31 @@ def test_fonts_named_in_one_block_with_system_fallback():
         for k, v in decls.items():
             if sel != "@font-face" and not k.startswith("--font-") and re.search(r"Bricolage|Public Sans|JetBrains", v):
                 pytest.fail(f"{sel} names a font outside the font block")
+
+
+FONTS = CSS.parent / "static" / "fonts"
+FACES = re.findall(r"@font-face\{([^{}]*)\}", NO_COMMENTS)
+
+
+def test_every_font_face_is_a_relative_woff2_that_exists():
+    assert len(FACES) == 7
+    for face in FACES:
+        assert "font-display:swap" in face and "font-style:normal" in face
+        src = re.search(r"src:url\(([^)]+)\) format\(\"woff2\"\)", face)
+        assert src and not REMOTE.match(src.group(1)), face
+        path = CSS.parent / src.group(1)
+        assert path.is_file() and path.read_bytes()[:4] == b"wOF2", src.group(1)
+        family = re.search(r"font-family:'([^']+)'", face).group(1)
+        assert any(VARS[v].startswith(f"'{family}',") for v in
+                   ("--font-display", "--font-body", "--font-mono")), family
+
+
+def test_font_files_match_sha256sums():
+    sums = dict(reversed(line.split()) for line in (FONTS / "SHA256SUMS").read_text().splitlines())
+    woff2 = sorted(p.name for p in FONTS.glob("*.woff2"))
+    assert sorted(sums) == woff2 and len(woff2) == 7
+    for name, digest in sums.items():
+        assert hashlib.sha256((FONTS / name).read_bytes()).hexdigest() == digest, name
 
 
 def test_no_script_and_no_dash():

@@ -1,8 +1,15 @@
 /* Pagelog public pages. Static CSS, no JavaScript. Direction: post office counter. */
 
-/* Font source: the one place that names fonts. No font host is linked, so a browser uses the
-   named font only if it is installed and else the system fallback. To self-host, add
-   @font-face rules here with url(fonts/<file>.woff2) served from this same site. */
+/* Font source: the one place that names fonts. Self-hosted latin subsets from Fontsource
+   (SIL Open Font License 1.1, see static/fonts/README.md), served from this same site; no
+   font host is linked. Paths are relative to this file. */
+@font-face{font-family:'Bricolage Grotesque';font-style:normal;font-weight:800;font-display:swap;src:url(static/fonts/bricolage-grotesque-latin-800-normal.woff2) format("woff2")}
+@font-face{font-family:'Public Sans';font-style:normal;font-weight:400;font-display:swap;src:url(static/fonts/public-sans-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:'Public Sans';font-style:normal;font-weight:600;font-display:swap;src:url(static/fonts/public-sans-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:'Public Sans';font-style:normal;font-weight:700;font-display:swap;src:url(static/fonts/public-sans-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:400;font-display:swap;src:url(static/fonts/jetbrains-mono-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:600;font-display:swap;src:url(static/fonts/jetbrains-mono-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:700;font-display:swap;src:url(static/fonts/jetbrains-mono-latin-700-normal.woff2) format("woff2")}
 :root{
   --font-display:'Bricolage Grotesque',system-ui,sans-serif;
   --font-body:'Public Sans',system-ui,sans-serif;
