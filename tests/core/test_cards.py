@@ -88,6 +88,26 @@ def test_reopen_then_approve_again(clock):
     assert cards.decide(c.id, "approved").state == "approved"
 
 
+def test_reopen_job_failed(clock):
+    c = cards.create("r", {})
+    cards.decide(c.id, "approved")
+    back = cards.reopen(c.id, "job failed")
+    assert back.state == "pending" and back.decided_utc is None
+    assert cards.decide(c.id, "approved").state == "approved"
+
+
+@pytest.mark.parametrize("state", ["pending", "declined", "done"])
+def test_reopen_job_failed_refuses_other_states(clock, tmp_path, state):
+    c = cards.create("r", {})
+    if state != "pending":
+        cards.decide(c.id, state)
+    f = tmp_path / "cards" / f"{c.id}.json"
+    before = f.read_bytes()
+    with pytest.raises(ValueError):
+        cards.reopen(c.id, "job failed")
+    assert f.read_bytes() == before
+
+
 @pytest.mark.parametrize("state", ["pending", "declined", "done"])
 def test_reopen_refuses_other_states(clock, tmp_path, state):
     c = cards.create("r", {})
@@ -107,6 +127,8 @@ def test_reopen_bad_reason_and_unknown_card(clock, tmp_path):
     before = f.read_bytes()
     with pytest.raises(ValueError):
         cards.reopen(c.id, "because")
+    with pytest.raises(ValueError):
+        cards.reopen(c.id, "job failed ")
     assert f.read_bytes() == before
     with pytest.raises(KeyError):
         cards.reopen("0123456789abcdef", "missed")

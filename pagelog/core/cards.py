@@ -98,11 +98,11 @@ def decide(card_id: str, decision: Literal["approved", "declined", "done"]) -> C
         return card
 
 
-def reopen(card_id: str, reason: Literal["missed", "failed to start"]) -> Card:
+def reopen(card_id: str, reason: Literal["missed", "failed to start", "job failed"]) -> Card:
     """Under the lock of `decide`: an approved card goes back to pending. ValueError (nothing
     written) for a bad reason, any other state, or a card older than 24 hours. The reason is
     checked, not stored: a card has no field for it."""
-    if reason not in ("missed", "failed to start"):
+    if reason not in ("missed", "failed to start", "job failed"):
         raise ValueError(f"bad reason: {reason!r}")
     _read(card_id)  # unknown card: KeyError, no lock file
     with _lock(card_id):

@@ -359,9 +359,9 @@ def cards_decide(card_id: str, decision: Literal["approved", "declined", "done"]
 
 
 @_forward("pagelog.core.cards", "reopen")
-def cards_reopen(card_id: str, reason: Literal["missed", "failed to start"]) -> Card:
+def cards_reopen(card_id: str, reason: Literal["missed", "failed to start", "job failed"]) -> Card:
     """Under the lock of `decide`: an approved card goes back to `pending`. Writes nothing and
-    raises ValueError for a reason other than "missed" or "failed to start", a state other than
+    raises ValueError for a reason other than "missed", "failed to start" or "job failed", a state other than
     approved, or a card older than 24 hours; KeyError for an unknown card."""
     ...
 
