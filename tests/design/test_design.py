@@ -349,7 +349,7 @@ def test_sample_messages_match_the_export():
         line(f, "rules_fired", rules="new dependency, new install script, no matching tag"),
         line(f, "agent_found", found="no advisory at OSV for 2.4.1"),
         f["stopped_early"],
-        line(f, "your_repo", exposure="range exposed, lockfile safe"),
+        line(f, "your_repo", exposure="range allows 1.14.1; lockfile pins 1.14.0"),
         line(f, "fix", name="@sample/dates", good="2.4.0"),
         line(f, "refused_layers", count=1, layers="our_allow_list"),
         # Item names the release path writes (release/flow.py, release/agent.py).
@@ -364,7 +364,7 @@ def test_sample_messages_match_the_export():
         "Rules fired: new dependency, new install script, no matching tag",
         "Agent found: no advisory at OSV for 2.4.1",
         "Agent stopped early at its cost cap; findings so far are above",
-        "Your repo: range exposed, lockfile safe",
+        "Your repo: range allows 1.14.1; lockfile pins 1.14.0",
         "Fix: pin @sample/dates to 2.4.0 (last good version)",
         "Refused calls: 1 (our_allow_list)",
         # Exact item names (Q-06-2), not the export card's "Apify fetches 0.0040".

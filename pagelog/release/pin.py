@@ -91,19 +91,19 @@ def _section(pkg: dict[str, Any], package: str) -> str | None:
 
 
 def exposure(package: str, bad: str, files: dict[str, str]) -> dict[str, Any]:
-    """"range exposed, lockfile safe" and its parts, from package.json and the lockfile."""
+    """"range allows X; lockfile pins Y" and its parts, from package.json and the lockfile."""
     pkg = json.loads(files.get("package.json") or "{}")
     lock = json.loads(files.get("package-lock.json") or "{}")
     sec = _section(pkg, package)
     rng = pkg[sec][package] if sec else None
     locked = ((lock.get("packages") or {}).get(f"node_modules/{package}") or {}).get("version")
     hit = satisfies(rng, bad) if rng else None
-    words = ["package not used" if rng is None else
-             {True: "range exposed", False: "range not exposed", None: "range not read"}[hit]]
-    if rng is not None:
-        words.append("lockfile has the suspect version" if locked == bad else
-                     ("lockfile safe" if locked else "no lockfile entry"))
-    return {"range": rng, "locked": locked, "exposure": ", ".join(words)}
+    first = ("not a direct dependency" if rng is None else
+             {True: f"range allows {bad}", False: f"range does not allow {bad}", None: "range not read"}[hit])
+    second = (f"lockfile pins {bad} (the suspect version)" if locked == bad else
+              (f"lockfile pins {locked}" if locked else "no lockfile entry"))
+    words = [first, second]
+    return {"range": rng, "locked": locked, "exposure": "; ".join(words)}
 
 
 # ---------- the diff check ----------

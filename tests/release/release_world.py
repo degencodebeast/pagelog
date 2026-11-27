@@ -48,7 +48,7 @@ def axios_script() -> list[dict[str, Any]]:
              ("release_page", {})]
     out = [tool_use(n, a, i + 1) for i, (n, a) in enumerate(calls)]
     out.append(text("1.14.1 adds plain-crypto-js and has no v1.14.1 tag; OSV lists "
-                    "GHSA-fw8c-xr5c-95f9 (a malicious release); demo range exposed, lockfile safe.",
+                    "GHSA-fw8c-xr5c-95f9 (a malicious release); demo range allows 1.14.1; lockfile pins 1.14.0.",
                     len(calls) + 1))
     return out
 

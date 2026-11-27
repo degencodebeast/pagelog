@@ -75,7 +75,7 @@ def package_receipt():
         package={"name": "@sample/dates", "good": "2.4.0", "bad": "2.4.1",
                  "rules_fired": ["new dependency", "new install script", "no matching tag"],
                  "evidence": [], "card_id": None, "stopped_early": False,
-                 "exposure": "range exposed, lockfile safe"},
+                 "exposure": "range allows 1.14.1; lockfile pins 1.14.0"},
         refusals=[{"call": "GET x", "layer": "our_allow_list", "status": 403,
                    "body": "endpoint is not in allowed list"}],
         cost={"items": [{"what": "Apify fetches", "usd": 0.004},
@@ -201,7 +201,7 @@ def test_fix_card_returns_card_sent_and_never_touches_the_receipt(rec, tmp_path)
         "Suspect release: @sample/dates 2.4.1\n"
         "Rules fired: new dependency, new install script, no matching tag\n"
         "Agent found: no advisory at OSV for 2.4.1\n"
-        "Your repo: range exposed, lockfile safe\n"
+        "Your repo: range allows 1.14.1; lockfile pins 1.14.0\n"
         "Fix: pin @sample/dates to 2.4.0 (last good version)\n"
         "Refused calls: 1 (our_allow_list)\n"
         f"Hash: {FILE_SHA[:16]} (first 16 hex of the copy's SHA-256)\n"
