@@ -21,7 +21,7 @@ _TOP = {"chat_id": str, "video_url": str, "day_cap_usd": float, "month_cap_usd":
         "demo_repo": str}
 _WATCH = {f.name: f.type for f in fields(WatchConfig)}
 _INT = {"render_wait_ms"}
-_REPO = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
+_REPO = re.compile(r"(?!\.+/)[A-Za-z0-9._-]{1,100}/(?!\.+$)[A-Za-z0-9._-]{1,100}")
 
 
 def path():
@@ -58,7 +58,7 @@ def set_value(key: str, value: str) -> None:
     if len(parts) == 1 and key in _TOP:
         raw[key] = _TOP[key](value)
         if key == "demo_repo" and not _REPO.fullmatch(value):
-            raise ValueError("demo_repo must look like owner/name (letters, digits, . _ -)")
+            raise ValueError("demo_repo must look like owner/name (letters, digits, . _ -; each side 1 to 100 characters, not only dots)")
         if _TOP[key] is float and not (math.isfinite(raw[key]) and raw[key] >= 0):
             raise ValueError(f"{key} must be a finite number, 0 or more")
     elif len(parts) == 3 and parts[0] == "watch" and parts[2] in _WATCH:
