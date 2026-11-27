@@ -1,0 +1,6 @@
+Status
+All systems operational.
+12,345 requests served per day
+Our docs, blog and changelog are open to everyone and updated every week by the team.
+Contact support if you need help with your account or your billing questions today.
+Our team answers messages on weekdays between nine and five.

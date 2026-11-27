@@ -10,8 +10,10 @@ from pagelog.core import config, gateway, interfaces, store
 from pagelog.watch import scoring
 
 FIX = Path(__file__).parent.parent / "fixtures"
-PAGE_A = "# Plans\nPrice: $20 per month\n"
-PAGE_B = "# Plans\nPrice: $30 per month\n"
+# Q-07-3 d: a body under 200 non-space characters is UNKNOWN, so the test pages carry a filler line.
+FILL = "Every plan includes email support, a shared inbox, usage reports and a monthly invoice. " * 3
+PAGE_A = f"# Plans\nPrice: $20 per month\n{FILL}\n"
+PAGE_B = f"# Plans\nPrice: $30 per month\n{FILL}\n"
 
 
 @pytest.fixture
@@ -71,8 +73,8 @@ def test_real_loop_then_cli_verify_pass_then_mismatch(loop, capsys):
 
 def test_sectioned_watch_end_to_end(loop, monkeypatch, capsys):
     config.set_value("watch.demo.section_start", "## Plans")
-    rcpt, paths = loop("Banner: ends Friday\n## Plans\nPrice: $20 per month\n",
-                       "Banner: ends Monday\n## Plans\nPrice: $30 per month\n")
+    rcpt, paths = loop(f"Banner: ends Friday\n## Plans\nPrice: $20 per month\n{FILL}\n",
+                       f"Banner: ends Monday\n## Plans\nPrice: $30 per month\n{FILL}\n")
     assert "section_start" in open(paths[0]).read()
     assert cli.main(["verify", "--files", *paths]) == 0
     assert "\nPASS:" in capsys.readouterr().out

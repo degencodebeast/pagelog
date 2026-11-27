@@ -124,13 +124,14 @@ def test_a_cut_off_ledger_line_does_not_stop_a_page_watch(world, monkeypatch):
     assert [r["verdict"] for r in out] == ["UNKNOWN"]
 
 
-def test_npm_raise_with_an_unreadable_ledger_gives_check_failed_and_no_second_alert(world, monkeypatch):
+def test_npm_raise_with_an_unreadable_ledger_sends_the_may_repeat_alert_and_writes_check_failed(world, monkeypatch):
     def boom(w, replay=None):
         raise RuntimeError("bad")
     monkeypatch.setattr(interfaces, "release_dispatch", boom)
     _cut_off_ledger_line()
     out = watch.check("axios", str(REPLAY))
-    assert out == [] and world.alerts == []
+    assert [r["verdict"] for r in out] == ["UNKNOWN"]       # Q-07d-2 B: one alert, may repeat
+    assert len(world.alerts) == 1 and "may repeat an earlier alert" in world.alerts[0]["rule"]
 
 
 def test_failed_npm_replay_receipt_says_replay_true(world, monkeypatch):

@@ -174,10 +174,10 @@ def test_one_watch_failing_gives_unknown_and_the_job_goes_on(world, monkeypatch)
     config.set_value("watch.other.url", "https://example.test/o")
     real = job._check_one
 
-    def boom(w, replay):
+    def boom(w, replay, run):
         if w.slug == "demo":
             raise RuntimeError("bug")
-        return real(w, replay)
+        return real(w, replay, run)
     monkeypatch.setattr(job, "_check_one", boom)
     world.page(BASE)
     out = world.run_check(None)
@@ -247,7 +247,7 @@ def test_minimum_body_length_is_one_constant(world, monkeypatch):
     monkeypatch.setattr(fetching, "MIN_BODY_CHARS", 50)
     world.page("too short")
     r = world.run_check()[0]
-    assert r["verdict"] == "UNKNOWN" and "body of 9 chars" in r["rule"]
+    assert r["verdict"] == "UNKNOWN" and r["rule"] == "page too short: 8 chars"
 
 
 def test_navigation_link_text_edit_goes_to_the_scorer(world):
@@ -283,7 +283,7 @@ def test_error_after_the_alert_is_check_failed_only(world, monkeypatch):
     world.page(BASE)
     world.run_check()
     world.page(BASE.replace("$20", "$30"))
-    monkeypatch.setattr(job, "_finish", lambda r: (job._tell(r), (_ for _ in ()).throw(RuntimeError("x")))[1])
+    monkeypatch.setattr(job, "_finish", lambda r, run: (job._tell(r, run), (_ for _ in ()).throw(RuntimeError("x")))[1])
     assert world.run_check() == []
     assert len(world.alerts) == 1
     assert any(e["event"] == "check_failed" for e in world.ledger())
