@@ -81,10 +81,19 @@ def _approve(query_id: str, card_id: str) -> JSONResponse:
     try:
         proc = jobs.start("approve_job", "approve", name, ["approve", "--card", card_id])
     except jobs.NotStarted as e:
-        I.cards_reopen(card_id, f"approve job not started: {e}"[:200])
+        why = f"approve job not started: {e}"[:200]
+        I.cards_reopen(card_id, why)
+        I.ledger_append({"event": "card_reopened", "card_id": card_id, "why": why})
         return _answer(query_id, NOT_STARTED)
     return _answer(query_id, background=BackgroundTask(jobs.finish, "approve_job", "approve",
                                                         name, proc))
+
+
+def _ignored(what: str) -> Response:
+    """A request with the right secret always gets 200: Telegram resends any update whose
+    answer is not 2XY, so a 4XX would bring the same bad update back again and again."""
+    I.ledger_append({"event": "tg_ignored", "what": what})
+    return Response(status_code=200)
 
 
 async def tg(request: Request) -> Response:
@@ -92,13 +101,13 @@ async def tg(request: Request) -> Response:
         return Response(status_code=401)
     try:
         update = json.loads(await request.body())
-        if not isinstance(update, dict):
-            raise TypeError
-        update_id = update["update_id"]
-        if not isinstance(update_id, int) or isinstance(update_id, bool):
-            raise TypeError
-    except (ValueError, KeyError, TypeError):
-        return Response(status_code=400)
+    except ValueError:
+        return _ignored("body is not JSON")
+    if not isinstance(update, dict):
+        return _ignored(f"update is a JSON {type(update).__name__}, not an object")
+    update_id = update.get("update_id")
+    if not isinstance(update_id, int) or isinstance(update_id, bool):
+        return _ignored("update_id is missing or not an integer")
     if _seen(update_id):
         return Response(status_code=200)
     reply = await run_in_threadpool(_handle, update)  # an exception leaves the id unrecorded: Telegram's retry is handled

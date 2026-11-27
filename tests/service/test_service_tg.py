@@ -83,9 +83,7 @@ def test_unknown_card_and_bad_data(client, ran, home):
     assert ran["args"] == []
 
 
-def test_bad_update_is_400_and_a_message_update_is_ignored(client, ran):
-    assert client.post("/tg", content=b"not json", headers=KEY).status_code == 400
-    assert client.post("/tg", content=b'{"update_id": "1"}', headers=KEY).status_code == 400
+def test_a_message_update_is_ignored(client, ran):
     r = client.post("/tg", content=b'{"update_id": 5, "message": {"text": "hi"}}', headers=KEY)
     assert r.status_code == 200 and r.content == b""
 
@@ -128,8 +126,20 @@ def test_an_odd_message_field_is_ignored(client, card, ran, message):
     assert cards.get(card.id).state == "pending"
 
 
-def test_a_non_object_update_is_400(client):
-    assert client.post("/tg", content=b"[1]", headers=KEY).status_code == 400
+@pytest.mark.parametrize("body,what", [
+    (b"not json", "body is not JSON"),
+    (b"[1]", "update is a JSON list, not an object"),
+    (b'"x"', "update is a JSON str, not an object"),
+    (b"{}", "update_id is missing or not an integer"),
+    (b'{"update_id": "1"}', "update_id is missing or not an integer"),
+    (b'{"update_id": true}', "update_id is missing or not an integer")])
+def test_a_bad_update_with_the_right_secret_is_200_and_logged(client, ran, body, what):
+    """Telegram resends an update whose answer is not 2XY; only a bad secret gets 401."""
+    r = client.post("/tg", content=body, headers=KEY)
+    assert r.status_code == 200 and r.content == b""
+    lines = [x for x in interfaces.ledger_read("2026-11-27") if x["event"] == "tg_ignored"]
+    assert [x["what"] for x in lines] == [what]
+    assert client.post("/tg", content=body).status_code == 401
 
 
 @pytest.mark.parametrize("fail", ["hold_fails", "spawn_fails"])
@@ -145,6 +155,9 @@ def test_an_approve_job_that_does_not_start_reopens_the_card(client, card, ran, 
     r = tap(client, f"approve:{card.id}")
     assert r.json()["text"] == "Could not start. Tap Approve again."
     assert reopened and reopened[0][0] == card.id
+    logged = [x for x in interfaces.ledger_read("2026-11-27") if x["event"] == "card_reopened"]
+    assert logged[0]["card_id"] == card.id and logged[0]["why"] == reopened[0][1]
+    assert logged[0]["why"].startswith("approve job not started: ")
     assert cards.get(card.id).state == "pending" and ran["args"] == []
     status = [x["status"] for x in interfaces.ledger_read("2026-11-27") if x.get("job") == "approve"]
     assert status == (["missed"] if fail == "hold_fails" else ["failed"])
