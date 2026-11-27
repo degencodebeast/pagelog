@@ -36,9 +36,14 @@ def test_implementation_matches_declared_signature(name):
                  inspect.signature(impl, eval_str=True)) is None
 
 
-def test_unbuilt_function_raises_not_implemented():
+def test_unbuilt_function_raises_not_implemented(monkeypatch):
+    # A probe stub that forwards to a module no ticket builds, so this test
+    # does not depend on which real modules exist yet.
+    def probe() -> None: ...
+    stub = interfaces._forward("pagelog._never_built_probe", "run")(probe)
+    monkeypatch.delitem(interfaces.DECLARED, "probe")
     with pytest.raises(NotImplementedError):
-        interfaces.alert_send({})
+        stub()
 
 
 def test_forwarding_reaches_the_implementation(monkeypatch, tmp_path):
