@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# First deploy to the product Sprite. Run once, with the builder's logged yes.
+# Free checks only: no `pagelog check`, no paid call.
+set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+
+usage() {
+  cat <<'EOF'
+Usage: deploy/deploy.sh (--dry-run | --live) --sprite <name> --chat-id-file <path>
+  --dry-run        print every step; run nothing on the Sprite; write only to a temp folder
+  --live           really run (needs the builder's logged yes)
+  --chat-id-file   private file with the Telegram chat id (plain text, or JSON with
+                   "telegram_chat_id"); piped to the Sprite, never printed or logged
+Env (inputs the builder fills):
+  DEMO_PRICING_URL         https URL of the controlled test page (/demo/pricing)
+  OPENROUTER_PRICING_URL   https URL of the OpenRouter pricing page
+  AZURE_SECTION_START, AZURE_SECTION_END   optional section markers for the Azure page
+  SPRITE_ORG (optional), PAGELOG_REMOTE_CODE_DIR (default /home/sprite/pagelog-src)
+  PAGELOG_IDLE_WAIT (seconds before the wake check, default 90)
+EOF
+}
+
+parse_args deploy "$@"
+[ -n "$CHAT_ID_FILE" ] || die "--chat-id-file <path> is required"
+[ -r "$CHAT_ID_FILE" ] || die "chat id file not readable"
+
+MISSING=()
+url_input() {  # url_input VAR: check an https URL; in a dry run mark an unset one
+  local v="${!1:-}"
+  if [ -z "$v" ]; then
+    [ "$MODE" = live ] && die "input $1 is not set"
+    MISSING+=("$1"); printf -v "$1" '<INPUT:%s>' "$1"; return 0
+  fi
+  [[ "$v" =~ ^https://[^[:space:]]+$ ]] || die "input $1 must be an https URL"
+}
+
+chat_id() {  # write the chat id to stdout for a pipe only; exit 1 with no value on a bad file
+  python3 -I -c '
+import json, re, sys
+t = open(sys.argv[1]).read().strip()
+try:
+    d = json.loads(t)
+except ValueError:
+    d = t
+if isinstance(d, dict):
+    d = d.get("telegram_chat_id", d.get("chat_id", ""))
+v = str(d).strip()
+if not re.fullmatch(r"-?[0-9]{1,20}", v):
+    sys.exit("chat id file: no chat id found (value not printed)")
+sys.stdout.write(v + "\n")' "$CHAT_ID_FILE"
+}
+
+# ---- 1. Node and npm
+step "Node and npm on the Sprite: check, install only if missing, record versions"
+remote 'if command -v node >/dev/null && command -v npm >/dev/null; then
+  echo "node $(node --version), npm $(npm --version) (already present)"
+else
+  echo "node or npm missing: installing with apt"
+  sudo apt-get update -qq && sudo apt-get install -y -qq nodejs npm
+  echo "node $(node --version), npm $(npm --version) (installed)"
+fi'
+
+# ---- 2, 3. Code and dependencies
+sync_code
+uv_sync
+
+# ---- 4. Connectors
+step "GET /v1/gateway/list: exactly one connection per provider (prints providers and counts only)"
+remote "$(in_code 'uv run --locked python deploy/remote_checks.py gateway')"
+
+# ---- 5. secrets.toml
+step "create secrets.toml (empty, mode 600; kept if it exists)"
+remote "umask 077; mkdir -p $DATA_DIR; f=$DATA_DIR/secrets.toml
+if [ -e \"\$f\" ]; then echo 'secrets.toml exists: kept'; else : > \"\$f\"; echo 'secrets.toml created'; fi
+chmod 600 \"\$f\""
+
+# ---- 6. Watches (spec G8: 4 pages, axios, the test package; every 6 hours is the cron's job)
+step "write the G8 watches to config.toml through pagelog config set"
+url_input DEMO_PRICING_URL
+url_input OPENROUTER_PRICING_URL
+TEST_PKG="pagelog-test-package-harmless"
+SETS=(
+  watch.demo-pricing.kind page
+  watch.demo-pricing.url "$DEMO_PRICING_URL"
+  watch.hacksgiving.kind page
+  watch.hacksgiving.url "https://fly.io/hacksgiving"
+  watch.azure-functions.kind page
+  watch.azure-functions.url "https://azure.microsoft.com/en-us/pricing/details/functions/"
+  watch.azure-functions.render_wait_ms 3000
+  watch.azure-functions.region_note "region: not marked; prices match us-east"
+  watch.openrouter-pricing.kind page
+  watch.openrouter-pricing.url "$OPENROUTER_PRICING_URL"
+  watch.axios.kind npm
+  watch.axios.npm_package axios
+  "watch.$TEST_PKG.kind" npm
+  "watch.$TEST_PKG.npm_package" "$TEST_PKG"
+)
+[ -z "${AZURE_SECTION_START:-}" ] || SETS+=(watch.azure-functions.section_start "$AZURE_SECTION_START")
+[ -z "${AZURE_SECTION_END:-}" ] || SETS+=(watch.azure-functions.section_end "$AZURE_SECTION_END")
+cmds="set -e"
+for ((i = 0; i < ${#SETS[@]}; i += 2)); do
+  cmds+="; uv run --locked pagelog config set $(printf '%q %q' "${SETS[i]}" "${SETS[i+1]}")"
+done
+remote "$(in_code "$cmds")"
+
+# ---- 7. Chat id
+step "write chat_id to config.toml: piped from the private file, never printed or logged"
+if [ "$MODE" = live ]; then
+  chat_id | remote_stdin "$(in_code 'IFS= read -r v && uv run --locked pagelog config set chat_id "$v"')"
+else
+  chat_id > /dev/null
+  echo "  chat id file: readable, holds a chat id (value not read into this output)"
+  show sprite exec "${SP[@]}" --stdin -- bash -lc "$(in_code 'IFS= read -r v && uv run --locked pagelog config set chat_id "$v"')"
+fi
+
+# ---- 8. Free check of the config
+step "free check: core.config.load() (watch slugs and 'chat id set: yes' only)"
+remote "$(in_code 'uv run --locked python deploy/remote_checks.py config')"
+
+# ---- 9. Sleep and wake
+WAIT="${PAGELOG_IDLE_WAIT:-90}"
+[[ "$WAIT" =~ ^[0-9]+$ ]] || die "PAGELOG_IDLE_WAIT must be whole seconds"
+step "sleep and wake: no Task holds the Sprite; it pauses when idle and wakes on the next command"
+remote 'curl -s --unix-socket /.sprite/api.sock http://sprite/v1/tasks; echo'
+show sleep "$WAIT"
+show sprite list --prefix "$SPRITE"
+if [ "$MODE" = live ]; then
+  sleep "$WAIT"
+  sprite list ${SPRITE_ORG:+-o "$SPRITE_ORG"} --prefix "$SPRITE"
+fi
+t0=$(date +%s)
+remote 'echo "awake: $(date -u +%Y-%m-%dT%H:%M:%SZ)"'
+[ "$MODE" = dry-run ] || echo "  wake plus one command: $(( $(date +%s) - t0 )) s"
+
+# ---- 10. Watch list
+step "pagelog watch list (no chat id; skipped as 'not built yet' until the router has it)"
+show sprite exec "${SP[@]}" -- bash -lc "$(in_code 'uv run --locked python deploy/remote_checks.py watch-list')"
+rc=0
+if [ "$MODE" = live ]; then
+  sprite exec "${SP[@]}" -- bash -lc "$(in_code 'uv run --locked python deploy/remote_checks.py watch-list')" || rc=$?
+fi
+[ "$rc" = 0 ] || [ "$rc" = 3 ] || die "pagelog watch list failed (exit $rc)"
+[ "$rc" = 0 ] || echo "  watch list: not built yet; run this step again after the router wiring lands"
+
+echo
+echo "deploy: done ($MODE). Steps: $STEP."
+if [ ${#MISSING[@]} -gt 0 ]; then echo "Inputs the builder must fill before --live: ${MISSING[*]}"; fi
