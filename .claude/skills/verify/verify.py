@@ -388,11 +388,11 @@ def live(args):
         return 1
     ev = evidence_dir(args)
     prefix = shlex.split(os.environ.get("PAGELOG_LIVE_CMD", ""))  # command prefix that runs on the Sprite
-    slug, url = os.environ.get("PAGELOG_LIVE_SLUG"), os.environ.get("PAGELOG_LIVE_URL")
+    slug = os.environ.get("PAGELOG_LIVE_SLUG")
     crop = os.environ.get("PAGELOG_CROP")
-    if not (prefix and slug and url and crop):
+    if not (prefix and slug and crop):
         print("Set PAGELOG_LIVE_CMD (a prefix that ends in the pagelog runner on the Sprite), "
-              "PAGELOG_LIVE_SLUG, PAGELOG_LIVE_URL and PAGELOG_CROP (x,y,w,h of the chat area, names outside the box).\n"
+              "PAGELOG_LIVE_SLUG and PAGELOG_CROP (x,y,w,h of the chat area, names outside the box).\n"
               "The slug must already have a baseline copy, or the first check is FIRST COPY and "
               "sends no alert. Run one check first, change the page, then run this.")
         return 2

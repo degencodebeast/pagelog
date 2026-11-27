@@ -19,7 +19,7 @@ Live mode makes paid calls and sends a real Telegram message. The builder starts
 
 ## Launch
 
-Pagelog has no server yet. The surface today is the `pagelog` command (`pagelog check <slug> <url>`, `pagelog budget`).
+Pagelog has no server yet. The surface today is the `pagelog` command (`pagelog check --watch <slug>`, `pagelog budget`).
 
 - Default: `uv run pagelog budget` (the first `uv run` installs the package offline into `.venv`). Ready means it prints a JSON line with `spent_usd`.
 - The helper gives the command a throwaway `HOME`, so `~/fullloop` state is not created or touched.
@@ -58,7 +58,6 @@ Live drive (builder only): it runs the ticket 15 chain, `pagelog check --watch <
 - `PAGELOG_LIVE=1`.
 - `PAGELOG_LIVE_CMD`: a prefix that ends in the pagelog runner on the Sprite. The helper only appends `check --watch <slug>`. Example: `sprite exec -s hack-pagelog -- bash -lc 'cd /home/sprite/pagelog-src && .venv/bin/pagelog "$@"' _` (the args land after the `_`).
 - `PAGELOG_LIVE_SLUG`: the watch id. It must already have a baseline copy, or the check is FIRST COPY and sends no alert.
-- `PAGELOG_LIVE_URL`: the watched page (it must be set; the watch holds the URL).
 - `PAGELOG_CROP`: `x,y,w,h` of the Telegram chat area, names outside the box.
 - `PAGELOG_CRON_KEY` is only read to mask it. The drive never sends it.
 

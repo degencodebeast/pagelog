@@ -1,6 +1,6 @@
 # Page-loop fallback
 
-Status: partly built. `pagelog check <slug> <url>` exists. Default mode drives it with fixtures. The live run (phone screen) and the JS-page hand check are not done.
+Status: partly built. `pagelog check --watch <slug>` exists. Default mode drives the page loop with fixtures. The live run (phone screen) and the JS-page hand check are not done.
 
 A watched page changes; Pagelog fetches it, keeps a dated copy, diffs, scores, and alerts. Used only if the release gate fails.
 
