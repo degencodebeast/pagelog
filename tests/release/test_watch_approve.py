@@ -61,7 +61,7 @@ def test_a_stuck_watch_names_the_approve_command():
     state = {"target": "1.0.0", "rules": [], "versions": ["1.0.0"], "flagged": [], "judged": []}
     out = rules.outcome(doc, [], state, "w")
     assert out["verdict"] == "UNKNOWN"
-    assert "pagelog watch approve <watch> <version>" in out["stopped"]
+    assert "pagelog watch approve w <version>" in out["stopped"]
 
 
 def test_approve_refuses_an_unknown_version_and_writes_nothing():
@@ -123,3 +123,40 @@ def test_cli_commands(capsys):
     assert "nothing written" in capsys.readouterr().err
     assert cli.main(["watch", "accept-repo", "w", "real/pkg"]) == 0
     assert _state()["accepted_repository"] == "real/pkg" and _state()["judged"] == ["1.0.0"]
+
+
+def test_terminal_run_prints_the_ticket_scene(capsys):
+    """The 'You see' line: a watch stuck at UNKNOWN, `watch approve`, the next check compares.
+    Run with `pytest -s` to keep the printed run as evidence."""
+    doc = _doc(("1.0.0", A), ("1.0.1", A))
+    _save(doc)
+    stuck = {"target": "1.0.0", "rules": [], "versions": ["1.0.0"], "flagged": [], "judged": []}
+    flow._seen_path("w").parent.mkdir(parents=True, exist_ok=True)
+    flow._seen_path("w").write_text(json.dumps(stuck))
+    out = rules.outcome(doc, [], _state(), "w")
+    with capsys.disabled():
+        print(f"\n$ check (stuck): {out['verdict']} | {out['stopped']}")
+        for argv in (["watch", "approve", "w", "9.9.9"], ["watch", "approve", "w", "1.0.0"],
+                     ["watch", "accept-repo", "w", "other/repo"], ["watch", "accept-repo", "w", "real/pkg"]):
+            print("$ pagelog " + " ".join(argv))
+            print("exit", cli.main(argv))
+        print("state:", json.dumps(_state()))
+        o = rules.outcome(doc, ["1.0.0", "1.0.1"], _state(), "w")
+        print(f"$ next check: {o['verdict']} (stopped: {o['stopped']})")
+        for e in _events("watch_approve") + _events("watch_accept_repo"):
+            print("ledger:", json.dumps(e, sort_keys=True))
+    assert out["verdict"] == "UNKNOWN" and o["stopped"] is None
+
+
+def test_the_live_unknown_names_the_approve_command_with_the_real_slug(world, monkeypatch):
+    """`release.dispatch` (the production path) fills the real slug, never the literal "<watch>"."""
+    from pagelog import release
+    from pagelog.core.interfaces import WatchConfig
+    w = WatchConfig(slug="my-pkg", kind="npm", npm_package="my-pkg")
+    world.record = _doc(("1.0.0", A), ("1.0.1", A))
+    flow._seen_path("my-pkg").parent.mkdir(parents=True, exist_ok=True)
+    flow._seen_path("my-pkg").write_text(json.dumps(
+        {"target": "1.0.0", "rules": [], "versions": ["1.0.0"], "flagged": [], "judged": []}))
+    r = release.dispatch(w)
+    assert r["verdict"] == "UNKNOWN"
+    assert "pagelog watch approve my-pkg <version>" in r["rule"] and "<watch>" not in r["rule"]

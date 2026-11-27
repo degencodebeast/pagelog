@@ -573,6 +573,12 @@ NO_CLEAN_JUDGED = ("no clean judged version to compare with; the watch stays UNK
                    "notes): pagelog watch approve <watch> <version>")
 
 
+def _with_slug(text: str, watch: str | None) -> str:
+    """Q-13g (Q-13g-4): the real watch slug in the approve hint; `<watch>` stays when there is
+    none or it is not a plain slug."""
+    return text.replace("<watch>", shlex.quote(watch)) if watch and re.fullmatch(_PART, watch, re.ASCII) else text
+
+
 def outcome(doc: dict[str, Any], tags: list[str],
             last: dict[str, Any] | None = None, watch: str | None = None) -> dict[str, Any]:
     """What the rules decide for one check, before the agent and the pin. `dispatch` and the
@@ -587,7 +593,7 @@ def outcome(doc: dict[str, Any], tags: list[str],
         flags, stopped = [], str(e)
     gone = [f["version"] for f in flags if f["rule"] == "version_removed"]
     if stopped is None and no_clean_base(doc, last):
-        stopped = (NO_CLEAN_JUDGED if "judged" in (last or {}) else NO_CLEAN) + (f"; version removed: {', '.join(clean(v, 50) for v in gone)}"
+        stopped = (_with_slug(NO_CLEAN_JUDGED, watch) if "judged" in (last or {}) else NO_CLEAN) + (f"; version removed: {', '.join(clean(v, 50) for v in gone)}"
                               if gone else "")
         found = [e for f in flags if f["rule"] != "version_removed" for e in f["evidence"]]
         stopped += f"; found: {'; '.join(found)}" if found else ""
