@@ -1,0 +1,219 @@
+"""The page check job: fetch, copy, compare, verdict, tell, receipt (wiring sequences 1 to 3).
+
+Spend goes through `core.ledger.reserve` (in `fetching` and `scoring`). The baseline is a
+pointer file: only a check whose verdict is not UNKNOWN moves it (Q-01-3), so a change that
+could not be scored is compared again next time and is never lost.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+from pagelog.core import clock, config, home, ledger, receipt, rules, store
+from pagelog.core import interfaces
+from pagelog.core.interfaces import (BudgetExhausted, GatewayError, Receipt, Refusal, Refused,
+                                     SavedCopy, Unknown, WatchConfig)
+from pagelog.watch import fetching, scoring, text
+
+_SEP = "-->\n\n"
+
+
+def verdict(change: dict[str, Any], score: dict[str, Any] | None,
+            rules_version: str) -> dict[str, Any]:
+    """Code rules decide. The score is advice; an injection flag never changes the result."""
+    removed, added = change["removed"], change["added"]
+    c = text.classify(removed, added)
+    flags = text.injection_flags(removed + added)
+    notes = text.zone_notes(removed + added)
+    value = (score or {}).get("score")
+    if c["forced"]:
+        v, rule = "ALERT", "number rule: a number on a unit or date line changed (code rule)"
+        if notes:
+            rule += "; " + "; ".join(notes)
+    elif c["exempt_only"]:
+        v, rule = "IGNORED", "only ignored numbers changed (code rule)"
+    elif value in (0, 1, 2):
+        v, rule = {0: "IGNORED", 1: "REVIEW", 2: "ALERT"}[value], f"score {value}"
+    else:
+        v = "UNKNOWN"
+        rule = ("text changed (the hashes differ) but the scorer gave no score and no code rule "
+                "fired; the old copy stays the baseline and is compared again next check")
+    return {"verdict": v, "rule": rule, "forced": c["forced"], "injection_flags": flags,
+            "zone_notes": notes, "rules_version": rules_version}
+
+
+# ---------- copies and the baseline ----------
+
+def _copy_bytes(w: WatchConfig, fetched_utc: str, res: dict[str, Any], body_sha: str) -> bytes:
+    head = [f"source: {w.url}", f"fetched_utc: {fetched_utc}"]
+    if res["run_id"]:
+        head += [f"apify_run: {res['run_id']}", f"apify_dataset: {res['dataset_id']}"]
+    head.append(f"fetch_status: {res['status']}")
+    if res["loaded_url"]:
+        head.append(f"loaded_url: {res['loaded_url']}")
+    head.append(f"body_sha256: {body_sha}")
+    return ("<!-- pagelog copy\n" + "\n".join(head) + "\n" + _SEP + res["body"]).encode()
+
+
+def _split(data: bytes) -> tuple[str, str]:
+    """(body_sha256 from the header, body)."""
+    head, _, body = data.decode().partition(_SEP)
+    m = re.search(r"^body_sha256: ([0-9a-f]{64})$", head, re.M)
+    return (m.group(1) if m else ""), body
+
+
+def _pointer(slug: str) -> Path:
+    return home() / "baseline" / f"{slug}.json"
+
+
+def _previous(slug: str) -> dict[str, Any] | None:
+    try:
+        ptr = json.loads(_pointer(slug).read_text())
+    except FileNotFoundError:
+        return None
+    sha, body = _split(store.read_cache(slug, ptr["name"]))
+    if hashlib.sha256(body.encode()).hexdigest() != sha or sha != ptr["body_sha256"]:
+        raise ValueError(f"previous copy {ptr['name']} does not match its body_sha256")
+    return {**ptr, "body": body}
+
+
+def _move_baseline(slug: str, saved: SavedCopy, body_sha: str) -> None:
+    p = _pointer(slug)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"name": saved.name, "box_path": saved.box_path,
+                               "box_file_id": saved.box_file_id, "body_sha256": body_sha}))
+    tmp.replace(p)
+
+
+# ---------- one check ----------
+
+def _refusal(r: Refusal) -> dict[str, Any]:
+    return {"call": r.call, "layer": r.layer, "status": r.status, "body": r.body}
+
+
+def _tell(rcpt: Receipt, saved: SavedCopy | None) -> dict[str, Any] | None:
+    """ALERT and UNKNOWN go out at once through `alert.send` (ticket 08). Not built or
+    refused: a ledger line, never a crash. The prefix is ours (TC15), from the saved copy."""
+    try:
+        sent = interfaces.alert_send(rcpt)
+    except NotImplementedError:
+        ledger.append({"event": "alert_not_sent", "id": rcpt["id"], "what": "alert not built yet"})
+        return None
+    except (Refused, Unknown) as e:
+        ledger.append({"event": "alert_not_sent", "id": rcpt["id"], "what": f"alert not sent: {e}"})
+        return None
+    prefix = saved.file_sha256[:16] if saved else None
+    return {"message_id": sent.get("message_id"), "date": sent.get("date"),
+            "prefix": prefix, "prefix_of": "file_sha256" if prefix else None}
+
+
+def _finish(rcpt: Receipt, saved: SavedCopy | None) -> Receipt:
+    if rcpt["verdict"] in ("ALERT", "UNKNOWN"):
+        rcpt["alert"] = _tell(rcpt, saved)
+    try:
+        receipt.write(rcpt)
+    except GatewayError as e:
+        ledger.append({"event": "receipt_not_written", "id": rcpt["id"], "what": str(e)})
+    return rcpt
+
+
+def _cost(items: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"items": items, "total": round(sum(i["usd"] for i in items), 8)}
+
+
+def _unknown(w: WatchConfig, reason: str, common: dict[str, Any], items: list[dict[str, Any]],
+             refusals: list[dict[str, Any]]) -> Receipt:
+    r = receipt.new("unknown", w.slug, verdict="UNKNOWN", rule=reason, cost=_cost(items),
+                    refusals=refusals, **common)
+    return _finish(r, None)
+
+
+def _check_one(w: WatchConfig, replay: str | None) -> Receipt:
+    stamp, now = clock.stamp(), clock.now()
+    if replay:
+        res = {"ok": True, "body": Path(replay).read_text(), "status": 200, "loaded_url": None,
+               "run_id": None, "dataset_id": None, "cost_usd": 0.0, "reason": None, "refusal": None}
+    else:
+        res = fetching.fetch(w)  # BudgetExhausted stops the job
+    items = [{"what": "apify fetch", "usd": res["cost_usd"]}] if res["cost_usd"] else []
+    refusals = [_refusal(res["refusal"])] if res["refusal"] else []
+    common = {"stamp": stamp, "page": w.url, "fetched_utc": now.isoformat(timespec="seconds"),
+              "region_note": w.region_note or None,
+              "render": {"wait_ms": w.render_wait_ms} if w.render_wait_ms else None,
+              "replay": bool(replay), "fetch": {"status": res["status"], "loaded_url": res["loaded_url"]},
+              "apify_run": res["run_id"], "apify_dataset": res["dataset_id"]}
+    if not res["ok"]:
+        return _unknown(w, res["reason"], common, items, refusals)
+    body_sha = hashlib.sha256(res["body"].encode()).hexdigest()
+    try:
+        prev = _previous(w.slug)
+    except (ValueError, OSError, KeyError) as e:
+        return _unknown(w, f"{e}: not verified", common, items, refusals)
+    try:
+        saved = store.save_copy(w.slug, stamp, "page",
+                                _copy_bytes(w, common["fetched_utc"], res, body_sha))
+    except Refused as e:
+        return _unknown(w, f"copy not saved: refused at {e.refusal.layer}", common, items,
+                        refusals + [_refusal(e.refusal)])
+    except Unknown as e:  # includes NotVerified (Box SHA-1 differs)
+        return _unknown(w, f"copy not saved: {e}", common, items, refusals)
+
+    diff = sc = None
+    if prev is None:
+        v = {"verdict": "FIRST COPY", "rule": "no previous copy: nothing to compare, no score",
+             "injection_flags": []}
+    else:
+        old, new = text.clean(prev["body"], w), text.clean(res["body"], w)
+        if old == new:
+            v = {"verdict": "NO CHANGE", "rule": "cleaned text is equal: no score call",
+                 "injection_flags": []}
+        else:
+            diff = text.diff(old, new)
+            if not text.classify(diff["removed"], diff["added"])["exempt_only"]:
+                sc = scoring.score({"url": w.url, **diff})
+                if sc["cost_usd"]:
+                    items.append({"what": "scorer", "usd": sc["cost_usd"]})
+                if sc["refusal"]:
+                    refusals.append(_refusal(sc["refusal"]))
+            v = verdict(diff, sc, rules.VERSION)
+            if sc and sc["score"] is None and v["verdict"] != "UNKNOWN":
+                v["rule"] += f"; score missing: {sc['error']}"
+    if v["verdict"] != "UNKNOWN":
+        _move_baseline(w.slug, saved, body_sha)
+    score_field = None
+    if sc:
+        score_field = {"value": sc["score"], "reason": sc["reason"] or sc["error"],
+                       "requested_model": sc["requested_model"], "routed_model": sc["model"],
+                       "provider": sc["provider"], "tokens": sc["usage"], "cost": sc["cost_usd"]}
+    r = receipt.new(
+        "page", w.slug, verdict=v["verdict"], rule=v["rule"], score=score_field, diff=diff,
+        cost=_cost(items), refusals=refusals, injection_flags=v["injection_flags"],
+        previous=({"box_path": prev["box_path"], "box_file_id": prev["box_file_id"],
+                   "body_sha256": prev["body_sha256"]} if prev else None),
+        copy_filename=saved.name, hashes=receipt.hash_block(saved, body_sha),
+        box_path=saved.box_path, box_file_id=saved.box_file_id,
+        file_bytes=len(_copy_bytes(w, common["fetched_utc"], res, body_sha)), **common)
+    return _finish(r, saved)
+
+
+def check(watch_id: str | None = None, replay: str | None = None) -> list[Receipt]:
+    """Check one watch or all. `replay` is a saved page body used instead of a fetch (the
+    receipt says `replay: true`). `npm` watches wait for release (TC22)."""
+    watches = [w for w in config.load().watches if watch_id in (None, w.slug)]
+    if watch_id and not watches:
+        raise ValueError(f"no watch {watch_id!r}")
+    out: list[Receipt] = []
+    for w in watches:
+        if w.kind == "npm":
+            ledger.append({"event": "check_skipped", "watch": w.slug, "what": "waits for release"})
+            continue
+        try:
+            out.append(_check_one(w, replay))
+        except BudgetExhausted as e:
+            ledger.append({"event": "check_skipped", "watch": w.slug, "what": str(e)})
+            break
+    return out
