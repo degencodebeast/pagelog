@@ -3,6 +3,7 @@ import os
 import tempfile
 import threading
 from pathlib import Path
+from unittest import mock
 
 from hypothesis import given, settings, strategies as st
 
@@ -21,9 +22,9 @@ def test_hypothesis_imports():
 @settings(max_examples=500, derandomize=True, deadline=None)
 @given(amounts=st.lists(st.floats(min_value=0, max_value=0.12), min_size=1, max_size=6))
 def test_concurrent_reserves_never_pass_day_cap_and_refusals_write_nothing(amounts):
-    with tempfile.TemporaryDirectory() as tmp:
-        os.environ["PAGELOG_HOME"] = tmp
-        os.environ["PAGELOG_NOW"] = f"{DAY}T12:00:00Z"
+    with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
+        os.environ, {"PAGELOG_HOME": tmp, "PAGELOG_NOW": f"{DAY}T12:00:00Z"}
+    ):
         barrier = threading.Barrier(len(amounts))
         granted, refused, errors = [], [], []
 
