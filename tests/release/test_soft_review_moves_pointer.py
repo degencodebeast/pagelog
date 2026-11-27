@@ -51,7 +51,7 @@ def world(monkeypatch, tmp_path):
 
 
 def _check(world, monkeypatch, hhmm, doc, tags, script=None):
-    world.record, world.tags = doc, tags
+    world.record, world.tags = doc, tags + ["v1.0.2"]   # the tag rule stays quiet
     world.script = [text(f"{doc['dist-tags']['latest']} checked.", 1)] if script is None else script
     monkeypatch.setenv("PAGELOG_NOW", f"2026-11-28T{hhmm}:00Z")
     return release.dispatch(W)
@@ -196,11 +196,13 @@ def test_a_review_with_the_tag_read_refused_does_not_move_the_pointer(world, mon
 def test_a_replay_of_the_review_record_does_not_move_the_pointer(world, monkeypatch, tmp_path):
     tags, before = _placeholder_seen(world, monkeypatch)
     sent = _sent(world)
+    doc = _doc("1.0.0", "1.0.2", drop=("1.0.2",))   # a first-check drop: REVIEW with no state read
     saved = tmp_path / "record.json"
-    saved.write_text(json.dumps(_doc("1.0.0")))
-    world.record, world.tags = _doc("1.0.0"), tags
+    saved.write_text(json.dumps(doc))
+    world.record, world.tags = doc, tags + ["v1.0.2"]   # the tag rule stays quiet
     monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T10:40:00Z")
     r = release.dispatch(W, replay=str(saved))
     print("replay:", r["verdict"], "|", r["rule"], "| replay", r["replay"])
-    assert (r["verdict"], r["replay"], r["alert"]) == ("IGNORED", True, None)   # a replay reads no state
+    assert (r["verdict"], r["rule"], r["replay"], r["alert"]) == (
+        "REVIEW", "repository dropped: 1.0.2", True, None)
     assert _state() == before and _sent(world) == sent
