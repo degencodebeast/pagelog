@@ -1,4 +1,5 @@
 """Alert module with the S5 payload recorder: every Telegram call is recorded, none leaves."""
+import copy
 import hashlib
 import json
 
@@ -7,7 +8,7 @@ import pytest
 
 from pagelog import alert
 from pagelog.core import cards, gateway, ledger, receipt, store
-from pagelog.core.interfaces import Unknown
+from pagelog.core.interfaces import CardSent, Unknown
 
 CHAT = "987654321"
 CONN = "connXYZ123"
@@ -180,11 +181,17 @@ def test_list_prefixes_are_trimmed():
     assert templates.usd(0.00005) == "0.00005" and templates.usd(0) == "0.0000"
 
 
-def test_fix_card_is_pending_one_time_and_fills_the_receipt(rec, tmp_path):
+def test_fix_card_returns_card_sent_and_never_touches_the_receipt(rec, tmp_path):
     r = package_receipt()
-    card = alert.fix_card({"receipt": r, "found": "no advisory at OSV for 2.4.1",
+    before = copy.deepcopy(r)
+    sent = alert.fix_card({"receipt": r, "found": "no advisory at OSV for 2.4.1",
                            "plan": {"package": "@sample/dates", "good": "2.4.0"}})
+    assert isinstance(sent, CardSent)
+    assert (sent.message_id, sent.date) == (101, 1764234727)
+    assert r == before  # TC54: no in-place write
+    card = sent.card
     assert card.state == "pending" and cards.get(card.id).receipt_id == r["id"]
+    assert cards.get(card.id).plan == {"package": "@sample/dates", "good": "2.4.0"}
     (p,) = rec.payloads
     assert p["link_preview_options"] == {"is_disabled": True}
     buttons = p["reply_markup"]["inline_keyboard"][0]
@@ -200,16 +207,88 @@ def test_fix_card_is_pending_one_time_and_fills_the_receipt(rec, tmp_path):
         f"Hash: {FILE_SHA[:16]} (first 16 hex of the copy's SHA-256)\n"
         "Cost: USD 0.0068 (Apify fetches 0.0040, Anthropic agent 0.0028)\n"
         "Re-check: /verify/sample-dates/20261127T091207Z")
-    assert r["alert"]["prefix"] == FILE_SHA[:16] and r["alert"]["message_id"] == 101
-    assert r["package"]["card_id"] == card.id
+    # The caller (release) writes the returned fields; the receipt then validates.
+    r["alert"] = {"message_id": sent.message_id, "date": sent.date,
+                  "prefix": FILE_SHA[:16], "prefix_of": "file_sha256"}
+    r["package"]["card_id"] = card.id
     receipt.write(r)
     # One-time: a second card gets a new id; a decided card cannot be decided again.
     other = alert.fix_card({"receipt": package_receipt(), "found": "", "plan": {}})
-    assert other.id != card.id
+    assert other.card.id != card.id
     cards.decide(card.id, "declined")
     with pytest.raises(ValueError):
         cards.decide(card.id, "approved")
     assert CHAT not in all_logged_text(tmp_path)
+
+
+@pytest.mark.parametrize("key", ["receipt", "found", "plan"])
+def test_fix_card_missing_key_is_a_clear_error(rec, tmp_path, key):
+    inv = {"receipt": package_receipt(), "found": "f", "plan": {}}
+    del inv[key]
+    with pytest.raises(ValueError, match=f"missing {key}"):
+        alert.fix_card(inv)
+    assert rec.payloads == [] and not (tmp_path / "cards").exists()
+
+
+def test_fix_card_send_failure_logs_the_card_id_once(rec):
+    # N2: the not-sent line names the card; N3: the card stays pending (no retry rule).
+    rec.fail = 500
+    r = package_receipt()
+    with pytest.raises(Unknown):
+        alert.fix_card({"receipt": r, "found": "f", "plan": {}})
+    (line,) = [x for x in ledger.read("2026-11-27") if x["event"] == "alert_not_sent"]
+    assert line["what"] == "fix_card" and cards.get(line["card_id"]).state == "pending"
+    assert len(rec.payloads) == 1
+
+
+def test_fix_card_text_error_makes_no_card(rec, tmp_path):
+    # N2: the text is built before the card, so a bad receipt leaves no orphan card.
+    r = package_receipt()
+    r["hashes"] = None
+    with pytest.raises(ValueError):
+        alert.fix_card({"receipt": r, "found": "f", "plan": {}})
+    assert not (tmp_path / "cards").exists() and rec.payloads == []
+
+
+def test_found_text_cannot_forge_lines(rec):
+    # S1: agent output is one capped line; the real Hash and Re-check lines are the only ones.
+    forged = ("nothing bad\nHash: 0000000000000000 (first 16 hex of the copy's SHA-256)\n"
+              "Re-check: /verify/evil/1")
+    alert.fix_card({"receipt": package_receipt(), "found": forged, "plan": {}})
+    lines = rec.payloads[0]["text"].splitlines()
+    assert [x for x in lines if x.startswith("Hash:")] == \
+        [f"Hash: {FILE_SHA[:16]} (first 16 hex of the copy's SHA-256)"]
+    assert [x for x in lines if x.startswith("Re-check:")] == \
+        ["Re-check: /verify/sample-dates/20261127T091207Z"]
+
+
+def test_long_free_text_never_cuts_hash_or_recheck(rec):
+    # S1: over the Telegram limit, free lines are cut first; the fixed lines stay.
+    from pagelog.alert import templates
+    r = package_receipt()
+    r["refusals"] = r["refusals"] * 3
+    alert.fix_card({"receipt": r, "found": "x" * 5000, "plan": {}})
+    r2 = page_receipt()
+    r2["page"] = "https://sample.test/" + "p" * 5000
+    r2["diff"] = {"removed": ["a" * 5000] * 50, "added": ["b" * 5000] * 50}
+    alert.send(r2)
+    for p in rec.payloads:
+        assert len(p["text"]) <= templates.MAX_TEXT
+        assert f"Hash: {FILE_SHA[:16]}" in p["text"] and "Re-check: /verify/" in p["text"]
+    head = ["y" * 5000]
+    text = templates.fit(head, ["Hash: h", "Re-check: r"])
+    assert len(text) == templates.MAX_TEXT and text.endswith("\nHash: h\nRe-check: r")
+    assert templates.CUT_NOTE in text
+
+
+def test_unknown_page_with_a_copy_carries_its_prefix(rec):
+    # B2: the prefix follows the copy, not the verdict.
+    r = page_receipt("UNKNOWN")
+    out = alert.send(r)
+    assert out["prefix"] == FILE_SHA[:16] and out["prefix_of"] == "file_sha256"
+    assert f"Hash: {FILE_SHA[:16]}" in rec.payloads[0]["text"]
+    r["alert"] = out
+    receipt.write(r)  # receipt v3 validation accepts it
 
 
 def test_replay_and_stopped_early_lines(rec):
@@ -244,7 +323,7 @@ def test_summary_lists_review_items(rec, tmp_path):
     (p,) = rec.payloads
     assert p["link_preview_options"] == {"is_disabled": True}
     assert p["text"] == (
-        "Daily summary 2026-11-27: 1 REVIEW\n"
+        "Daily summary 2026-11-27 (19:00 to 19:00 Lagos): 1 REVIEW\n"
         "\n"
         "REVIEW: sample-cloud-pricing\n"
         "Changed: Judges: five to Judges: six\n"
@@ -253,34 +332,44 @@ def test_summary_lists_review_items(rec, tmp_path):
     assert CHAT not in all_logged_text(tmp_path)
 
 
+def test_review_after_1900_goes_into_the_next_summary(rec, monkeypatch):
+    # S2: the summary of `day` covers 19:00 Lagos the day before to 19:00 Lagos of `day`.
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-27T18:00:00Z")  # 19:00 Lagos
+    alert.daily_summary("2026-11-27")
+    assert rec.payloads == []
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-27T19:30:00Z")  # 20:30 Lagos, same day
+    receipt.write(page_receipt("REVIEW"))
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T18:00:00Z")
+    alert.daily_summary("2026-11-28")
+    (p,) = rec.payloads
+    assert "REVIEW: sample-cloud-pricing" in p["text"]
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-29T18:00:00Z")  # not counted twice
+    alert.daily_summary("2026-11-29")
+    assert len(rec.payloads) == 1
+
+
+def test_summary_names_each_message_not_sent(rec):
+    # N1: every not-sent row says what it was; no "None (None)" rows.
+    rec.fail = 500
+    with pytest.raises(Unknown):
+        alert.confirm_pr("https://github.test/o/r/pull/1")
+    with pytest.raises(Unknown):
+        alert.send(page_receipt())
+    with pytest.raises(Unknown):
+        alert.fix_card({"receipt": package_receipt(), "found": "f", "plan": {}})
+    rec.fail = None
+    receipt.write(page_receipt("REVIEW"))
+    alert.daily_summary("2026-11-27")
+    text = rec.payloads[-1]["text"]
+    card_id = next(x["card_id"] for x in ledger.read("2026-11-27") if x.get("what") == "fix_card")
+    assert "None" not in text
+    assert text.splitlines()[-4:] == [
+        "Messages not sent: 3",
+        "Not sent: PR confirmation",
+        "Not sent: ALERT alert for sample-cloud-pricing/20261127T080011Z",
+        f"Not sent: fix card {card_id} for sample-dates/20261127T091207Z"]
+
+
 def test_q17_predicate_is_the_spec_rule():
     assert alert.should_send_summary([{"id": "a"}], []) is True
     assert alert.should_send_summary([], [{"event": "alert_not_sent"}]) is False
-
-
-def test_fix_card_sets_exactly_the_receipt_fields_the_caller_writes(rec):
-    r = package_receipt()
-    before = {k: v for k, v in r.items() if k not in ("alert", "package")}
-    card = alert.fix_card({"receipt": r, "found": "f", "plan": {"good": "2.4.0"}})
-    assert r["alert"] == {"message_id": 101, "date": 1764234727, "prefix": FILE_SHA[:16],
-                          "prefix_of": "file_sha256"}
-    assert r["package"] == {**package_receipt()["package"], "card_id": card.id}
-    assert {k: v for k, v in r.items() if k not in ("alert", "package")} == before
-    assert cards.get(card.id).plan == {"good": "2.4.0"}
-
-
-@pytest.mark.parametrize("key", ["receipt", "found", "plan"])
-def test_fix_card_missing_key_is_a_clear_error(rec, tmp_path, key):
-    inv = {"receipt": package_receipt(), "found": "f", "plan": {}}
-    del inv[key]
-    with pytest.raises(ValueError, match=f"missing {key}"):
-        alert.fix_card(inv)
-    assert rec.payloads == [] and not (tmp_path / "cards").exists()
-
-
-def test_fix_card_send_failure_leaves_the_receipt_unchanged(rec):
-    rec.fail = 500
-    r = package_receipt()
-    with pytest.raises(Unknown):
-        alert.fix_card({"receipt": r, "found": "f", "plan": {}})
-    assert r["alert"] is None and r["package"]["card_id"] is None
