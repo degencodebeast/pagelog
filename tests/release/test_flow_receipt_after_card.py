@@ -76,3 +76,23 @@ def test_a_receipt_is_written_even_when_the_ledger_line_also_fails(world, monkey
     receipts = store.list_receipts(10)
     assert len(receipts) == 1, f"receipts: {len(receipts)}"
     assert receipts[0]["id"] == r["id"]
+
+
+def test_dispatch_returns_when_the_ledger_breaks_after_the_card(world, monkeypatch):
+    real = world.fix_card
+    broken = []
+
+    def fix_card(investigation):
+        sent = real(investigation)
+        broken.append(True)   # the card is out: from here every ledger append fails
+        return sent
+    monkeypatch.setattr("pagelog.core.interfaces.alert_fix_card", fix_card)
+
+    def append(event):
+        raise PermissionError("ledger closed")
+    real_append = ledger.append
+    monkeypatch.setattr(ledger, "append", lambda e: append(e) if broken else real_append(e))
+    world.script = axios_script()
+    r = release.dispatch(AXIOS)
+    assert len(world.cards) == 1
+    assert [x["id"] for x in store.list_receipts(10)] == [r["id"]]

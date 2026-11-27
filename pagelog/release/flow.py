@@ -84,8 +84,11 @@ def _write(r: Receipt) -> Receipt:
     try:
         receipt.write(r)
     except Exception as e:  # a card or alert may be out already: never send a second one
-        ledger.append({"event": "receipt_not_written", "id": r["id"], "what": type(e).__name__,
-                       "message_id": (r.get("alert") or {}).get("message_id")})
+        try:   # best effort: a broken ledger never stops dispatch from returning
+            ledger.append({"event": "receipt_not_written", "id": r["id"], "what": type(e).__name__,
+                           "message_id": (r.get("alert") or {}).get("message_id")})
+        except OSError:
+            pass
     return r
 
 
