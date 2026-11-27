@@ -1,6 +1,6 @@
 # Axios replay (real incident)
 
-Status: not built.
+Status: built (default mode); live mode after sitting 1.
 
 ## Sub-features
 
