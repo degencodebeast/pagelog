@@ -24,3 +24,15 @@ def test_lost_baseline_sends_one_alert_and_takes_a_new_baseline(world, damage):
     assert [e for e in world.ledger() if e["event"] == "baseline_lost"]
     assert world.run_check()[0]["verdict"] == "NO CHANGE"
     assert len(world.alerts) == 1        # no repeat
+
+
+def test_replays_with_a_lost_copy_send_no_alert_and_write_no_baseline_lost_line(world, tmp_path):
+    world.page(BASE)
+    first = world.run_check()[0]
+    (Path(world.home) / "cache" / "demo" / first["copy_filename"]).unlink()
+    f = tmp_path / "saved.md"
+    f.write_text(BASE)
+    for _ in range(3):
+        world.run_check(replay=str(f))
+    assert world.alerts == []
+    assert not [e for e in world.ledger() if e["event"] == "baseline_lost"]

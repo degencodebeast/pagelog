@@ -85,3 +85,21 @@ def test_cloudflare_limit_with_the_plan_word_on_another_line_is_not_forced():
     body = (FIX / "cloudflare.com.txt").read_text()
     cleaned = text.clean(body, W).splitlines()
     assert "Free" in cleaned and "daily requests" in cleaned
+
+
+def test_postmark_slash_month_without_a_space_forces_with_a_plan_word():
+    c = classify("postmarkapp.com_pricing.txt", "between 100 emails/month (our free developer plan)",
+                 "between 50 emails/month (our free developer plan)")
+    assert c["forced"]
+
+
+@pytest.mark.parametrize("line,other", [
+    ("Free plan: 100 emails/month", "Free plan: 200 emails/month"),
+    ("Pro 500 sends/mo", "Pro 600 sends/mo"),
+    ("Pro 500 sends/day", "Pro 600 sends/day"),
+    ("Pro 500 sends /month", "Pro 600 sends /month"),
+    ("$5 plan 500 sends/ mo", "$5 plan 600 sends/ mo"),
+])
+def test_slash_period_forms_force_with_a_plan_word_or_price(line, other):
+    d = text.diff(line, other)
+    assert text.classify(d["removed"], d["added"])["forced"]

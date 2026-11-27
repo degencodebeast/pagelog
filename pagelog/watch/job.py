@@ -204,8 +204,9 @@ def _check_one(w: WatchConfig, replay: str | None, run: _Run) -> Receipt:
         prev = _previous(w.slug)
     except (ValueError, OSError, KeyError):  # pointer or cached copy damaged or missing
         prev, lost = None, True
-        ledger.append({"event": "baseline_lost", "watch": w.slug,
-                       "what": "previous copy missing from the cache; new baseline"})
+        if not replay:  # a replay takes no baseline: no lost line, no alert
+            ledger.append({"event": "baseline_lost", "watch": w.slug,
+                           "what": "previous copy missing from the cache; new baseline"})
     try:
         saved = store.save_copy(w.slug, stamp, "page",
                                 _copy_bytes(w, common["fetched_utc"], res, body_sha))
@@ -253,7 +254,7 @@ def _check_one(w: WatchConfig, replay: str | None, run: _Run) -> Receipt:
         copy_filename=saved.name, hashes=receipt.hash_block(saved, body_sha),
         box_path=saved.box_path, box_file_id=saved.box_file_id,
         file_bytes=len(_copy_bytes(w, common["fetched_utc"], res, body_sha)), **common)
-    if lost:  # the receipt stays FIRST COPY; the alert says what was lost (Q-07-4 B)
+    if lost and not replay:  # the receipt stays FIRST COPY; the alert says what was lost (Q-07-4 B)
         r["alert"] = _tell({**r, "verdict": "UNKNOWN", "rule": "baseline lost, new baseline taken"}, run)
     return _finish(r, run)
 
