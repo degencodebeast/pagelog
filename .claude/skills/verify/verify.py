@@ -42,7 +42,7 @@ def mask(text):
     text = re.sub(r'("chat_id"\s*:\s*)("-?\d+"|-?\d+)', r'\1"<masked>"', text)
     text = re.sub(r"(X-Pagelog-Cron:\s*)[^\s\",]+", r"\1<masked>", text, flags=re.I)
     key = os.environ.get("PAGELOG_CRON_KEY")
-    if key:
+    if key and len(key) >= 16:  # a short key would also hide common words
         text = text.replace(key, "<masked>")
     return text
 
@@ -367,13 +367,17 @@ def live_check(prefix, slug, run=subprocess.run):
 
 
 def last_receipt(stdout, slug):
-    """`check --watch` prints a JSON list of receipts; take the last one of this watch (Q-04b-1)."""
+    """`check --watch` prints a JSON list of receipts; take the last one of this watch (Q-04b-1).
+    The JSON starts at the last line that begins with `[`: a login banner before it is ignored."""
+    lines = stdout.splitlines(keepends=True)
+    starts = [i for i, l in enumerate(lines) if l.startswith("[")]
+    if not starts:
+        return {}
     try:
-        recs = json.loads(stdout)
+        recs, _ = json.JSONDecoder().raw_decode("".join(lines[starts[-1]:]))
     except ValueError:
         return {}
-    recs = [x for x in recs if isinstance(x, dict) and x.get("watch") == slug] \
-        if isinstance(recs, list) else []
+    recs = [x for x in recs if isinstance(x, dict) and x.get("watch") == slug]
     return recs[-1] if recs else {}
 
 

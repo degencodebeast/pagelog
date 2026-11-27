@@ -13,7 +13,7 @@ SPEC = importlib.util.spec_from_file_location(
 V = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(V)
 
-CD_PREFIX = ["sprite", "exec", "-s", "hack-pagelog", "--", "bash", "-lc",
+CD_PREFIX = ["sprite", "exec", "-s", "hack-pagelog", "--", "bash", "-c",
              'cd /home/sprite/pagelog-src && .venv/bin/pagelog "$@"', "_"]
 
 
@@ -67,11 +67,11 @@ def test_last_receipt_missing_is_empty(bad):
 
 
 def test_mask_gateway_chat_and_cron_key(monkeypatch):
-    monkeypatch.setenv("PAGELOG_CRON_KEY", "s3cret-key")
+    monkeypatch.setenv("PAGELOG_CRON_KEY", "s3cret-key-0123456789")
     text = ('GET /v1/gateway/box/abc123_-x {"chat_id": -100123} {"chat_id": "42"} '
-            "X-Pagelog-Cron: s3cret-key and again s3cret-key")
+            "X-Pagelog-Cron: s3cret-key-0123456789 and again s3cret-key-0123456789")
     out = V.mask(text)
-    for leak in ("abc123_-x", "-100123", '"42"', "s3cret-key"):
+    for leak in ("abc123_-x", "-100123", '"42"', "s3cret-key-0123456789"):
         assert leak not in out
     assert "X-Pagelog-Cron: <masked>" in out
 
@@ -87,7 +87,7 @@ def test_dry_output_shows_the_command(capsys):
     line = "DRY: " + shlex.join(run.calls[0][0])
     with capsys.disabled():
         print(line)
-    # quoted, so a pasted line keeps `&&` inside the bash -lc string
+    # quoted, so a pasted line keeps `&&` inside the bash -c string
     assert "'cd /home/sprite/pagelog-src && .venv/bin/pagelog \"$@\"' _ check --watch azure" in line
 
 
@@ -98,3 +98,28 @@ def test_mask_header_stops_at_a_quote_and_the_json_still_parses(monkeypatch):
     assert "abc" not in out and "X-Pagelog-Cron: <masked>" in out
     assert json.loads(out)[0]["verdict"] == "ALERT"
     assert V.last_receipt(out, "azure")["verdict"] == "ALERT"
+
+
+RECEIPTS = json.dumps([{"watch": "azure", "verdict": "ALERT", "alert": {"message_id": 7}}])
+
+
+@pytest.mark.parametrize("banner", ["Welcome to sprite\n", "Welcome to sprite\nLast login: today\n"])
+def test_last_receipt_ignores_banner_lines_before_the_json(banner):
+    assert V.last_receipt(banner + RECEIPTS + "\n", "azure")["verdict"] == "ALERT"
+
+
+def test_last_receipt_bad_input_never_passes():
+    for bad in ("Welcome\n", "Welcome\n[not json\n", "[]\n", "Welcome\n[{\"watch\": \"other\"}]\n"):
+        assert V.last_receipt(bad, "azure").get("verdict") != "ALERT"
+
+
+def test_short_cron_key_changes_no_output(monkeypatch):
+    monkeypatch.setenv("PAGELOG_CRON_KEY", "the")
+    text = "the page says the price is up"
+    assert V.mask(text) == text
+
+
+def test_long_cron_key_is_masked(monkeypatch):
+    key = "k" * 16
+    monkeypatch.setenv("PAGELOG_CRON_KEY", key)
+    assert V.mask(f"echo {key} done") == "echo <masked> done"

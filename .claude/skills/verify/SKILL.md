@@ -56,10 +56,10 @@ Default drive of the axios-replay scene (`verify.py scene axios-replay`): steps 
 Live drive (builder only): it runs the ticket 15 chain, `pagelog check --watch <slug>`. Set these variables. The drive also reads `PAGELOG_EVIDENCE` (or take `--evidence DIR`) and runs the macOS tools `screencapture` and `sips`; it reads nothing else:
 
 - `PAGELOG_LIVE=1`.
-- `PAGELOG_LIVE_CMD`: a prefix that ends in the pagelog runner on the Sprite. The helper only appends `check --watch <slug>`. Example: `sprite exec -s hack-pagelog -- bash -lc 'cd /home/sprite/pagelog-src && .venv/bin/pagelog "$@"' _` (the args land after the `_`).
+- `PAGELOG_LIVE_CMD`: a prefix that ends in the pagelog runner on the Sprite. The helper only appends `check --watch <slug>`. Example: `sprite exec -s hack-pagelog -- bash -c 'cd /home/sprite/pagelog-src && .venv/bin/pagelog "$@"' _` (the args land after the `_`).
 - `PAGELOG_LIVE_SLUG`: the watch id. It must already have a baseline copy, or the check is FIRST COPY and sends no alert.
 - `PAGELOG_CROP`: `x,y,w,h` of the Telegram chat area, names outside the box.
-- `PAGELOG_CRON_KEY` is only read to mask it. The drive never sends it.
+- `PAGELOG_CRON_KEY` is only read to mask it, and only when it is 16 characters or longer (a shorter key would also hide common words). The drive never sends it.
 
 Run `verify.py live page-loop --live --evidence DIR`. Steps:
 
