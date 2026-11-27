@@ -28,7 +28,7 @@ def test_replay_runs_the_full_path_and_is_labelled(world):
     p = r["package"]
     assert p["rules_fired"] == ["new_dependency", "no_matching_tag", "trusted_publisher_dropped"]
     assert (p["name"], p["bad"], p["good"]) == ("axios", "1.14.1", "1.14.0")
-    assert p["exposure"] == "range exposed, lockfile safe" and p["stopped_early"] is False
+    assert p["exposure"] == "range allows 1.14.1; lockfile pins 1.14.0" and p["stopped_early"] is False
     assert r["tags"] == world.tags
     plan = cards.get(p["card_id"]).plan
     assert plan["replay"] and plan["body"].startswith("Replay of a saved record")

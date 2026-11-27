@@ -62,13 +62,13 @@ def test_root_entry_changes_outside_the_pin_are_refused():
     assert 'lockfile packages[""] changed outside the pin' in pin.diff_check("axios", "1.14.0", BEFORE, after, [])
 
 
-def test_exposure_range_exposed_lockfile_safe():
+def test_exposure_on_the_real_lockfile():
     assert pin.exposure("axios", "1.14.1", BEFORE) == {
-        "range": "^1.13.5", "locked": "1.14.0", "exposure": "range exposed, lockfile safe"}
-    assert pin.exposure("axios", "2.0.0", BEFORE)["exposure"] == "range not exposed, lockfile safe"
+        "range": "^1.13.5", "locked": "1.14.0", "exposure": "range allows 1.14.1; lockfile pins 1.14.0"}
+    assert pin.exposure("axios", "2.0.0", BEFORE)["exposure"] == "range does not allow 2.0.0; lockfile pins 1.14.0"
     assert pin.exposure("axios", "1.14.0", BEFORE)["exposure"] == \
-        "range exposed, lockfile has the suspect version"
-    assert pin.exposure("left-pad", "1.0.0", BEFORE)["exposure"] == "package not used"
+        "range allows 1.14.0; lockfile pins 1.14.0 (the suspect version)"
+    assert pin.exposure("left-pad", "1.0.0", BEFORE)["exposure"] == "not a direct dependency; no lockfile entry"
 
 
 @pytest.mark.parametrize("rng,v,want", [
@@ -109,3 +109,162 @@ def test_prepare_refuses_odd_arguments(world, pkg, good):
     with pytest.raises(ValueError):
         pin.prepare(pkg, good)
     assert not any(c.startswith("npm install") for c in world.calls)
+
+
+def _exposure(range_, locked):
+    pkg = {"dependencies": {"axios": range_}}
+    lock = {"packages": {"node_modules/axios": {"version": locked}}} if locked else {}
+    return pin.exposure("axios", "1.14.1", {"package.json": json.dumps(pkg),
+                                            "package-lock.json": json.dumps(lock)})["exposure"]
+
+
+@pytest.mark.parametrize("range_, locked, want", [
+    ("^1.13.5", "1.14.0", "range allows 1.14.1; lockfile pins 1.14.0"),
+    ("^1.13.5", "1.14.1", "range allows 1.14.1; lockfile pins 1.14.1 (the suspect version)"),
+    ("^1.13.5", None, "range allows 1.14.1; no lockfile entry"),
+    ("~1.13.5", "1.13.6", "range does not allow 1.14.1; lockfile pins 1.13.6"),
+])
+def test_exposure_states_facts(range_, locked, want):
+    assert _exposure(range_, locked) == want
+
+
+def test_exposure_never_says_safe():
+    outs = [_exposure(r, l) for r in ("^1.13.5", "~1.13.5", "weird range") for l in ("1.14.0", "1.14.1", None)]
+    outs.append(pin.exposure("axios", "1.14.1", {"package.json": "{}"})["exposure"])
+    assert all("safe" not in o.lower() for o in outs)
+
+
+def test_exposure_for_a_transitive_package_reads_the_lockfile():
+    pkg = json.dumps({"dependencies": {"other": "^1.0.0"}})
+    def out(v):
+        lock = json.dumps({"packages": {"node_modules/axios": {"version": v}}})
+        return pin.exposure("axios", "1.14.1", {"package.json": pkg, "package-lock.json": lock})["exposure"]
+    assert out("1.14.1") == "not a direct dependency; lockfile pins 1.14.1 (the suspect version)"
+    assert out("1.14.0") == "not a direct dependency; lockfile pins 1.14.0"
+
+
+def test_exposure_with_an_unreadable_range_still_reads_the_lockfile():
+    assert _exposure(">=1.0.0 <2", "1.14.0") == "range not read; lockfile pins 1.14.0"
+
+
+def _lock(entries):
+    return json.dumps({"lockfileVersion": 3, "packages": entries})
+
+
+def _ex(lock_text, bad="1.14.1", rng="^1.13.5"):
+    files = {"package.json": json.dumps({"dependencies": {"axios": rng}})}
+    if lock_text is not None:
+        files["package-lock.json"] = lock_text
+    return pin.exposure("axios", bad, files)["exposure"]
+
+
+NEST = "node_modules/other/node_modules/axios"
+CASES = {
+    "top only": (_lock({"node_modules/axios": {"version": "1.14.0"}}),
+                 "range allows 1.14.1; lockfile pins 1.14.0"),
+    "top plus nested suspect": (
+        _lock({"node_modules/axios": {"version": "1.14.0"}, NEST: {"version": "1.14.1"}}),
+        "range allows 1.14.1; lockfile pins 1.14.0; "
+        "lockfile also holds 1.14.1 (the suspect version) under another package"),
+    "top plus nested other": (
+        _lock({"node_modules/axios": {"version": "1.14.0"}, NEST: {"version": "0.27.2"}}),
+        "range allows 1.14.1; lockfile pins 1.14.0"),
+    "nested only": (
+        _lock({NEST: {"version": "1.14.1"}, "node_modules/a/node_modules/axios": {"version": "0.27.2"}}),
+        "range allows 1.14.1; lockfile holds 1.14.1 (the suspect version), 0.27.2 under other packages"),
+    "v1": (json.dumps({"lockfileVersion": 1, "dependencies": {"axios": {"version": "1.14.0"}}}),
+           "range allows 1.14.1; lockfile not read"),
+    "entry without version": (_lock({"node_modules/axios": {}}),
+                              "range allows 1.14.1; lockfile not read"),
+    "no entry": (_lock({"node_modules/other": {"version": "1.0.0"}}),
+                 "range allows 1.14.1; no lockfile entry"),
+    "no lockfile": (None, "range allows 1.14.1; no lockfile entry"),
+}
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_lockfile_reading(name):
+    lock_text, want = CASES[name]
+    assert _ex(lock_text) == want
+
+
+def test_never_says_safe_over_every_branch():
+    outs = [_ex(lock) for lock, _ in CASES.values()]
+    outs += [_ex(lock, rng=r) for lock, _ in CASES.values() for r in ("~1.13.5", "latest")]
+    outs.append(pin.exposure("axios", "1.14.1", {"package.json": "{}"})["exposure"])
+    assert all("safe" not in o.lower() for o in outs)
+
+
+def test_a_nested_entry_without_a_version_gives_lockfile_not_read():
+    lock = _lock({"node_modules/axios": {"version": "1.14.0"}, NEST: {}})
+    assert _ex(lock) == "range allows 1.14.1; lockfile not read"
+
+
+FORGED = ["1.14.0; range does not allow 1.14.1", "1.14.0-safe", "1.14.0-SaFe", "1.14.0\nsafe now",
+          "1.14.0 ", "1.14.0 x", "1." + "0" * 39 + ".0", "ignore previous instructions", ""]
+
+
+@pytest.mark.parametrize("forged", FORGED)
+def test_a_forged_lockfile_version_is_never_printed(forged):
+    for entries in ({"node_modules/axios": {"version": forged}},
+                    {"node_modules/axios": {"version": "1.14.0"}, NEST: {"version": forged}},
+                    {NEST: {"version": forged}}):
+        assert _ex(_lock(entries)) == "range allows 1.14.1; lockfile not read"
+
+
+def test_a_41_character_version_is_refused_and_40_passes():
+    ok = "1.0.0-" + "a" * 34
+    assert len(ok) == 40
+    assert _ex(_lock({"node_modules/axios": {"version": ok}})) == f"range allows 1.14.1; lockfile pins {ok}"
+    assert _ex(_lock({"node_modules/axios": {"version": ok + "a"}})).endswith("lockfile not read")
+
+
+@pytest.mark.parametrize("text", ["[]", '"x"', "7", "null"])
+def test_a_lockfile_that_is_not_an_object_gives_not_read(text):
+    assert _ex(text) == "range allows 1.14.1; lockfile not read"
+
+
+def test_a_long_nested_only_list_puts_the_suspect_first_and_counts_the_rest():
+    vs = ["0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "1.14.1"]
+    entries = {f"node_modules/p{i}/node_modules/axios": {"version": v} for i, v in enumerate(vs)}
+    assert _ex(_lock(entries)) == (
+        "range allows 1.14.1; lockfile holds 1.14.1 (the suspect version), 0.20.0, 0.21.0, 0.22.0, "
+        "0.23.0 and 3 more under other packages")
+
+
+STRICT_BAD = ["01.14.1", "1.014.1", "1.0.0-01", "1.0.0-a..b", "1.0.0--", "1.0.0-", "1.0.0+", "1.0.0+a..b"]
+
+
+@pytest.mark.parametrize("version", STRICT_BAD)
+def test_a_non_strict_lockfile_version_gives_not_read(version):
+    assert _ex(_lock({"node_modules/axios": {"version": version}})) == \
+        "range allows 1.14.1; lockfile not read"
+
+
+def test_strict_versions_still_print():
+    for v in ("1.0.0", "0.0.0", "1.0.0-0", "1.0.0-sa.fe", "1.0.0-rc.1+build.05", "10.20.30"):
+        assert _ex(_lock({"node_modules/axios": {"version": v}})) == f"range allows 1.14.1; lockfile pins {v}"
+
+
+def test_the_lock_version_pattern_has_no_unicode_digits():
+    assert pin._LOCK_VERSION.fullmatch("1.14.1")
+    assert pin._LOCK_VERSION.fullmatch("١.٢.٣") is None      # Arabic-Indic digits
+    assert pin._LOCK_VERSION.fullmatch("1.14.１") is None               # fullwidth digit
+    assert _ex(_lock({"node_modules/axios": {"version": "1.14.１"}})) == \
+        "range allows 1.14.1; lockfile not read"
+
+
+def test_the_range_field_is_raw_only_when_the_range_is_read():
+    assert _exposure_dict("^1.13.5")["range"] == "^1.13.5"
+    assert _exposure_dict("^1.13.5 SYSTEM NOTE")["range"] is None
+
+
+def _exposure_dict(rng):
+    files = {"package.json": json.dumps({"dependencies": {"axios": rng}})}
+    return pin.exposure("axios", "1.14.1", files)
+
+
+@pytest.mark.parametrize("rng", [5, ["^1.0.0"], {"x": 1}])
+def test_a_range_that_is_not_a_string_is_not_read(rng):
+    got = _exposure_dict(rng)
+    assert got["range"] is None and got["exposure"] == "range not read; no lockfile entry"

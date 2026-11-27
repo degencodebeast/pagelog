@@ -90,20 +90,70 @@ def _section(pkg: dict[str, Any], package: str) -> str | None:
     return None
 
 
+_NUM = r"(?:0|[1-9][0-9]*)"
+_LOCK_VERSION = re.compile(rf"{_NUM}\.{_NUM}\.{_NUM}(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?")
+
+
+def _lock_version(v: Any) -> str | None:
+    """A lockfile version is printed only when it is strict plain semver, short, and free of
+    "safe": no leading zero, no empty or hyphen-only identifier."""
+    m = _LOCK_VERSION.fullmatch(v) if isinstance(v, str) and len(v) <= 40 else None
+    if m is None or "safe" in v.lower() or rules.semver_key(v) is None:
+        return None
+    pre, build = (m.group(1) or "").split("."), (m.group(2) or "").split(".")
+    if m.group(1) is not None and not all(
+            re.search("[0-9A-Za-z]", i) and not (i.isdigit() and len(i) > 1 and i[0] == "0")
+            for i in pre):
+        return None
+    if m.group(2) is not None and not all(re.search("[0-9A-Za-z]", i) for i in build):
+        return None
+    return v
+
+
+def _lockfile_part(lock: Any, package: str, bad: str) -> tuple[str | None, str]:
+    """The top-level locked version and the lockfile words (v2 and v3 `packages` map)."""
+    if not isinstance(lock, dict):
+        return None, "lockfile not read"
+    pkgs = lock.get("packages")
+    if not isinstance(pkgs, dict):
+        return None, "lockfile not read" if lock else "no lockfile entry"
+    top_key, tail = f"node_modules/{package}", f"/node_modules/{package}"
+    top, nested = None, []
+    for key, entry in pkgs.items():
+        if key != top_key and not key.endswith(tail):
+            continue
+        version = _lock_version(entry.get("version") if isinstance(entry, dict) else None)
+        if version is None:
+            return None, "lockfile not read"
+        if key == top_key:
+            top = version
+        else:
+            nested.append(version)
+    mark = lambda v: f"{v} (the suspect version)" if v == bad else v
+    if top is not None:
+        words = f"lockfile pins {mark(top)}"
+        if bad in nested:
+            words += f"; lockfile also holds {mark(bad)} under another package"
+        return top, words
+    if nested:
+        found = sorted(set(nested), key=lambda v: (v != bad, rules.semver_key(v)))
+        shown = ", ".join(mark(v) for v in found[:5])
+        more = f" and {len(found) - 5} more" if len(found) > 5 else ""
+        return None, f"lockfile holds {shown}{more} under other packages"
+    return None, "no lockfile entry"
+
+
 def exposure(package: str, bad: str, files: dict[str, str]) -> dict[str, Any]:
-    """"range exposed, lockfile safe" and its parts, from package.json and the lockfile."""
+    """"range allows X; lockfile pins Y" and its parts, from package.json and the lockfile."""
     pkg = json.loads(files.get("package.json") or "{}")
     lock = json.loads(files.get("package-lock.json") or "{}")
     sec = _section(pkg, package)
     rng = pkg[sec][package] if sec else None
-    locked = ((lock.get("packages") or {}).get(f"node_modules/{package}") or {}).get("version")
-    hit = satisfies(rng, bad) if rng else None
-    words = ["package not used" if rng is None else
-             {True: "range exposed", False: "range not exposed", None: "range not read"}[hit]]
-    if rng is not None:
-        words.append("lockfile has the suspect version" if locked == bad else
-                     ("lockfile safe" if locked else "no lockfile entry"))
-    return {"range": rng, "locked": locked, "exposure": ", ".join(words)}
+    locked, second = _lockfile_part(lock, package, bad)
+    hit = satisfies(rng, bad) if isinstance(rng, str) and rng else None
+    first = ("not a direct dependency" if rng is None else
+             {True: f"range allows {bad}", False: f"range does not allow {bad}", None: "range not read"}[hit])
+    return {"range": rng if hit is not None else None, "locked": locked, "exposure": f"{first}; {second}"}
 
 
 # ---------- the diff check ----------

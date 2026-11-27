@@ -4,7 +4,7 @@ Status: not built.
 
 ## Sub-features
 
-Screen: Telegram app. Action, not built: read the fix card: rules fired, the agent's findings, "range exposed, lockfile safe", cost, refusal count.
+Screen: Telegram app. Action, not built: read the fix card: rules fired, the agent's findings, "range allows <suspect>; lockfile pins <version>", cost, refusal count.
 
 ## How to get to it (user POV)
 
