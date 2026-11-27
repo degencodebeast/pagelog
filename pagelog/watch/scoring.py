@@ -6,6 +6,7 @@ from typing import Any
 
 from pagelog.core import gateway, ledger
 from pagelog.core.interfaces import BudgetExhausted, Refused, Unknown
+from pagelog.watch.fetching import valid_cost
 
 MODEL = "typesafe/jev-router"
 HOLD_USD = 0.001
@@ -22,7 +23,7 @@ def score(change: dict[str, Any]) -> dict[str, Any]:
     """`change` has `url`, `removed`, `added`. Always returns a dict; `score` is None when the
     call failed (`error` says why, `refusal` holds a refused call)."""
     out: dict[str, Any] = {"score": None, "reason": None, "requested_model": MODEL, "model": None,
-                           "provider": None, "usage": None, "cost_usd": None,
+                           "provider": None, "usage": None, "cost_usd": None, "cost_reported": False,
                            "error": None, "refusal": None}
     try:
         hold = ledger.reserve(HOLD_USD, "scorer call")
@@ -41,14 +42,15 @@ def score(change: dict[str, Any]) -> dict[str, Any]:
         r = gateway.call_json("POST", f"{gateway.urls()['openrouter']}/v1/chat/completions",
                               body, timeout=60)
         usage = r.get("usage") or {}
-        if isinstance(usage.get("cost"), (int, float)):
-            actual = float(usage["cost"])
+        actual = valid_cost(usage.get("cost"))
+        out["cost_reported"] = actual is not None
         content = json.loads(r["choices"][0]["message"]["content"])
         if content["score"] not in (0, 1, 2) or not isinstance(content.get("reason"), str):
             raise ValueError(content)
         out.update(score=content["score"], reason=content["reason"], model=r.get("model"),
                    provider=r.get("provider"),
-                   usage={k: usage.get(k) for k in ("prompt_tokens", "completion_tokens", "cost")})
+                   usage={"prompt_tokens": usage.get("prompt_tokens"),
+                          "completion_tokens": usage.get("completion_tokens"), "cost": actual})
     except Refused as e:
         out["refusal"], out["error"] = e.refusal, f"refused at {e.refusal.layer}"
     except Unknown as e:
