@@ -153,3 +153,54 @@ def test_a_failed_alert_on_the_soft_path_does_not_move_the_pointer(world, monkey
     r = _check(world, monkeypatch, "11:40", _doc("1.0.0", "1.0.4"), tags)
     assert (r["verdict"], r["alert"]) == ("ALERT", None)
     assert _state() == before
+
+
+# ---------- Q-13i-3: the REVIEW moves the pointer only after a written receipt, at a live check ----------
+
+def _placeholder_seen(world, monkeypatch):
+    tags = ["v1.0.0"]
+    assert _check(world, monkeypatch, "09:40", _doc(STAGE, "1.0.0"), tags, [])["verdict"] == "IGNORED"
+    return tags, _state()
+
+
+def test_a_review_whose_receipt_is_not_written_does_not_move_the_pointer(world, monkeypatch):
+    from pagelog.core import store
+    from pagelog.core.interfaces import GatewayError
+    tags, before = _placeholder_seen(world, monkeypatch)
+    sent = _sent(world)
+    real = store.save_receipt
+
+    def fail(*a, **k):
+        raise GatewayError("box write failed")
+    monkeypatch.setattr(store, "save_receipt", fail)
+    r = _check(world, monkeypatch, "10:40", _doc("1.0.0"), tags)
+    assert r["verdict"] == "REVIEW" and _state() == before and _sent(world) == sent
+    assert [e["id"] for e in ledger.read(clock.lagos_day(clock.now()))
+            if e.get("event") == "receipt_not_written"] == [r["id"]]
+    monkeypatch.setattr(store, "save_receipt", real)
+    again = _check(world, monkeypatch, "11:40", _doc("1.0.0"), tags)
+    assert (again["verdict"], again["alert"]) == ("REVIEW", None) and _sent(world) == sent
+    assert _state()["versions"] == ["1.0.0"]          # written this time: the pointer moves
+
+
+def test_a_review_with_the_tag_read_refused_does_not_move_the_pointer(world, monkeypatch):
+    tags, before = _placeholder_seen(world, monkeypatch)
+    sent = _sent(world)
+    world.refuse[r"/tags"] = '{"error": "refused"}'
+    r = _check(world, monkeypatch, "10:40", _doc("1.0.0"), tags)
+    print("tags refused:", r["verdict"], "|", r["rule"], "| tags", r["tags"])
+    assert r["verdict"] == "REVIEW" and r["tags"] is None
+    assert _state() == before and _sent(world) == sent
+
+
+def test_a_replay_of_the_review_record_does_not_move_the_pointer(world, monkeypatch, tmp_path):
+    tags, before = _placeholder_seen(world, monkeypatch)
+    sent = _sent(world)
+    saved = tmp_path / "record.json"
+    saved.write_text(json.dumps(_doc("1.0.0")))
+    world.record, world.tags = _doc("1.0.0"), tags
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T10:40:00Z")
+    r = release.dispatch(W, replay=str(saved))
+    print("replay:", r["verdict"], "|", r["rule"], "| replay", r["replay"])
+    assert (r["verdict"], r["replay"], r["alert"]) == ("IGNORED", True, None)   # a replay reads no state
+    assert _state() == before and _sent(world) == sent
