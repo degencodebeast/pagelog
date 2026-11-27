@@ -32,7 +32,7 @@ def _seen_path(watch: str) -> Path:
 
 
 def _seen(watch: str) -> dict[str, Any] | None:
-    """The last live result told for this watch: {"target", "rules", "versions", "flagged"}.
+    """The last live result told for this watch: {"target", "rules", "versions", "flagged", "judged"}.
     A pointer from before ticket 13d has no `versions`: the rules then run with no walk."""
     try:
         got = json.loads(_seen_path(watch).read_text())
@@ -42,12 +42,12 @@ def _seen(watch: str) -> dict[str, Any] | None:
 
 
 def _mark_seen(watch: str, version: str, fired: list[str], versions: list[str],
-               flagged: list[str]) -> None:
+               flagged: list[str], judged: list[str]) -> None:
     p = _seen_path(watch)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps({"target": version, "rules": fired, "versions": versions,
-                               "flagged": flagged}))
+                               "flagged": flagged, "judged": judged}))
     tmp.replace(p)
 
 
@@ -140,8 +140,9 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
 
     def mark() -> None:
         if may_mark:
-            _mark_seen(watch.slug, target, rules.state_rules(doc, tags or [], flagged),
-                       rules.releases(doc), flagged)
+            judged = rules.judged_now(doc, last)   # Q-13f-11: what this check compared and judged
+            _mark_seen(watch.slug, target, rules.state_rules(doc, tags or [], flagged, judged),
+                       rules.releases(doc), flagged, judged)
     evidence = [e for f in flags for e in f["evidence"]] + rules.notes(doc, tags)
     readme = doc.get("readme") or ((doc["versions"].get(target) or {}).get("readme") or "")
     readme = readme if isinstance(readme, str) else ""

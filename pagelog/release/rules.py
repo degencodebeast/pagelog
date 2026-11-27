@@ -189,6 +189,24 @@ def repository_changed(old: dict[str, Any], new: dict[str, Any],
     return "changed" if any(_repo(x) and _key(x) != _key(new) for x in (ref, old) if x) else None
 
 
+def _pool(last: dict[str, Any]) -> list[str]:
+    """Q-13f-11: the versions the reference and the base may come from: `judged` (the targets
+    and walked versions of earlier checks) when the state has it, else every version seen
+    (a state from before `judged`)."""
+    return last["judged"] if "judged" in last else last.get("versions") or []
+
+
+def judged_now(doc: dict[str, Any], last: dict[str, Any] | None) -> list[str]:
+    """The `judged` list a check writes: the earlier ones, this target and the versions this
+    check walked as new."""
+    last = _state(last)
+    got = set((last or {}).get("judged") or []) | set(new_versions(doc, last))
+    v = target(doc)
+    if v and not isinstance((last or {}).get("versions"), list):
+        got.add(previous(doc, v) or v)   # no state: the base the target was compared with
+    return sorted(got | ({v} if v else set()), key=lambda x: semver_key(x) or (0,))
+
+
 def reference(doc: dict[str, Any], last: dict[str, Any]) -> tuple[str, dict[str, Any], dict[str, str]] | None:
     """Q-13f-7: with state, the reference of `repository_changed`: the highest version the last
     check saw (not above its target), still in the registry, not flagged, that names a
@@ -196,7 +214,7 @@ def reference(doc: dict[str, Any], last: dict[str, Any]) -> tuple[str, dict[str,
     the first release above the reference that names it (the "still" line). With no state, or
     no such version, the reference is the base (see `_flags`)."""
     flagged, top = set(last.get("flagged") or []), semver_key(last.get("target"))
-    ok = [x for x in last.get("versions") or [] if x in doc["versions"] and x not in flagged
+    ok = [x for x in _pool(last) if x in doc["versions"] and x not in flagged
           and semver_key(x) and (top is None or semver_key(x) <= top)
           and _repo(doc["versions"][x])]
     if not ok:
@@ -267,10 +285,10 @@ def flags_for(doc: dict[str, Any], version: str, tags: list[str],
 
 def _state(last: Any) -> dict[str, Any] | None:
     """The state of the last check, or None (the no-state path) when it is malformed: not an
-    object, `versions` not a list of strings, or `flagged` not a list of strings."""
+    object, or `versions`, `flagged` or `judged` present but not a list of strings."""
     if not isinstance(last, dict):
         return None
-    for key in ("versions", "flagged"):
+    for key in ("versions", "flagged", "judged"):
         got = last.get(key)
         if key in last and not (isinstance(got, list) and all(isinstance(x, str) for x in got)):
             return None
@@ -337,7 +355,7 @@ def walk_base(doc: dict[str, Any], last: dict[str, Any]) -> str | None:
     (a) "the last target, even if flagged" is:
     `return last.get("target") if last.get("target") in doc["versions"] else None`."""
     flagged, top = set(last.get("flagged") or []), semver_key(last.get("target"))
-    ok = [x for x in last.get("versions") or [] if x in doc["versions"] and x not in flagged
+    ok = [x for x in _pool(last) if x in doc["versions"] and x not in flagged
           and semver_key(x) and (top is None or semver_key(x) <= top)]
     return max(ok, key=semver_key) if ok else None
 
@@ -360,6 +378,8 @@ def tag_repo(doc: dict[str, Any], last: dict[str, Any] | None) -> str | None:
     from pagelog.release import urls
     last = _state(last)
     state = isinstance((last or {}).get("versions"), list)
+    if state and "judged" in last and not new_versions(doc, last):
+        state = False   # nothing new: the target was judged before; its base is read as ever
     ref = reference(doc, last) if state else None
     return urls.repo_of(ref[1] if ref else doc["versions"][b]) if ref or not state else None
 
@@ -420,6 +440,8 @@ def good_version(doc: dict[str, Any], bad: str, tags: list[str],
 
 
 NO_CLEAN = "no clean earlier version to compare"
+NO_CLEAN_JUDGED = ("no clean judged version to compare with; the watch stays UNKNOWN until a "
+                   "clean version can be compared")
 
 
 def outcome(doc: dict[str, Any], tags: list[str],
@@ -435,13 +457,18 @@ def outcome(doc: dict[str, Any], tags: list[str],
         flags, stopped = [], str(e)
     gone = [f["version"] for f in flags if f["rule"] == "version_removed"]
     if stopped is None and no_clean_base(doc, last):
-        stopped = NO_CLEAN + (f"; version removed: {', '.join(clean(v, 50) for v in gone)}"
+        stopped = (NO_CLEAN_JUDGED if "judged" in (last or {}) else NO_CLEAN) + (f"; version removed: {', '.join(clean(v, 50) for v in gone)}"
                               if gone else "")
     fired = sorted({f["rule"] for f in flags})
     suspects = [f["version"] for f in flags if f["rule"] not in ("version_removed",) + DROP_ALONE]
     full = [f["version"] for f in flags if f["rule"] not in SOFT]   # SOFT rules never give ALERT alone
     bad = max(full, key=semver_key) if full else None
     before = set((last or {}).get("flagged") or [])
+    v = target(doc)
+    if v and not isinstance((last or {}).get("versions"), list) and previous(doc, v):
+        p = previous(doc, v)   # no state: the base is judged too, on its own flags
+        if [f for f in flags_for(doc, p, tags) if f["rule"] not in ("version_removed",) + DROP_ALONE]:
+            suspects.append(p)
     flagged = sorted(before | set(suspects), key=lambda x: semver_key(x) or (0,))
     seen = bool(last) and not new_versions(doc, last) and not gone \
         and last.get("target") == target(doc) and last.get("rules") == fired
@@ -459,11 +486,14 @@ def outcome(doc: dict[str, Any], tags: list[str],
             "flagged": flagged, "verdict": verdict, "good": good}
 
 
-def state_rules(doc: dict[str, Any], tags: list[str], flagged: list[str]) -> list[str]:
+def state_rules(doc: dict[str, Any], tags: list[str], flagged: list[str],
+                judged: list[str] | None = None) -> list[str]:
     """The rules the pointer keeps: what the next check with nothing new and nothing gone
     gives, so a check with a walk and one without share one key (one card per target)."""
     v = target(doc)
     state = {"target": v, "versions": releases(doc), "flagged": flagged}
+    if judged is not None:
+        state["judged"] = judged
     return sorted({f["rule"] for f in check(doc, tags, state)}) if v else []
 
 
