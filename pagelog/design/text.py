@@ -177,6 +177,7 @@ PAGE = {
     "download_receipt": "Receipt",
     "laptop": "Re-check it on your laptop",
     "laptop_cmd": "pagelog verify --files <copy> <previous> <receipt>",
+    "laptop_cmd_from": "pagelog verify --from <url>",
     # error pages
     "400_title": "That is not a receipt id",
     "400_body": "A receipt id looks like the ones in the list on the home page.",
