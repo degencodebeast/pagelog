@@ -357,6 +357,13 @@ def cards_decide(card_id: str, decision: Literal["approved", "declined", "done"]
     ...
 
 
+@_forward("pagelog.core.cards", "reopen")
+def cards_reopen(card_id: str, reason: Literal["missed", "failed to start"]) -> Card:
+    """Under the lock of `decide`: an approved card goes back to `pending`. Any other state
+    raises ValueError and writes nothing."""
+    ...
+
+
 @_forward("pagelog.core.config", "load")
 def config_load() -> Config:
     ...
