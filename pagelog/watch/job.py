@@ -231,20 +231,20 @@ def _check_one(w: WatchConfig, replay: str | None) -> Receipt:
 
 def check(watch_id: str | None = None, replay: str | None = None) -> list[Receipt]:
     """Check one watch or all. `replay` is a saved page body used instead of a fetch (the
-    receipt says `replay: true`). `npm` watches wait for release (TC22)."""
+    receipt says `replay: true`). `npm` watches go to the release flow (TC22, TC61)."""
     watches = [w for w in config.load().watches if watch_id in (None, w.slug)]
     if watch_id and not watches:
         raise ValueError(f"no watch {watch_id!r}")
     global _key_scan
-    _key_scan = _scan_once() if any(w.kind != "npm" for w in watches) else None  # npm waits
+    _key_scan = _scan_once() if any(w.kind != "npm" for w in watches) else None  # npm: no page scan
     out: list[Receipt] = []
     for w in watches:
-        if w.kind == "npm":
-            ledger.append({"event": "check_skipped", "watch": w.slug, "what": "waits for release"})
-            continue
         _sent.discard(w.slug)
         try:
-            out.append(_check_one(w, replay))
+            if w.kind == "npm":
+                out.append(interfaces.release_dispatch(w, replay))
+            else:
+                out.append(_check_one(w, replay))
         except BudgetExhausted as e:
             ledger.append({"event": "check_skipped", "watch": w.slug, "what": str(e)})
             break
