@@ -30,18 +30,20 @@ def _seen_path(watch: str) -> Path:
     return home() / "release" / f"{watch}.json"
 
 
-def _seen(watch: str) -> str | None:
+def _seen(watch: str) -> dict[str, Any] | None:
+    """The last live result told for this watch: {"target", "rules"}."""
     try:
-        return json.loads(_seen_path(watch).read_text()).get("target")
+        got = json.loads(_seen_path(watch).read_text())
     except (FileNotFoundError, ValueError):
         return None
+    return got if isinstance(got, dict) else None
 
 
-def _mark_seen(watch: str, version: str) -> None:
+def _mark_seen(watch: str, version: str, fired: list[str]) -> None:
     p = _seen_path(watch)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"target": version}))
+    tmp.write_text(json.dumps({"target": version, "rules": fired}))
     tmp.replace(p)
 
 
@@ -110,8 +112,11 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
     except GatewayError as e:
         return unknown(f"copy not saved: {e}")
 
-    # 1b. the tag list (TC11): a code step, not the agent
-    repo, tags = urls.repo_of(doc), None
+    # 1b. the tag list (TC11): a code step, not the agent. The repository comes from the
+    # previous version's manifest: the release under check is the attacker's input.
+    target = rules.target(doc)
+    prev = rules.previous(doc, target) if target else None
+    repo, tags = (urls.repo_of(doc["versions"][prev]) if prev else None), None
     if repo:
         try:
             tags = sources.tags(repo)
@@ -122,12 +127,16 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
 
     # 2. suspect rules
     flags = rules.suspect(record, tags or [])
-    target = rules.target(doc)
+    fired = sorted({f["rule"] for f in flags})
+    # Seen means: this target with these rules was told at a live check. A failed tag read
+    # never counts as seen, so the next check reads the tags again.
+    seen = not replay and _seen(watch.slug) == {"target": target, "rules": fired}
+    may_mark = not replay and target is not None and not (repo and tags is None)
     evidence = [e for f in flags for e in f["evidence"]] + rules.notes(doc, tags)
     readme = doc.get("readme") or ((doc["versions"].get(target) or {}).get("readme") or "")
     readme = readme if isinstance(readme, str) else ""
     pkg: dict[str, Any] = {"name": package, "good": None, "bad": target if flags else None,
-                           "rules_fired": sorted({f["rule"] for f in flags}), "evidence": evidence,
+                           "rules_fired": fired, "evidence": evidence,
                            "card_id": None, "stopped_early": False, "exposure": None}
     fields: dict[str, Any] = dict(
         copy_filename=saved.name, hashes=receipt.hash_block(saved, None), box_path=saved.box_path,
@@ -139,12 +148,11 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
                            refusals=refusals, package=pkg, **fields)
 
     if not flags:
-        same = not replay and _seen(watch.slug) == target
-        if not replay and target:
-            _mark_seen(watch.slug, target)
-        return _write(package_receipt("NO CHANGE" if same else "IGNORED",
+        if may_mark:
+            _mark_seen(watch.slug, target, fired)
+        return _write(package_receipt("NO CHANGE" if seen else "IGNORED",
                                       f"no suspect rule fired on {package} {target}"))
-    if not replay and _seen(watch.slug) == target:  # a card for this release went out before
+    if seen:  # a card for this release and these rules went out before
         return _write(package_receipt("NO CHANGE", f"{package} {target} was checked before"))
 
     # 3. the agent
@@ -184,11 +192,14 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
     try:
         sent = I.alert_fix_card({"receipt": r, "found": inv["found"], "plan": card_plan})
     except (NotImplementedError, GatewayError, ValueError) as e:
+        # The release stays unseen, so the next check tries the card again. This check still
+        # tells: one plain alert, as for any ALERT.
         ledger.append({"event": "fix_card_not_sent", "id": r["id"], "what": type(e).__name__})
+        _tell(r)
     else:
         r["alert"] = {"message_id": sent.message_id, "date": sent.date,
                       "prefix": saved.file_sha256[:16], "prefix_of": "file_sha256"}
         r["package"]["card_id"] = sent.card.id
-        if not replay:  # only a sent card marks the release seen; a failure tries again
-            _mark_seen(watch.slug, target)
+        if may_mark:  # only a sent card marks the release seen; a failure tries again
+            _mark_seen(watch.slug, target, fired)
     return _write(r)

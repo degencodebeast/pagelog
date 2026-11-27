@@ -142,7 +142,8 @@ def test_fix_card_not_built_still_writes_the_receipt(world, monkeypatch):
         raise NotImplementedError
     monkeypatch.setattr(interfaces, "alert_fix_card", not_built)
     r = replay(world)
-    assert r["verdict"] == "ALERT" and r["alert"] is None and r["package"]["card_id"] is None
+    assert r["verdict"] == "ALERT" and r["package"]["card_id"] is None
+    assert r["alert"]["message_id"] == 77 and len(world.alerts) == 1   # the plain fallback alert
     assert saved(r)["id"] == r["id"]
 
 
@@ -281,3 +282,65 @@ def test_twenty_thousand_new_dependencies_stay_under_the_agent_hold(monkeypatch,
     assert sum(i["usd"] for i in r["cost"]["items"] if i["what"].startswith("anthropic")) <= 0.01
     prompt = world.model_requests[0]["body"]["messages"][0]["content"]
     assert "(and 19996 more)" in json.dumps(prompt)
+
+
+def test_a_failed_card_sends_one_fallback_alert_and_the_next_check_tries_the_card(world, monkeypatch):
+    from pagelog.core import interfaces
+    from pagelog.core.interfaces import Unknown
+    real = interfaces.alert_fix_card
+
+    def telegram_502(_):
+        raise Unknown("Telegram 502 (no retry)")
+    monkeypatch.setattr(interfaces, "alert_fix_card", telegram_502)
+    world.script = axios_script()
+    r1 = release.dispatch(AXIOS)
+    assert r1["verdict"] == "ALERT" and len(world.alerts) == 1 and r1["alert"]["message_id"] == 77
+    monkeypatch.setattr(interfaces, "alert_fix_card", real)
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T10:40:00Z")
+    world.script = axios_script()
+    r2 = release.dispatch(AXIOS)
+    assert r2["verdict"] == "ALERT" and len(world.cards) == 1 and len(world.alerts) == 1
+
+
+def test_a_refused_tag_read_leaves_the_release_unseen(world, monkeypatch):
+    world.refuse[r"/repos/axios/axios/tags"] = "endpoint is not in allowed list"
+    world.script = axios_script()
+    r1 = release.dispatch(AXIOS)
+    assert r1["tags"] is None and "no_matching_tag" not in r1["package"]["rules_fired"]
+    world.refuse.clear()
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T10:40:00Z")
+    world.script = axios_script()
+    r2 = release.dispatch(AXIOS)
+    assert r2["verdict"] == "ALERT" and "no_matching_tag" in r2["package"]["rules_fired"]
+    assert len(world.cards) == 2
+
+
+def test_seen_is_keyed_on_the_target_and_the_rules_fired(world, monkeypatch):
+    world.script = axios_script()
+    release.dispatch(AXIOS)
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T10:40:00Z")
+    assert release.dispatch(AXIOS)["verdict"] == "NO CHANGE"
+    world.tags = world.tags + ["v1.14.1"]          # the same target, other rules now
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T11:40:00Z")
+    world.script = axios_script()
+    r = release.dispatch(AXIOS)
+    assert r["verdict"] == "ALERT" and "no_matching_tag" not in r["package"]["rules_fired"]
+
+
+def test_the_tag_rule_reads_the_repository_of_the_previous_version(world, monkeypatch):
+    import httpx
+    doc = json.loads(REPLAY.read_text())
+    doc["repository"] = {"type": "git", "url": "git+https://github.com/attacker1/axios.git"}
+    doc["versions"]["1.14.1"]["repository"] = doc["repository"]
+    world.record = doc
+    orig = world.github
+
+    def gh(req, path):
+        if path.startswith("/repos/attacker1/"):
+            return httpx.Response(200, json=[{"name": "v1.14.1"}, {"name": "v1.14.0"}])
+        return orig(req, path)
+    world.github = gh
+    world.script = axios_script()
+    r = release.dispatch(AXIOS)
+    assert "no_matching_tag" in r["package"]["rules_fired"]
+    assert not any("/repos/attacker1/" in c for c in world.calls)

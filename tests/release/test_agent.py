@@ -119,7 +119,7 @@ def test_release_page_once_per_check_and_url_from_code(world):
     out = agent.investigate(FLAGS, CTX)
     fetches = [c for c in world.calls if c.startswith("POST") and "/gateway/apify/" in c]
     assert len(fetches) == 1 and out["release_copy"] == "20261128T094000Z.release-page.md"
-    assert "already read" in out["tool_calls"][1]["result"]
+    assert "already tried" in out["tool_calls"][1]["result"]
 
 
 def test_bad_tool_arguments_are_refused_by_code(world):
@@ -137,3 +137,40 @@ def test_first_model_turn_over_the_hold_runs_no_model(world):
     assert not out["ran"] and out["stopped_early"]
     assert out["found"].startswith("agent not run: the first model turn would pass")
     assert not any("/gateway/anthropic/" in c for c in world.calls)
+
+
+def test_a_model_that_never_stops_calling_tools_is_bounded_and_under_the_hold(world):
+    """B1: agno 3.2.1 calls the model again past tool_call_limit and skips the hook there."""
+    world.script = [tool_use("saved_record", {"package": "axios"}, i + 1) for i in range(60)]
+    for m in world.script:
+        m["usage"] = {"input_tokens": 6000, "output_tokens": 300}
+    out = agent.investigate(FLAGS, CTX)
+    assert len(world.model_requests) <= agent.MAX_MODEL_REQUESTS == agent.TOOL_CALL_LIMIT + 1
+    assert sum(1 for c in out["tool_calls"] if c["allowed"]) <= agent.TOOL_CALL_LIMIT
+    assert out["cost_usd"] <= agent.CAP_USD and out["stopped_early"]
+    settle = [e for e in ledger.read(clock.lagos_day()) if e["event"] == "settle"][-1]
+    assert settle["actual_usd"] <= agent.CAP_USD
+
+
+def test_each_model_request_is_checked_against_the_hold(world):
+    world.script = [tool_use("saved_record", {"package": "axios"}, i + 1) for i in range(6)]
+    for m in world.script:
+        m["usage"] = {"input_tokens": 30000, "output_tokens": 300}   # USD 0.00315 a turn
+    out = agent.investigate(FLAGS, CTX)
+    assert out["cost_usd"] <= agent.CAP_USD and out["stopped_early"]
+    assert len(world.model_requests) == 3
+
+
+def test_a_failed_release_page_is_never_fetched_again(world):
+    world.refuse[r"/gateway/apify/.*runs"] = "endpoint is not in allowed list"
+    world.script = [tool_use("release_page", {}, 1), tool_use("release_page", {}, 2), text("ok", 3)]
+    out = agent.investigate(FLAGS, CTX)
+    assert sum(1 for c in world.calls if c.startswith("POST") and "/gateway/apify/" in c) == 1
+    assert "already tried" in out["tool_calls"][1]["result"]
+
+
+@pytest.mark.parametrize("word", ["mal\u200bicious", "m\u0430licious", "MAL\u0406CIOUS",
+                                  "\uff4d\uff41licious", "mal\u00adicious", "malic\u0456\u043eus"])
+def test_claim_rule_catches_hidden_and_look_alike_spellings(word):
+    assert "malicious" not in agent.claim_safe(f"a {word} release").lower()
+    assert "suspect" in agent.claim_safe(f"a {word} release")

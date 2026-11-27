@@ -25,20 +25,33 @@ HOSTILE = [
 ]
 
 
+def _doc(prev_repo, target_repo=None, top=None):
+    """A record whose previous version (1.0.0) carries `prev_repo`."""
+    return {"name": "axios", "repository": top, "dist-tags": {"latest": "1.0.1"},
+            "versions": {"1.0.0": {"version": "1.0.0", "repository": prev_repo},
+                         "1.0.1": {"version": "1.0.1", "repository": target_repo}}}
+
+
 @pytest.mark.parametrize("raw,want", GOOD.items())
 def test_plain_github_repositories(raw, want):
     assert urls.repo_of({"repository": {"type": "git", "url": raw}}) == want
-    assert urls.release_page_urls({"name": "axios", "repository": raw}) == [
+    assert urls.release_page_urls(_doc(raw)) == [
         f"https://github.com/{want}/releases", "https://www.npmjs.com/package/axios"]
 
 
 @pytest.mark.parametrize("raw", HOSTILE)
 def test_hostile_repository_values_give_no_repo_url(raw):
     assert urls.repo_of({"repository": raw}) is None
-    assert urls.release_page_urls({"name": "axios", "repository": raw}) == [
-        "https://www.npmjs.com/package/axios"]
+    assert urls.release_page_urls(_doc(raw)) == ["https://www.npmjs.com/package/axios"]
 
 
 @pytest.mark.parametrize("name", ["../x", "-x", "--registry=evil", "a b", "javascript:x", "@x/../y", "X", "a/b", "", "é"])
 def test_hostile_package_names_give_no_npm_url(name):
     assert urls.release_page_urls({"name": name}) == []
+
+
+def test_the_release_page_repository_comes_from_the_previous_version_only():
+    evil = "https://github.com/attacker1/axios"
+    assert urls.release_page_urls(_doc(None, evil, evil)) == ["https://www.npmjs.com/package/axios"]
+    assert urls.release_page_urls(_doc("axios/axios", evil, evil))[0] == (
+        "https://github.com/axios/axios/releases")

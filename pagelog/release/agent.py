@@ -11,6 +11,7 @@ from __future__ import annotations
 import functools
 import json
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -96,6 +97,13 @@ class Run:
 
 # ---------- model calls through the gateway ----------
 
+MAX_MODEL_REQUESTS = TOOL_CALL_LIMIT + 1   # one turn per allowed tool result, plus the first
+
+
+class BudgetStop(Exception):
+    """A model request the budget refused; the run ends."""
+
+
 _DROP_OUT = {"authorization", "x-api-key", "host", "content-length"}
 _DROP_IN = {"content-encoding", "content-length", "transfer-encoding"}
 
@@ -107,9 +115,23 @@ class GatewayTransport(httpx2.BaseTransport):
         self.run = run
 
     def handle_request(self, request: httpx2.Request) -> httpx2.Response:
+        """S6 for model calls: agno 3.2.1 keeps calling the model past `tool_call_limit` and
+        skips the tool hook there, so every model request is checked here before it goes out:
+        at most MAX_MODEL_REQUESTS per run, and the request (a high estimate of its input from
+        its size, plus MAX_TOKENS of output) must fit under the hold. A refused request raises,
+        which ends the run (no retry)."""
+        body = request.read()
+        run = self.run
+        if run.model_calls >= MAX_MODEL_REQUESTS:
+            run.stopped_early = True
+            raise BudgetStop(f"model request {run.model_calls + 1} is past the limit of "
+                             f"{MAX_MODEL_REQUESTS}")
+        if not budget_allows(run.spent(), 0.0, len(body) // 3 + 1, run.cap_usd):
+            run.stopped_early = True
+            raise BudgetStop(f"the next model request would pass the USD {run.cap_usd} cap")
         headers = {k: v for k, v in request.headers.items() if k.lower() not in _DROP_OUT}
         try:
-            r = I.gateway_call(request.method, str(request.url), request.read(), headers, 60)
+            r = I.gateway_call(request.method, str(request.url), body, headers, 60)
         except Refused as e:
             self.run.refusals.append(refusal_dict(e.refusal))
             raise
@@ -190,8 +212,9 @@ def make_tools(run: Run) -> list[Callable[..., str]]:
     def release_page() -> dict:
         """Read the release notes page of the package under check. The URL comes from the
         package metadata; you cannot choose it."""
-        if run.release_page is not None:   # Q-05a-7: one release page per check stamp
-            return {"note": "already read in this check", "lines": run.release_page}
+        if run.release_page is not None:   # Q-05a-7: one try per check stamp, never a retry
+            return {"note": "already tried in this check", "lines": run.release_page}
+        run.release_page = ["the first try in this check gave no page"]
         allowed = urls.release_page_urls(run.doc or {})
         if not allowed:
             raise ValueError("no release page URL can be built from the package metadata")
@@ -229,6 +252,10 @@ def make_hook(run: Run) -> Callable[..., Any]:
                arguments: dict[str, Any]) -> Any:
         cost = TOOL_USD.get(function_name, 0.0)
         entry = {"tool": function_name, "args": dict(arguments)}
+        if sum(1 for c in run.calls if c["allowed"]) >= TOOL_CALL_LIMIT:
+            run.calls.append({**entry, "allowed": False, "result": "refused: tool call limit"})
+            run.stopped_early = True
+            raise StopAgentRun(f"tool call limit {TOOL_CALL_LIMIT} reached")
         if not budget_allows(run.spent(), cost, run.last_turn_tokens + RESULT_TOKENS, run.cap_usd):
             run.calls.append({**entry, "allowed": False, "result": "refused by the budget hook"})
             run.stopped_early = True
@@ -245,9 +272,20 @@ def build_agent(run: Run) -> Agent:
                  markdown=False)
 
 
+# Look-alike letters (Cyrillic, Greek, Armenian, Latin variants) that NFKC keeps as they are.
+_CONFUSABLE = str.maketrans({
+    "а": "a", "е": "e", "о": "o", "с": "c", "і": "i", "ӏ": "l", "ѕ": "s", "у": "y", "м": "m",
+    "А": "A", "Е": "E", "О": "O", "С": "C", "І": "I", "Ӏ": "l", "Ѕ": "S", "М": "M",
+    "α": "a", "ο": "o", "ι": "i", "υ": "u", "ν": "v", "Ο": "O", "Ι": "I", "Μ": "M", "Α": "A",
+    "ս": "u", "օ": "o", "ı": "i", "ɑ": "a", "ʟ": "l", "ɩ": "i", "ꮪ": "s"})
+
+
 def claim_safe(text: str) -> str:
-    """Claim rule: "malicious" only inside a cited advisory quote, never in our own words."""
-    return re.sub(r"malicious", "suspect", text, flags=re.I)
+    """Claim rule: "malicious" only inside a cited advisory quote, never in our own words.
+    The check runs on NFKC text with format characters (zero-width, bidi) removed and look-alike
+    letters mapped to Latin, so "mal\u200bicious" or a Cyrillic "а" cannot pass."""
+    t = "".join(c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c) != "Cf")
+    return re.sub(r"malicious", "suspect", t.translate(_CONFUSABLE), flags=re.I)
 
 
 PROMPT_EVIDENCE = 5            # evidence lines per rule in the prompt; the rest is a count
@@ -307,7 +345,8 @@ def investigate(flags: list[dict[str, Any]], context: dict[str, Any] | None = No
                           cross_check=_cross_check(run, out))
             text = out.content if isinstance(out.content, str) else ""
             if str(result["status"]).lower() == "error":
-                text = f"agent run failed: {text}"[:300]
+                text = (f"agent stopped at its cap after {len(run.calls)} tool calls"
+                        if run.stopped_early else f"agent run failed: {text}"[:300])
             result["found"] = text
         except _NotRun as e:
             result["found"] = str(e)

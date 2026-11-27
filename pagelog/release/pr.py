@@ -49,9 +49,9 @@ def body(r: Receipt, advisories: list[dict[str, Any]]) -> str:
     pkg = r["package"]
     file_hash = ((r.get("hashes") or {}).get("file_sha256") or {}).get("value")
     lines = [REPLAY_LABEL, ""] if r.get("replay") else []
-    lines += [claim_safe(x) for x in [
+    lines += [claim_safe(x).replace("@", "\uff20") for x in [
         f"Pagelog suspect rules fired on {pkg['name']} {pkg['bad']}: {', '.join(pkg['rules_fired'])}.",
-        "", "Evidence (code rules):", *[f"- {md(e)}" for e in pkg["evidence"][:BODY_EVIDENCE]],
+        "", "Evidence (code rules):", *[f"- {rules.clean(e)}" for e in pkg["evidence"][:BODY_EVIDENCE]],
         *([f"- and {len(pkg['evidence']) - BODY_EVIDENCE} more lines in the receipt"]
           if len(pkg["evidence"]) > BODY_EVIDENCE else []), "",
         f"This PR pins {pkg['name']} to {pkg['good']}, the newest version with no suspect flag.",
