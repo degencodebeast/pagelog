@@ -20,9 +20,8 @@ def _fits(declared: inspect.Signature, actual: inspect.Signature) -> str | None:
             return f"annotation of {x.name!r} differs: {x.annotation} vs {y.annotation}"
         if x.default is not inspect.Parameter.empty and x.default != y.default:
             return f"default of {x.name!r} differs"
-    for y in a[len(d):]:
-        if y.default is inspect.Parameter.empty and y.kind not in (y.VAR_POSITIONAL, y.VAR_KEYWORD):
-            return f"extra required parameter {y.name!r}"
+    for y in a[len(d):]:  # an extra parameter fails, optional or not: declare it in interfaces.py
+        return f"extra parameter {y.name!r} is not declared"
     return None
 
 
@@ -91,3 +90,19 @@ def test_fits_compares_types():
     assert _fits(declared, sig(right)) is None
     assert "annotation" in _fits(declared, sig(wrong_param))
     assert "return" in _fits(declared, sig(wrong_return))
+
+
+def test_fits_rejects_an_extra_optional_parameter_and_a_dropped_one():
+    def declared(a: int, b: str = "x") -> None: ...
+    def extra_optional(a: int, b: str = "x", c: int = 0) -> None: ...
+    def extra_required(a: int, b: str = "x", c: int = 0, *, d: int) -> None: ...
+    def dropped(a: int) -> None: ...
+    def renamed(a: int, c: str = "x") -> None: ...
+    def same(a: int, b: str = "x") -> None: ...
+
+    sig = lambda f: inspect.signature(f, eval_str=True)  # noqa: E731
+    assert _fits(sig(declared), sig(same)) is None
+    assert "extra parameter 'c'" in _fits(sig(declared), sig(extra_optional))
+    assert "extra parameter" in _fits(sig(declared), sig(extra_required))
+    assert "fewer" in _fits(sig(declared), sig(dropped))
+    assert "differs" in _fits(sig(declared), sig(renamed))
