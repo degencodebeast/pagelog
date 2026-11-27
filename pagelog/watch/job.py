@@ -103,6 +103,9 @@ def _refusal(r: Refusal) -> dict[str, Any]:
     return {"call": r.call, "layer": r.layer, "status": r.status, "body": r.body}
 
 
+_sent: set[str] = set()  # watches that got an alert in this run: no second alert (G32)
+
+
 def _tell(rcpt: Receipt) -> dict[str, Any] | None:
     """ALERT and UNKNOWN go out at once through `alert.send`, which writes its own ledger line
     when it cannot send. Not built or refused: no alert on the receipt, never a crash."""
@@ -110,6 +113,7 @@ def _tell(rcpt: Receipt) -> dict[str, Any] | None:
         sent = interfaces.alert_send(rcpt)
     except (NotImplementedError, Refused, Unknown):
         return None
+    _sent.add(rcpt["watch"])
     return {"message_id": sent.get("message_id"), "date": sent.get("date"),
             "prefix": sent.get("prefix"), "prefix_of": sent.get("prefix_of")}
 
@@ -119,8 +123,10 @@ def _finish(rcpt: Receipt) -> Receipt:
         rcpt["alert"] = _tell(rcpt)
     try:
         receipt.write(rcpt)
-    except GatewayError as e:
-        ledger.append({"event": "receipt_not_written", "id": rcpt["id"], "what": str(e)})
+    except Exception as e:  # the alert may be out already; never send another
+        what = str(e) if isinstance(e, GatewayError) else type(e).__name__
+        ledger.append({"event": "receipt_not_written", "id": rcpt["id"], "what": what,
+                       "message_id": (rcpt["alert"] or {}).get("message_id")})
     return rcpt
 
 
@@ -219,12 +225,16 @@ def check(watch_id: str | None = None, replay: str | None = None) -> list[Receip
         if w.kind == "npm":
             ledger.append({"event": "check_skipped", "watch": w.slug, "what": "waits for release"})
             continue
+        _sent.discard(w.slug)
         try:
             out.append(_check_one(w, replay))
         except BudgetExhausted as e:
             ledger.append({"event": "check_skipped", "watch": w.slug, "what": str(e)})
             break
         except Exception as e:  # one watch's bug must not stop the others
+            if w.slug in _sent:  # an alert is out: no second one
+                ledger.append({"event": "check_failed", "watch": w.slug, "what": type(e).__name__})
+                continue
             try:
                 out.append(_unknown(w, f"check failed: {type(e).__name__}: {e}",
                                     {"stamp": clock.stamp(), "page": w.url,

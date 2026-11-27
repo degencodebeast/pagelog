@@ -255,3 +255,33 @@ def test_navigation_link_text_edit_goes_to_the_scorer(world):
     world.score_result = 0
     r = world.run_check()[0]
     assert world.score_calls and r["verdict"] == "IGNORED"
+
+
+def test_write_failure_after_the_alert_sends_no_second_alert(world, monkeypatch):
+    from pagelog.core import receipt
+    world.page(BASE)
+    world.run_check()
+    world.page(BASE.replace("$20", "$30"))
+    real, calls = receipt.write, {"n": 0}
+
+    def boom(r):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError("disk full")
+        return real(r)
+    monkeypatch.setattr(receipt, "write", boom)
+    out = world.run_check()
+    assert len(world.alerts) == 1 and [r["verdict"] for r in out] == ["ALERT"]
+    line = next(e for e in world.ledger() if e["event"] == "receipt_not_written")
+    assert line["what"] == "OSError" and line["message_id"] == 7 and line["id"] == out[0]["id"]
+
+
+def test_error_after_the_alert_is_check_failed_only(world, monkeypatch):
+    from pagelog.watch import job
+    world.page(BASE)
+    world.run_check()
+    world.page(BASE.replace("$20", "$30"))
+    monkeypatch.setattr(job, "_finish", lambda r: (job._tell(r), (_ for _ in ()).throw(RuntimeError("x")))[1])
+    assert world.run_check() == []
+    assert len(world.alerts) == 1
+    assert any(e["event"] == "check_failed" for e in world.ledger())
