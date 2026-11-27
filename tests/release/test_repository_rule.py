@@ -492,7 +492,7 @@ def test_c1_then_c2_or_c3_is_unknown_with_no_read_from_an_unjudged_repository(wo
     world.record = _series_doc(C1 + [("1.0.4", B)], dep)
     monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T10:40:00Z")
     r2 = release.dispatch(W)
-    assert r2["verdict"] == "UNKNOWN" and r2["rule"] == rules.NO_CLEAN_JUDGED + NO_TAGS
+    assert r2["verdict"] == "UNKNOWN" and r2["rule"] == rules.NO_CLEAN_JUDGED.replace("<watch>", W.slug) + NO_TAGS
     assert not _tag_calls(world) and not any("attacker1" in c for c in world.calls)
     assert all("attacker1" not in u for u in urls.release_page_urls(world.record, state))
     assert rules.tag_repo(world.record, state) is None
@@ -650,7 +650,7 @@ def test_the_live_flow_on_unknown_runs_the_free_rules_and_says_the_tag_rule_did_
     _state({"target": "1.0.3", "rules": [], "versions": rules.releases(doc)[:4],
             "flagged": ["1.0.3"], "judged": ["1.0.3"]})
     r = release.dispatch(W)
-    assert r["verdict"] == "UNKNOWN" and r["rule"].startswith(rules.NO_CLEAN_JUDGED)
+    assert r["verdict"] == "UNKNOWN" and r["rule"].startswith(rules.NO_CLEAN_JUDGED.replace("<watch>", W.slug))
     assert r["rule"].endswith("; found: " + r["package"]["evidence"][0] + NO_TAGS)
     assert r["package"]["rules_fired"] == ["trusted_publisher_dropped"]
     assert not _tag_calls(world) and not any("attacker1" in c for c in world.calls)
@@ -948,10 +948,10 @@ def test_a_takeover_is_told_once_then_nothing_until_a_new_release(world, monkeyp
     assert state["versions"] == [f"1.0.{i}" for i in range(6)]
     for hour in ("11", "12"):   # nothing new: nothing sent
         r = run(hour)
-        assert r["verdict"] == "UNKNOWN" and r["rule"].startswith(rules.NO_CLEAN_JUDGED) and r["package"]["good"] is None
+        assert r["verdict"] == "UNKNOWN" and r["rule"].startswith(rules.NO_CLEAN_JUDGED.replace("<watch>", W.slug)) and r["package"]["good"] is None
     assert len(world.alerts) == 1
     world.record = _series_doc(spec + [("1.0.6", "github:neworg/pagelog-test-package")])
     r13 = run("13")   # a new release: one UNKNOWN alert
-    assert r13["verdict"] == "UNKNOWN" and r13["rule"].startswith(rules.NO_CLEAN_JUDGED)
+    assert r13["verdict"] == "UNKNOWN" and r13["rule"].startswith(rules.NO_CLEAN_JUDGED.replace("<watch>", W.slug))
     assert len(world.alerts) == 2 and r13["package"]["good"] is None
     assert not _tag_calls(world) and not any("neworg" in c for c in world.calls)

@@ -64,6 +64,14 @@ def _watch_add(args: argparse.Namespace) -> int:
     return _run("watch add", I.watch_add, watch)
 
 
+def _release(name: str, fn: str, *args: str) -> int:
+    f = I.resolve("pagelog.release.approve", fn)
+    if f is None:
+        print(f"pagelog {name}: not built yet", file=sys.stderr)
+        return 2
+    return _run(name, f, *args)
+
+
 def _verify(rest: list[str]) -> int:
     main = I.resolve("pagelog.verify", "main")
     if main is None:
@@ -152,6 +160,14 @@ def build_parser() -> argparse.ArgumentParser:
     c.set_defaults(func=_watch_add)
     c = ws.add_parser("list", help="list watches (no chat id)")
     c.set_defaults(func=lambda a: _run("watch list", I.watch_list))
+    c = ws.add_parser("approve", help="mark a version as checked by you: <watch> <version>")
+    c.add_argument("watch_id")
+    c.add_argument("version")
+    c.set_defaults(func=lambda a: _release("watch approve", "approve", a.watch_id, a.version))
+    c = ws.add_parser("accept-repo", help="accept the repository the latest release names: <watch> <owner/repo>")
+    c.add_argument("watch_id")
+    c.add_argument("repo")
+    c.set_defaults(func=lambda a: _release("watch accept-repo", "accept_repo", a.watch_id, a.repo))
     c = ws.add_parser("remove", help="remove a watch")
     c.add_argument("watch_id")
     c.set_defaults(func=lambda a: _run("watch remove", I.watch_remove, a.watch_id))

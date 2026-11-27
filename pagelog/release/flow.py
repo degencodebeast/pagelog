@@ -8,6 +8,7 @@ before the receipt is written, and this module writes the card's `message_id`, `
 from __future__ import annotations
 
 import json
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -45,13 +46,26 @@ def _mark_seen(watch: str, version: str, fired: list[str], versions: list[str],
                flagged: list[str], judged: list[str], accepted: Any = None) -> None:
     p = _seen_path(watch)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
+    tmp = p.with_name(f".{p.name}.{uuid.uuid4().hex}.tmp")   # one temp name per write (Q-13g-10)
     state = {"target": version, "rules": fired, "versions": versions, "flagged": flagged,
              "judged": judged}
     if accepted is not None:   # only kept: `pagelog watch accept-repo` (13g) is what sets it
         state["accepted_repository"] = accepted
-    tmp.write_text(json.dumps(state))
-    tmp.replace(p)
+    with ledger._locked():   # the lock of `approve`: a read-modify-write there is not lost (Q-13g-10)
+        try:   # Q-13g-13: what `approve` and `accept-repo` wrote since this check read the state stays
+            stored = json.loads(p.read_text())
+        except (FileNotFoundError, ValueError):
+            stored = None
+        if isinstance(stored, dict):
+            more = [x for x in (stored.get("judged") if isinstance(stored.get("judged"), list) else []) if isinstance(x, str) and x not in judged]
+            if more:
+                state["judged"] = sorted({*judged, *more}, key=lambda x: rules.semver_key(x) or (0,))
+            kept = stored.get("accepted_repository")
+            if isinstance(kept, str) and kept.strip():
+                state["accepted_repository"] = kept
+        state["judged"] = [x for x in state["judged"] if x not in flagged]   # Q-13g-14 D1: a flag wins
+        tmp.write_text(json.dumps(state))
+        tmp.replace(p)
 
 
 def _cost(items: list[dict[str, Any]]) -> dict[str, Any]:
