@@ -38,7 +38,7 @@ lock_check() {  # Q-11-7: offline `uv sync` cannot download, so no runtime packa
   if [ "$MODE" != live ]; then echo "    (pass only if the output starts with: lock check: ok)"; return 0; fi
   local msg rc=0
   msg="$(python3 -I "$DEPLOY_DIR/lock_runtime.py" "$WORK/deployed.lock" "$WORK/new.lock" "$WORK/network.json")" || rc=$?
-  echo "  $msg"
+  if [ -n "$ONLINE" ] || [ "$rc" = 0 ]; then echo "  $msg"; fi
   if [ -n "$ONLINE" ]; then
     ! python3 -I "$DEPLOY_DIR/lock_runtime.py" policy-on "$WORK/network.json" \
       || die "--online: the DNS policy is on. A short policy lift needs the builder's yes; this script never lifts it."
