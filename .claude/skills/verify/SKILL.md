@@ -13,7 +13,7 @@ verify.py {doctor|unit|budget|scene <name>|live <name> --live|cleanup} [--eviden
 
 The evidence folder comes from `--evidence DIR` or the `PAGELOG_EVIDENCE` env var. It lives outside the repo. Cleanup never deletes it.
 
-Default mode (offline, free): `verify.py scene page-loop --evidence DIR`. It runs Doctor, the unit tests, `pagelog budget` and a fixture drive, then prints `PASS page-loop (default mode)` or `FAIL`. The helper sets `UV_OFFLINE=1` and unsets `VIRTUAL_ENV` itself.
+Default mode (offline, free): `verify.py scene page-loop --evidence DIR` (or `scene axios-replay`). It runs Doctor, the unit tests, `pagelog budget` and a fixture drive, then prints `PASS page-loop (default mode)` or `FAIL`. The helper sets `UV_OFFLINE=1` and unsets `VIRTUAL_ENV` itself.
 
 Live mode makes paid calls and sends a real Telegram message. The builder starts it. It refuses unless you pass `--live` and `PAGELOG_LIVE=1`. Never set those yourself.
 
@@ -48,6 +48,10 @@ Default drive of the page-loop scene (`verify.py scene page-loop`):
 2. `uv run pagelog budget` on a fresh HOME: spent 0.0.
 3. Fixture drive of the shipped `check_once` function (not the `pagelog` command path). Faked: the page, Apify, the scorer, the Box save and the Telegram send. Real: the diff, the price and date rule, the verdict, the alert text and the budget. It checks the verdict and alert log lines, not only call counts. Four cases: baseline copy, cosmetic edit (IGNORED, no message), price edit (ALERT, one message with the cost), empty 302 (UNKNOWN, "not a change", no score call, no Box copy). Only the page, Apify and the scorer are fixtures. The verdict code is the shipped code.
 
+Default drive of the axios-replay scene (`verify.py scene axios-replay`): steps 1 and 2 are the same (unit tests, `pagelog budget`); step 3 runs in a throwaway `HOME`:
+
+3. Fixture drive of the shipped `release.dispatch` on the saved axios record (`replay`), the same path as `tests/release/run_replay.py`. Faked: the transport (Apify, GitHub, OSV, the model), the Box, the clock and the alert module. Real: the suspect rules, the agent loop and budget hook, the pin diff check, the receipt and the ledger. It checks the saved result, not only call counts: the receipt is kind `package` with `replay` true, verdict ALERT and the rule line that names the rules fired; the rules fired and the bad and good versions match the record; the receipt cost total is above 0 and equals the ledger settles; no seen-pointer file is written; no call reaches the Telegram gateway path and the fixture alert module makes one fix card. It prints `PASS axios-replay (default mode)`, or `FAIL axios-replay: <the first failed check>`.
+
 Live drive (builder only): set `PAGELOG_LIVE=1`, `PAGELOG_LIVE_CMD` (the command prefix that runs on the Sprite), `PAGELOG_LIVE_SLUG` and `PAGELOG_LIVE_URL` (the watched page; the slug must already have a baseline copy, or the first check is FIRST COPY and sends no alert) and `PAGELOG_CROP` (`x,y,w,h` of the Telegram chat area, names outside the box). Run `verify.py live page-loop --live --evidence DIR`. Steps:
 
 1. Change the watched page (the builder does this).
@@ -67,7 +71,7 @@ Proof standards:
 - Telegram is seen through a Telegram Desktop screenshot with names cropped, plus the Bot API message id in the log.
 - Before saving any text, `mask()` hides gateway connection ids (`/v1/gateway/<provider>/<id>`) and chat ids.
 
-The scene command saves its masked output to `<scene>-default-run.txt` and checks the file exists. The evidence folder must be outside the repo; the helper refuses one inside it. A scene with no driver yet fails with "no driver yet". Files: `<scene>-default-run.txt`, `page-loop-live-log.txt`, `telegram-cropped.png`.
+The scene command saves its masked output to `<scene>-default-run.txt` and checks the file exists. The evidence folder must be outside the repo; the helper refuses one inside it. A scene with no driver yet fails with "no driver yet". Files: `<scene>-default-run.txt` (`page-loop` and `axios-replay`), `page-loop-live-log.txt`, `telegram-cropped.png`.
 
 ## Cleanup
 
@@ -79,4 +83,4 @@ Only `verify.py`. Run `verify.py --help` for the line above. `verify.py unit` al
 
 ## Feature map
 
-`features/README.md` lists every scene, its screens and the user actions on each screen, with an honest status. A screen that only reads still counts as not built. Read the map before you claim a scene passes. Today only the page-loop fallback has code.
+`features/README.md` lists every scene, its screens and the user actions on each screen, with an honest status. A screen that only reads still counts as not built. Read the map before you claim a scene passes. Today the page-loop fallback and the axios replay (default mode only) have drivers.

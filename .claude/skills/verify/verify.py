@@ -217,6 +217,54 @@ def drive_page_loop():
     return 0 if all(r[1] for r in results) else 1
 
 
+def drive_axios_replay():
+    """Runs under the project Python. Replays the saved axios record through the shipped
+    release.dispatch (the `pagelog` command path for a replay). FAKED here: the transport (Apify,
+    GitHub, OSV, the model), the Box, the clock and the alert module. REAL here: the suspect rules,
+    the agent loop and budget hook, the pin diff check, the receipt, the ledger and the cost sums.
+    It checks the receipt and the files left on disk, not only call counts."""
+    sys.path.insert(0, ROOT)
+    sys.path.insert(0, os.path.join(ROOT, "tests", "release"))
+    from pathlib import Path
+    from release_world import REPLAY, World, axios_script
+    from run_replay import _Patch
+    from pagelog import release
+    from pagelog.core import clock, ledger
+    from pagelog.core.interfaces import WatchConfig
+
+    print("  faked: transport (Apify, GitHub, OSV, model), Box, clock, alert module. "
+          "real: suspect rules, agent loop, receipt, ledger.")
+    home = Path(os.environ["HOME"]) / "pagelog-home"
+    world = World(_Patch(), home)
+    world.script = axios_script()
+    r = release.dispatch(WatchConfig(slug="axios", kind="npm", npm_package="axios"),
+                         replay=str(REPLAY))
+    day = ledger.read(clock.lagos_day())
+    settled = round(sum(e["actual_usd"] for e in day if e["event"] == "settle"), 8)
+    p = r["package"]
+    checks = [
+        ("receipt kind is package, replay is true", (r["kind"], r["replay"]) == ("package", True)),
+        ("verdict is ALERT", r["verdict"] == "ALERT"),
+        ("rule line says replay and names the rules fired",
+         r["rule"] == "Replay of a saved record: suspect rules fired: "
+                      "new_dependency, no_matching_tag, trusted_publisher_dropped"),
+        ("rules fired match the record",
+         p["rules_fired"] == ["new_dependency", "no_matching_tag", "trusted_publisher_dropped"]),
+        ("bad 1.14.1, good 1.14.0", (p["name"], p["bad"], p["good"]) == ("axios", "1.14.1", "1.14.0")),
+        ("receipt cost total is above 0 and equals the ledger settles",
+         r["cost"]["total"] > 0 and r["cost"]["total"] == settled),
+        ("no seen-pointer written", not (home / "release" / "axios.json").exists()),
+        ("zero Telegram sends through the transport",
+         world.telegram == [] and not [c for c in world.calls if "/gateway/custom_api/" in c]),
+        ("one fix card on the fixture alert module", len(world.cards) == 1),
+    ]
+    print(f"  receipt {r['id']}: verdict {r['verdict']}, cost total {r['cost']['total']}, "
+          f"ledger settles {settled}")
+    for name, good in checks:
+        print(f"  drive [{'ok' if good else 'FAIL'}] {name}")
+    return 0 if all(c[1] for c in checks) else 1
+
+
 DRIVERS = {}  # scene name -> default-mode driver; a scene without one FAILS
 
 
@@ -234,7 +282,8 @@ class Tee:
         self.out.flush()
 
 
-def scene_page_loop(args):
+def run_default_scene(args, drive, note):
+    """Doctor, unit tests, `pagelog budget`, then the fixture drive `drive` in a throwaway HOME."""
     code = 0
     print("-- doctor")
     if doctor(args):
@@ -243,15 +292,29 @@ def scene_page_loop(args):
     for name, fn in (("unit", unit), ("budget", budget)):
         print(f"-- {name}")
         code |= fn(args)
-    print("-- drive (fixture page, real check code)")
-    r = run(["uv", "run", "python", os.path.abspath(__file__), "_drive"], env=uv_env())
+    print("-- drive (fixtures, real code)")
+    home = tempfile.mkdtemp(prefix="pagelog-verify-home-")
+    try:
+        r = run(["uv", "run", "python", os.path.abspath(__file__), drive], env=uv_env(home))
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
     print(mask(r.stdout + r.stderr).rstrip())
-    code |= r.returncode
-    print("telegram screenshot: not taken (default mode); Bot API message id: none (fixture ids)")
-    return code
+    print(note)
+    return code | r.returncode
+
+
+def scene_page_loop(args):
+    return run_default_scene(args, "_drive", "telegram screenshot: not taken (default mode); "
+                             "Bot API message id: none (fixture ids)")
+
+
+def scene_axios_replay(args):
+    return run_default_scene(args, "_drive_axios", "telegram screenshot: not taken (default mode); "
+                             "no message went to a real chat")
 
 
 DRIVERS["page-loop"] = scene_page_loop
+DRIVERS["axios-replay"] = scene_axios_replay
 
 
 def scene(args):
@@ -267,7 +330,12 @@ def scene(args):
         cleanup()
     finally:
         sys.stdout = real
-    result = f"{'PASS' if code == 0 else 'FAIL'} {args.name} (default mode)"
+    if code == 0:
+        result = f"PASS {args.name} (default mode)"
+    else:  # name the first step that failed
+        bad = next((l.strip() for l in "".join(tee.buf).splitlines()
+                    if "[FAIL]" in l or l.startswith("doctor [FAIL")), "see the lines above")
+        result = f"FAIL {args.name}: {bad}"
     path = os.path.join(ev, f"{args.name}-default-run.txt")
     with open(path, "w") as fh:
         fh.write(mask("".join(tee.buf)) + result + "\n")
@@ -338,7 +406,7 @@ def live(args):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    p.add_argument("cmd", choices=["doctor", "unit", "budget", "scene", "live", "cleanup", "_drive"])
+    p.add_argument("cmd", choices=["doctor", "unit", "budget", "scene", "live", "cleanup", "_drive", "_drive_axios"])
     p.add_argument("name", nargs="?")
     p.add_argument("--evidence")
     p.add_argument("--live", action="store_true")
@@ -346,7 +414,8 @@ def main():
     if a.cmd in ("scene", "live") and not a.name:
         p.error(f"{a.cmd} needs a scene name")
     fn = {"doctor": doctor, "unit": unit, "budget": budget, "scene": scene, "live": live,
-          "cleanup": cleanup, "_drive": lambda _a: drive_page_loop()}[a.cmd]
+          "cleanup": cleanup, "_drive": lambda _a: drive_page_loop(),
+          "_drive_axios": lambda _a: drive_axios_replay()}[a.cmd]
     had_lock = os.path.exists(LOCK)
     try:
         code = fn(a)
