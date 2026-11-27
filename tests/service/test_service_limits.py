@@ -1,0 +1,71 @@
+"""S9 and G3 limits: body 64 KB, 30 a minute per Fly-Client-IP, else 300 a minute shared,
+and `POST /check` answers 303, 404, 400 and 429. Time comes from the S3 clock."""
+import pytest
+
+from pagelog.core import receipt
+from pagelog.design.text import PAGE
+
+RID = "breach/20261127T094530Z"
+
+
+@pytest.fixture
+def one_receipt(put):
+    return put(receipt.new("breach", "breach", stamp="20261127T094530Z"))
+
+
+def test_body_over_64_kb_is_refused(client, one_receipt):
+    ok = client.post("/check", data={"id": RID, "pad": "x" * (60 * 1024)},
+                     follow_redirects=False)
+    assert ok.status_code == 303
+    big = client.post("/check", data={"id": RID, "pad": "x" * (64 * 1024)})
+    assert big.status_code == 413
+
+
+def test_check_answers_303_404_400(client, one_receipt):
+    r = client.post("/check", data={"id": RID}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == f"/verify/{RID}"
+    r = client.post("/check", data={"id": "demo/20261127T000000Z"})
+    assert r.status_code == 404 and PAGE["404_title"] in r.text
+    for bad in ("", "no-stamp", "../x/20261127T000000Z", "Demo/20261127T000000Z"):
+        r = client.post("/check", data={"id": bad})
+        assert r.status_code == 400 and PAGE["400_title"] in r.text, bad
+    assert client.post("/check", content=b"\xff\xfe", headers={
+        "content-type": "multipart/form-data; boundary=x"}).status_code == 400
+
+
+@pytest.mark.parametrize("path", ["/", f"/verify/{RID}", "/check"])
+def test_31st_request_in_a_minute_from_one_ip_is_refused(client, one_receipt, path):
+    ip = {"Fly-Client-IP": "203.0.113.7"}
+
+    def hit(headers):
+        if path == "/check":
+            return client.post(path, data={"id": RID}, headers=headers, follow_redirects=False)
+        return client.get(path, headers=headers)
+    for _ in range(30):
+        assert hit(ip).status_code in (200, 303)
+    r = hit(ip)
+    assert r.status_code == 429 and PAGE["429_title"] in r.text
+    assert hit({"Fly-Client-IP": "203.0.113.8"}).status_code in (200, 303)  # other IPs go on
+
+
+def test_with_no_client_ip_the_301st_request_is_refused(client, one_receipt):
+    for _ in range(300):
+        assert client.get("/").status_code == 200
+    assert client.get("/").status_code == 429
+    assert client.get("/", headers={"Fly-Client-IP": "203.0.113.9"}).status_code == 200
+
+
+def test_the_limit_opens_again_next_minute(client, one_receipt, monkeypatch):
+    ip = {"Fly-Client-IP": "203.0.113.7"}
+    for _ in range(30):
+        client.get("/", headers=ip)
+    assert client.get("/", headers=ip).status_code == 429
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-27T10:01:00+00:00")
+    assert client.get("/", headers=ip).status_code == 200
+
+
+def test_check_over_the_limit_is_429(client, one_receipt):
+    for _ in range(30):
+        client.get("/", headers={"Fly-Client-IP": "203.0.113.7"})
+    r = client.post("/check", data={"id": RID}, headers={"Fly-Client-IP": "203.0.113.7"})
+    assert r.status_code == 429

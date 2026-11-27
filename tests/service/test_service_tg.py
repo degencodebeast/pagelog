@@ -1,0 +1,103 @@
+"""`/tg`: secret, `update_id`, chat id, card states, and TC52 (a repeat tap)."""
+import itertools
+import json
+
+import pytest
+
+from pagelog.core import cards, interfaces
+from pagelog.design.text import REPLY
+
+KEY = {"X-Telegram-Bot-Api-Secret-Token": "tg-secret-for-tests"}
+CHAT = "CHAT-ID-77001"
+_ids = itertools.count(1000)
+
+
+def tap(client, data, chat=CHAT, update_id=None, headers=KEY):
+    update = {"update_id": next(_ids) if update_id is None else update_id,
+              "callback_query": {"id": "cq-1", "data": data,
+                                 "message": {"message_id": 5, "chat": {"id": chat}}}}
+    return client.post("/tg", content=json.dumps(update), headers=headers)
+
+
+@pytest.fixture
+def card(home):
+    return cards.create("demo-pkg/20261127T090000Z", {"package": "demo-pkg"})
+
+
+def test_wrong_secret_is_401_and_the_card_stays(client, card, ran):
+    assert tap(client, f"decline:{card.id}", headers={}).status_code == 401
+    assert tap(client, f"decline:{card.id}", headers={
+        "X-Telegram-Bot-Api-Secret-Token": "wrong"}).status_code == 401
+    assert cards.get(card.id).state == "pending"
+
+
+def test_decline_sets_declined_and_answers_the_tap(client, card, ran, no_paid):
+    r = tap(client, f"decline:{card.id}")
+    assert r.status_code == 200
+    assert r.json() == {"method": "answerCallbackQuery", "callback_query_id": "cq-1",
+                        "text": REPLY["declined"]}
+    assert cards.get(card.id).state == "declined"
+    assert ran["args"] == []  # no PR job
+
+
+def test_approve_sets_approved_and_starts_the_approve_job(client, card, ran, no_paid):
+    r = tap(client, f"approve:{card.id}")
+    assert r.json() == {"method": "answerCallbackQuery", "callback_query_id": "cq-1"}
+    assert cards.get(card.id).state == "approved"
+    assert ran["args"] == [["approve", "--card", card.id]]
+    assert ran["holds"] == [f"pagelog-approve-{card.id}"]
+
+
+@pytest.mark.parametrize("first,second,state", [
+    ("decline", "approve", "declined"), ("decline", "decline", "declined"),
+    ("approve", "approve", "approved"), ("approve", "decline", "approved")])
+def test_tc52_repeat_tap_sends_nothing_and_says_already_decided(
+        client, card, ran, no_paid, first, second, state):
+    tap(client, f"{first}:{card.id}")
+    jobs_before = list(ran["args"])
+    r = tap(client, f"{second}:{card.id}")
+    assert r.status_code == 200
+    assert r.json() == {"method": "answerCallbackQuery", "callback_query_id": "cq-1",
+                        "text": f"already decided: {state}"}
+    assert cards.get(card.id).state == state
+    assert ran["args"] == jobs_before
+
+
+def test_a_repeated_update_id_is_ignored(client, card, ran):
+    assert tap(client, f"approve:{card.id}", update_id=1).json()["method"] == "answerCallbackQuery"
+    r = tap(client, f"decline:{card.id}", update_id=1)
+    assert r.status_code == 200 and r.content == b""
+    assert cards.get(card.id).state == "approved"
+    assert ran["args"] == [["approve", "--card", card.id]]
+
+
+def test_another_chat_is_ignored(client, card, ran):
+    r = tap(client, f"approve:{card.id}", chat="someone-else")
+    assert r.status_code == 200 and r.content == b""
+    assert cards.get(card.id).state == "pending" and ran["args"] == []
+
+
+def test_unknown_card_and_bad_data(client, ran, home):
+    assert tap(client, "approve:0123456789abcdef").json()["text"] == "no such card"
+    assert "text" not in tap(client, "rm -rf").json()
+    assert ran["args"] == []
+
+
+def test_bad_update_is_400_and_a_message_update_is_ignored(client, ran):
+    assert client.post("/tg", content=b"not json", headers=KEY).status_code == 400
+    assert client.post("/tg", content=b'{"update_id": "1"}', headers=KEY).status_code == 400
+    r = client.post("/tg", content=b'{"update_id": 5, "message": {"text": "hi"}}', headers=KEY)
+    assert r.status_code == 200 and r.content == b""
+
+
+def test_an_expired_card_is_not_approved(client, card, ran, monkeypatch):
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-29T10:00:30+00:00")
+    r = tap(client, f"approve:{card.id}")
+    assert r.json()["text"] == "card is older than 24 hours"
+    assert cards.get(card.id).state == "pending" and ran["args"] == []
+
+
+def test_no_reply_holds_the_chat_id(client, card, ran):
+    for data in (f"approve:{card.id}", f"approve:{card.id}", "x"):
+        assert CHAT not in tap(client, data).text
+    assert all(CHAT not in json.dumps(x) for x in interfaces.ledger_read("2026-11-27"))
