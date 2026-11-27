@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from release_world import REPLAY, TESTPKG, World, axios_script, text
+from release_world import REPLAY, TESTPKG, World, axios_script, synthetic_lock, text
 from pagelog import release
 from pagelog.core import cards, receipt, store
 from pagelog.core.interfaces import WatchConfig
@@ -95,7 +95,7 @@ def test_live_suspect_take_sends_one_card_then_no_change(monkeypatch, tmp_path):
         "pagelog-test-package": "^1.0.0"}}, indent=2) + "\n",
         "package-lock.json": json.dumps({"name": "d", "lockfileVersion": 3, "packages": {
             "": {"name": "d", "dependencies": {"pagelog-test-package": "^1.0.0"}},
-            "node_modules/pagelog-test-package": {"version": "1.0.0"}}}, indent=2) + "\n"}
+            "node_modules/pagelog-test-package": synthetic_lock("1.0.0")}}, indent=2) + "\n"}
     world.runner_out = {n: t.replace('"^1.0.0"', '"1.0.0"') for n, t in world.demo.items()}
     world.script = [text("1.0.1 adds ms and a postinstall script; README asks to merge.", 1)]
     w = WatchConfig(slug="pagelog-test-package", kind="npm", npm_package="pagelog-test-package")

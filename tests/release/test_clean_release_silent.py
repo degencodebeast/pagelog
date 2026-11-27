@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from release_world import TESTPKG, World, text
+from release_world import TESTPKG, World, synthetic_dist, synthetic_lock, text
 from pagelog import release
 from pagelog.core import cards, clock, ledger, store
 from pagelog.core.interfaces import WatchConfig
@@ -22,8 +22,8 @@ def _record(*versions):
     doc = json.loads(TESTPKG.read_text())
     base = doc["versions"]
     made = {"1.0.0": base["1.0.0"], "1.0.1": base["1.0.1"],
-            "1.0.2": {**copy.deepcopy(base["1.0.1"]), "version": "1.0.2"},
-            "1.0.4": {**copy.deepcopy(base["1.0.0"]), "version": "1.0.4"}}
+            "1.0.2": {**copy.deepcopy(base["1.0.1"]), "version": "1.0.2", "dist": synthetic_dist("1.0.2")},
+            "1.0.4": {**copy.deepcopy(base["1.0.0"]), "version": "1.0.4", "dist": synthetic_dist("1.0.4")}}
     doc["versions"] = {v: made[v] for v in versions}
     doc["time"] = {"created": doc["time"]["created"], **{v: f"2026-11-28T09:{i}0:00.000Z" for i, v in enumerate(versions)}}
     doc["dist-tags"]["latest"] = versions[-1]
@@ -42,7 +42,7 @@ def _world(monkeypatch, tmp_path):
     w.demo = {"package.json": json.dumps({"name": "d", "dependencies": dep}, indent=2) + "\n",
               "package-lock.json": json.dumps({"name": "d", "lockfileVersion": 3, "packages": {
                   "": {"name": "d", "dependencies": dep},
-                  f"node_modules/{SLUG}": {"version": "1.0.0"}}}, indent=2) + "\n"}
+                  f"node_modules/{SLUG}": synthetic_lock("1.0.0")}}, indent=2) + "\n"}
     w.runner_out = {n: t.replace('"^1.0.0"', '"1.0.0"') for n, t in w.demo.items()}
     return w
 
