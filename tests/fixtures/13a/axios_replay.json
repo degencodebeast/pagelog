@@ -1,5 +1,5 @@
 {
- "_pagelog_replay": "Replay of a saved record: GHSA-fw8c-xr5c-95f9. Versions 1.13.5, 1.13.6 and 1.14.0 are real registry entries (emails removed); 1.14.1 is staged from the advisory facts. Not a live registry body.",
+ "_pagelog_replay": "Replay of a saved record: GHSA-fw8c-xr5c-95f9. Versions 1.13.5, 1.13.6 and 1.14.0 are real registry entries (emails removed); 1.14.1 is staged from the incident sources (see README). Not a live registry body.",
  "description": "Promise based HTTP client for the browser and node.js",
  "dist-tags": {
   "latest": "1.14.1"
