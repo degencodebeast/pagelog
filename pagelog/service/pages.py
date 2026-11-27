@@ -86,7 +86,7 @@ def _hash_witness(r: dict[str, Any]) -> str:
     else:
         hash_ = f"<span class=\"hash none\">{e(PAGE['no_copy'])}</span>"
     if sent and prefix:
-        ring = ("<span class=\"ring ring-sent\"><span class=\"vh\">sent to </span><b>Telegram</b>"
+        ring = ("<span class=\"ring ring-sent\"><span class=\"vh\">Sent to </span><b>Telegram</b>"
                 f"<span class=\"vh\"> at </span><span class=\"bridge\">{e(sent[0])}</span>"
                 f"<span>{e(sent[1])} UTC</span></span><span class=\"bars\" aria-hidden=\"true\">"
                 "</span>")

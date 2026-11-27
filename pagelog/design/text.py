@@ -35,7 +35,7 @@ FIX_CARD = {
     "suspect": "Suspect release: {name} {bad}",
     "rules_fired": "Rules fired: {rules}",
     "agent_found": "Agent found: {found}",
-    "stopped_early": "Agent stopped early at its cost cap; findings so far are above",
+    "stopped_early": "The agent stopped early at its cost cap. Its findings so far are above.",
     "your_repo": "Your repo: {exposure}",
     "fix": "Fix: pin {name} to {good} (last good version)",
     "refused": "Refused calls: {count}",
@@ -84,8 +84,8 @@ PAGE = {
     "footer": "Read only. No paid call runs on this page.",
     "sample": "sample data",
     # /
-    "sentence": ("Pagelog is a keyless agent on a Fly.io Sprite. It watches the packages and "
-                 "pages you depend on, proves what changed, and hands you the fix."),
+    "sentence": ("Pagelog is an agent on a Fly.io Sprite that holds no keys. It watches the "
+                 "packages and pages you depend on, proves what changed, and gives you the fix."),
     "video": "Watch the 3-minute video",
     "video_coming": "Video coming",
     "receipts": "Latest receipts",
@@ -97,9 +97,9 @@ PAGE = {
     "rules": "rules {rules_version}",
     "time": "{utc} UTC",
     "no_copy": "no copy",
-    "no_alert": "no alert sent",
-    "sent_to": "sent to Telegram at {utc} UTC",
-    "sent_no_copy": "alert sent, no copy to witness",
+    "no_alert": "No alert sent",
+    "sent_to": "Sent to Telegram at {utc} UTC",
+    "sent_no_copy": "Alert sent, no copy to witness",
     "cost_total": "USD {total}",
     "no_paid_call": "no paid call",
     "recheck_link": "Re-check",
@@ -123,7 +123,7 @@ PAGE = {
          "review, never an alert alone. A removed version asks for a review, or an alert "
          "when Pagelog had flagged that version. A flag claims only what its rule found."),
         ("", "Every cost names its vendor."),
-        ("", "Replays are labelled."),
+        ("", "Pagelog labels every replay."),
     ),
     # /verify
     "back": "All receipts",
@@ -131,7 +131,7 @@ PAGE = {
     "receipt_label": "Receipt",
     "rule_line": "Rule: {rule}",
     "rules_fired_line": "Rules fired: {rules}",
-    "breach_rule": "a breach check records refusals only",
+    "breach_rule": "A breach check records refusals only",
     "witness_sent": "Telegram's server timestamp, the outside witness of when this hash existed.",
     "witness_none": "No alert, so this receipt has no outside witness.",
     "total": "Total",
@@ -143,13 +143,13 @@ PAGE = {
     "RULES CHANGED": "This check used rules {rules_version}. Today's rules are rules {today}.",
     "today_label": "Today's result, not the receipt's verdict",
     "today": "Today's result under rules {today}: {verdict}.",
-    "RECORD ONLY": ("This receipt has no copy. Only the record itself is checked: its own hash "
-                    "and fields match."),
+    "RECORD ONLY": ("This receipt has no copy. Pagelog checks only the record itself. Its own "
+                    "hash and fields match."),
     "hashes": "Hashes",
     "file_sha256": "file_sha256 of the copy",
     "file_sha256_now": "file_sha256 of the copy, computed now",
     "prefix_sent": "16-hex prefix sent in the alert",
-    "prefix_from_record": "(no alert sent; prefix shown from the record)",
+    "prefix_from_record": "(no alert sent, so the prefix comes from the record)",
     "prefix_match": "prefix matches the copy",
     "prefix_no_match": "prefix does not match the copy",
     "previous_sha256": "Previous copy, body_sha256",
@@ -169,7 +169,7 @@ PAGE = {
     # after the bold source label, for example "Package README"
     "injection_row": {"one": '{count} line flagged: "{text}"',
                       "many": '{count} lines flagged: "{text}"'},
-    "injection_note": "flags only; they never change the verdict",
+    "injection_note": "Flags only. They never change the verdict.",
     "no_injection_flags": "No injection flags.",
     "key_scan": "Key scan: {result} ({patterns} key patterns, {logins} login files)",
     "key_scan_clean": "no known key pattern found",
