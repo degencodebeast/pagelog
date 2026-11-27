@@ -60,6 +60,8 @@ def fetch(watch: WatchConfig) -> dict[str, Any]:
                 if n:
                     SLEEP(READ_GAP_S)
                 items = gateway.call_json("GET", items_url)
+                if not isinstance(items, list):
+                    raise TypeError("dataset items reply is not a list")
                 if items:
                     break
             else:

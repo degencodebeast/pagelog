@@ -75,3 +75,13 @@ def test_a_final_failed_run_reads_no_dataset(world, slept):
     world.run = {"data": {"id": "R1", "defaultDatasetId": "D1", "status": "FAILED"}}
     r = world.run_check()[0]
     assert r["verdict"] == "UNKNOWN" and reads(world) == [] and slept == []
+
+
+@pytest.mark.parametrize("reply", [{}, ""])
+def test_a_non_list_read_is_a_shape_error_with_no_further_read(world, slept, reply):
+    world.run = READY
+    world.reads = [reply, [GOOD]]
+    r = world.run_check()[0]
+    assert r["verdict"] == "UNKNOWN" and "Apify reply has an unexpected shape" in r["rule"]
+    assert len(reads(world)) == 1 and slept == []
+    assert not any(e["event"] == "fetch_pending" for e in world.ledger())
