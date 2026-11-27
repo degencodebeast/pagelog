@@ -1,6 +1,6 @@
 # Live test-package run (fix card)
 
-Status: not built.
+Status: not driven live yet.
 
 ## Sub-features
 

@@ -381,11 +381,58 @@ def last_receipt(stdout, slug):
     return recs[-1] if recs else {}
 
 
+RECEIPT_ID = re.compile(r"[a-z0-9-]+/\d{8}T\d{6}Z")  # pagelog/service/app.py:39
+PASS_WORD = '<div class="code">PASS</div>'  # pagelog/service/pages.py:226, the result box
+
+
+def http_get(url):
+    """One plain GET with no headers or body; an HTTP error is a status, not an exception."""
+    import urllib.error
+    import urllib.request
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, method="GET"), timeout=20) as r:
+            return r.status, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")
+
+
+def live_pages(args):
+    """Read only and free: GET / and GET /verify/<receipt> through the public URL. No route it
+    calls makes a paid call (pagelog/service/app.py:6)."""
+    ev = evidence_dir(args)
+    base = os.environ.get("PAGELOG_PUBLIC_URL", "")
+    rid = os.environ.get("PAGELOG_LIVE_RECEIPT", "")
+    if not (base.startswith("https://") and not base.endswith("/") and RECEIPT_ID.fullmatch(rid)):
+        print("Set PAGELOG_PUBLIC_URL (the config public_url: https://, no trailing slash) and "
+              "PAGELOG_LIVE_RECEIPT (a receipt id <watch>/<YYYYMMDDTHHMMSSZ> whose re-check is PASS).")
+        return 2
+    log, checks = [], []
+    for name, path, want_pass in (("home", "/", False), ("verify", f"/verify/{rid}", True)):
+        status, body = http_get(base + path)
+        log.append(f"GET {path} -> {status}\n")
+        with open(os.path.join(ev, f"pages-live-{name}.html"), "w") as fh:
+            fh.write(mask(body))
+        checks.append((f"GET {path} is 200", status == 200, str(status)))
+        if want_pass:
+            checks.append((f"GET {path} shows the PASS word", PASS_WORD in body,
+                           "found" if PASS_WORD in body else "missing"))
+    for name, good, detail in checks:
+        log.append(f"  live [{'ok' if good else 'FAIL'}] {name}: {detail}\n")
+    bad = next((n for n, good, _ in checks if not good), None)
+    result = f"PASS pages (live): {rid}" if bad is None else f"FAIL pages (live): {bad}"
+    with open(os.path.join(ev, "pages-live-log.txt"), "w") as fh:
+        fh.write("".join(log) + result + "\n")
+    print("".join(log) + result)
+    return 0 if bad is None else 1
+
+
 def live(args):
     if not (args.live and os.environ.get("PAGELOG_LIVE") == "1"):
         print("REFUSED: live mode makes paid calls and sends a real Telegram message.\n"
               "The builder starts it with `--live` and PAGELOG_LIVE=1. Use default mode instead.")
         return 3
+    if args.name == "pages":
+        return live_pages(args)
     if args.name != "page-loop":
         print(f"FAIL {args.name}: no live driver yet")
         return 1

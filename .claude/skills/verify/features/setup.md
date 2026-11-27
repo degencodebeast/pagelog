@@ -1,6 +1,6 @@
 # Setup (terminal on the Sprite)
 
-Status: not built. `pagelog watch list` and `pagelog scan` do not exist yet.
+Status: not driven live yet. `pagelog watch list` and `pagelog scan` exist (`pagelog/cli.py:161`, `:189`).
 
 ## Sub-features
 
