@@ -1,12 +1,12 @@
 # Pagelog
 
-Pagelog never holds your keys, and it only opens a pin PR that you approve.
+Pagelog watches the pages and npm packages you depend on. It holds no keys, it cannot erase its own records, and anyone can re-check its verdicts.
 
 Video: [TAKE: video length] ([TAKE: video link])
 
 Pagelog catches what a build does not show.
 
-Pagelog watches web pages and npm packages from a Fly.io Sprite. When a page changes a price or a date, or a new npm release looks like a takeover, it sends a Telegram alert. Each alert carries a receipt that anyone can re-check for free at `/verify`.
+Pagelog runs on a Fly.io Sprite. When a page changes a price or a date, or a new npm release looks like a takeover, it sends a Telegram alert. Each alert carries a receipt that anyone can re-check for free at `/verify`.
 
 ## Why a build is not enough
 
@@ -123,6 +123,15 @@ The key and login scan reports counts and pattern names only, never a matched va
 
 | Claim | Source |
 |---|---|
+| Pagelog watches pages and npm packages: a watch kind is page or npm. | file: pagelog/core/config.py |
+| It holds no keys: the scan never prints a value it scans in the environment. | test: tests/scan/test_scan.py::test_env_values_scanned_never_printed |
+| It holds no keys: the scan never prints a matched value. | test: tests/scan/test_scan.py::test_no_value_leaks |
+| It holds no keys: the live key scan found no key pattern. | [TAKE: receipt link] |
+| It cannot erase its own records. | [TAKE: breach-check receipt, Box delete refused 403] |
+| Anyone can re-check its verdicts: untouched files give PASS. | test: tests/verify/test_recheck.py::test_pass_on_untouched_files |
+| Anyone can re-check its verdicts: one edited byte gives MISMATCH. | test: tests/verify/test_recheck.py::test_mismatch_after_one_edited_byte |
+| Anyone can re-check its verdicts: `/verify` passes on a real loop receipt with no paid call. | test: tests/service/test_service_pages.py::test_verify_pass_on_a_real_loop_receipt_with_no_paid_call |
+| Anyone can re-check its verdicts: a live receipt re-checks PASS at `/verify`. | [TAKE: receipt link] |
 | Pagelog sends no API key on a model call. | test: tests/release/test_agent.py::test_model_calls_go_through_the_gateway_with_no_key |
 | Every connector call goes through `https://api.sprites.dev/v1/gateway`. | file: pagelog/core/gateway.py |
 | A secret is stored only as its SHA-256; a plain secret is refused. | test: tests/core/test_cli.py::test_secrets_set_rejects_plain_secret |
