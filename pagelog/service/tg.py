@@ -78,7 +78,7 @@ def _approve(query_id: str, card_id: str) -> JSONResponse:
     """Start the approve job before answering, so a start failure can be told on the tap.
     Ticket 13b wires the PR confirmation; the job calls `release.open_pr` through the CLI.
     Not started (Q-12-13): the card goes back to `pending` and the tap says so."""
-    name = f"pagelog-approve-{card_id}"
+    name = f"pagelog-approve-{card_id}-{I.clock_stamp().lower()}"  # one Task per attempt
     try:
         proc = jobs.start("approve_job", "approve", name, ["approve", "--card", card_id])
     except jobs.NotStarted as e:
@@ -107,7 +107,7 @@ async def tg(request: Request) -> Response:
         return Response(status_code=401)
     try:
         update = json.loads(await request.body())
-    except ValueError:
+    except (ValueError, RecursionError):
         return _ignored("body is not JSON")
     if not isinstance(update, dict):
         return _ignored(f"update is a JSON {type(update).__name__}, not an object")

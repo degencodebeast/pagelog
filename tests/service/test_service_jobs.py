@@ -166,7 +166,7 @@ def test_an_approve_job_is_killed_at_its_limit(client, slow_pagelog):
     failed, killed = _killed_lines("approve")
     assert failed[0]["event"] == "approve_job" and failed[0]["exit"] == "timeout"
     assert killed[0]["what"].startswith("UNKNOWN: approve killed at the")
-    assert slow_pagelog == [f"pagelog-approve-{card.id}"]
+    assert slow_pagelog == [f"pagelog-approve-{card.id}-20261127t100030z"]
 
 
 def test_the_default_limit_is_50_minutes():
@@ -185,3 +185,77 @@ def test_stop_all_kills_a_running_child_group(slow_pagelog, monkeypatch):
     jobs.stop_all()
     t.join(10)
     assert out["code"] == -9 and not jobs._CHILDREN
+
+
+@pytest.fixture
+def garbage_api(monkeypatch):
+    """A Tasks API socket that answers with bytes that are not HTTP (review D1)."""
+    import socket
+    sock = str(Path(tempfile.mkdtemp(dir="/tmp")) / "api.sock")
+    srv = socket.socket(socket.AF_UNIX)
+    srv.bind(sock)
+    srv.listen(8)
+
+    def serve():
+        while True:
+            try:
+                k, _ = srv.accept()
+            except OSError:
+                return
+            k.recv(65536)
+            k.sendall(b"NOT-HTTP\r\n\r\n")
+            k.close()
+    threading.Thread(target=serve, daemon=True).start()
+    monkeypatch.setattr(jobs, "SOCK", sock)
+    yield
+    srv.close()
+
+
+def test_a_reply_that_is_not_http_is_an_oserror_everywhere(garbage_api, home, monkeypatch):
+    from pagelog.core import interfaces
+    with pytest.raises(OSError):
+        jobs.hold("pagelog-check-x")
+    jobs.release("pagelog-check-x")  # no raise
+    monkeypatch.setattr(jobs, "BEAT_S", 0.02)
+    stop = threading.Event()
+    t = threading.Thread(target=jobs.beat, args=("pagelog-check-x", stop))
+    t.start()
+    time.sleep(0.15)
+    stop.set()
+    t.join(5)
+    lines = [x for x in interfaces.ledger_read("2026-11-27") if x["event"] == "task_beat_failed"]
+    assert lines and lines[0]["task"] == "pagelog-check-x" and lines[0]["why"]
+
+
+def test_not_http_on_approve_reopens_the_card_and_cron_misses(garbage_api, client):
+    from pagelog.core import cards, interfaces
+    card = cards.create("demo-pkg/20261127T090000Z", {"package": "demo-pkg"})
+    update = {"update_id": 9, "callback_query": {"id": "q", "data": f"approve:{card.id}",
+                                                 "message": {"chat": {"id": "CHAT-ID-77001"}}}}
+    r = client.post("/tg", json=update,
+                    headers={"X-Telegram-Bot-Api-Secret-Token": "tg-secret-for-tests"})
+    assert r.status_code == 200 and r.json()["text"] == "Could not start. Tap Approve again."
+    assert cards.get(card.id).state == "pending"
+    assert client.post("/cron?job=summary",
+                       headers={"X-Pagelog-Cron": "cron-secret-for-tests"}).status_code == 202
+    slots = [x["status"] for x in interfaces.ledger_read("2026-11-27") if x["event"] == "slot"]
+    assert slots == ["started", "missed"]
+
+
+def test_a_normal_exit_also_ends_what_the_job_left_running(tmp_path, monkeypatch):
+    import os
+    pidfile = tmp_path / "pid"
+    script = tmp_path / "pagelog"
+    script.write_text(f"#!/bin/sh\nsleep 30 &\necho $! > {pidfile}\nexit 0\n")
+    script.chmod(0o755)
+    monkeypatch.setattr(jobs, "PAGELOG", str(script))
+    assert jobs._wait(jobs._spawn([])) == 0
+    pid = int(pidfile.read_text())
+    for _ in range(100):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.05)
+    else:
+        pytest.fail("the grandchild still runs")

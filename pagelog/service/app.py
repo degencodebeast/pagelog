@@ -60,17 +60,27 @@ class Limits:
         self.lock = threading.Lock()
         self.minute: int | None = None
         self.counts: dict[str, int] = {}
+        self.trust = False
         self.page: tuple[datetime, str] | None = None
+
+    def _new_minute(self, minute: int) -> None:
+        """Reset the counts and read the trust flag, once a minute. A config that does not
+        load applies the shared cap only, with one ledger line."""
+        self.minute, self.counts = minute, {}
+        try:
+            self.trust = I.config_load().trust_fly_client_ip
+        except (ValueError, OSError, TypeError) as e:
+            self.trust = False
+            I.ledger_append({"event": "limits_config_not_loaded", "what": type(e).__name__})
 
     def allow(self, request: Request) -> bool:
         """Every request counts against the shared cap. The per-IP cap applies only when the
         config trusts `Fly-Client-IP` (Q-12-14): any client can send that header."""
-        trust = I.config_load().trust_fly_client_ip
-        ip = request.headers.get("fly-client-ip", "").strip() if trust else ""
         minute = int(I.clock_now().timestamp() // 60)
         with self.lock:
             if minute != self.minute:
-                self.minute, self.counts = minute, {}
+                self._new_minute(minute)
+            ip = request.headers.get("fly-client-ip", "").strip() if self.trust else ""
             ok = True
             for key, cap in (("shared", SHARED), (f"ip:{ip}", PER_IP)) if ip else \
                     (("shared", SHARED),):

@@ -107,3 +107,33 @@ def test_a_watch_part_that_is_not_a_slug_is_400(client, rid, put):
 
 def test_the_default_config_does_not_trust_the_header(home):
     assert config.load().trust_fly_client_ip is False
+
+
+def test_the_limiter_reads_the_config_once_a_minute(client, one_receipt, monkeypatch):
+    from pagelog.core import interfaces
+    from pagelog.service import app as service_app
+    loads = []
+    real = interfaces.config_load
+    monkeypatch.setattr(service_app.LIMITS, "page", None)
+    monkeypatch.setattr(interfaces, "config_load", lambda: loads.append(1) or real())
+    for _ in range(5):
+        client.get(f"/verify/{RID}")
+    limiter_loads = len(loads) - 5  # /verify itself reads public_url once per page
+    assert limiter_loads == 1
+
+
+def test_a_config_that_does_not_load_applies_only_the_shared_cap(home, monkeypatch):
+    from types import SimpleNamespace
+
+    from pagelog.core import interfaces
+    from pagelog.service import app as service_app
+
+    def broken():
+        raise ValueError("bad toml")
+    monkeypatch.setattr(interfaces, "config_load", broken)
+    limits = service_app.Limits()
+    req = SimpleNamespace(headers={"fly-client-ip": "203.0.113.7"})
+    assert all(limits.allow(req) for _ in range(31))  # no per-IP cap
+    assert not limits.trust
+    assert [x["what"] for x in interfaces.ledger_read("2026-11-27")
+            if x["event"] == "limits_config_not_loaded"] == ["ValueError"]

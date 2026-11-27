@@ -45,7 +45,7 @@ def test_approve_sets_approved_and_starts_the_approve_job(client, card, ran, no_
     assert r.json() == {"method": "answerCallbackQuery", "callback_query_id": "cq-1"}
     assert cards.get(card.id).state == "approved"
     assert ran["args"] == [["approve", "--card", card.id]]
-    assert ran["holds"] == [f"pagelog-approve-{card.id}"]
+    assert ran["holds"] == [f"pagelog-approve-{card.id}-20261127t100030z"]
 
 
 @pytest.mark.parametrize("first,second,state", [
@@ -173,7 +173,7 @@ def test_an_approve_job_that_does_not_start_reopens_the_card(client, card, ran, 
     status = [x["status"] for x in interfaces.ledger_read("2026-11-27") if x.get("job") == "approve"]
     assert status == (["missed"] if fail == "hold_fails" else ["failed"])
     if fail == "spawn_fails":
-        assert ran["released"] == [f"pagelog-approve-{card.id}"]
+        assert ran["released"] == [f"pagelog-approve-{card.id}-20261127t100030z"]
     ran[fail] = False
     r = tap(client, f"approve:{card.id}")  # the second tap works
     assert "text" not in r.json() and ran["args"] == [["approve", "--card", card.id]]
@@ -197,3 +197,27 @@ def test_a_card_that_cannot_reopen_gets_a_plain_answer_and_200(client, card, ran
     assert cards.get(card.id).state == "approved" and reopen == []
     r = tap(client, f"approve:{card.id}", update_id=4242)  # recorded: the resend gets nothing
     assert r.status_code == 200 and r.content == b""
+
+
+def test_each_approve_attempt_has_its_own_task_name(client, card, ran, monkeypatch):
+    ran["hold_fails"] = True
+    monkeypatch.setattr(interfaces, "cards_reopen", lambda card_id, reason: cards._write(
+        cards.Card(**{**cards.asdict(cards.get(card_id)), "state": "pending"})))
+    names = []
+    from pagelog.service import jobs
+
+    def hold(name):
+        names.append(name)
+        raise OSError("409")
+    monkeypatch.setattr(jobs, "HOLD", hold)
+    tap(client, f"approve:{card.id}")
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-27T10:00:41+00:00")
+    tap(client, f"approve:{card.id}")
+    assert len(set(names)) == 2 and all(n.startswith(f"pagelog-approve-{card.id}-") for n in names)
+
+
+def test_a_deeply_nested_body_is_ignored_not_500(client, ran):
+    r = client.post("/tg", content=b"[" * 60000, headers=KEY)
+    assert r.status_code == 200
+    assert [x["what"] for x in interfaces.ledger_read("2026-11-27")
+            if x["event"] == "tg_ignored"] == ["body is not JSON"]

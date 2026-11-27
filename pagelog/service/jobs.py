@@ -62,11 +62,14 @@ class _UnixConnection(http.client.HTTPConnection):
 
 
 def _tasks(method: str, path: str, body: dict | None = None) -> int:
+    """One Tasks API call. Any failure, including a reply that is not HTTP, is an OSError."""
     conn = _UnixConnection(SOCK)
     try:
         conn.request(method, path, json.dumps(body) if body is not None else None,
                      {"Content-Type": "application/json"} if body is not None else {})
         return conn.getresponse().status
+    except http.client.HTTPException as e:
+        raise OSError(f"Tasks API reply is not HTTP: {type(e).__name__}") from None
     finally:
         conn.close()
 
@@ -82,9 +85,11 @@ def beat(name: str, stop: threading.Event) -> None:
     """Refresh the Task every BEAT_S seconds until `stop` is set."""
     while not stop.wait(BEAT_S):
         try:
-            _tasks("PUT", f"/v1/tasks/{name}", {"expire": EXPIRE})
-        except OSError:
-            pass  # the next beat tries again; the Task expires if none gets through
+            status = _tasks("PUT", f"/v1/tasks/{name}", {"expire": EXPIRE})
+            if status != 200:
+                raise OSError(f"Tasks API answered {status}")
+        except OSError as e:  # the next beat tries again; the Task expires if none gets through
+            I.ledger_append({"event": "task_beat_failed", "task": name, "why": str(e)[:200]})
 
 
 def release(name: str) -> None:
@@ -115,7 +120,9 @@ def _spawn(args: list[str]) -> subprocess.Popen:
 
 def _wait(p: subprocess.Popen) -> int | str:
     try:
-        return p.wait(timeout=TIMEOUT_S)
+        code = p.wait(timeout=TIMEOUT_S)
+        _kill(p)  # the job ended: anything it left running in its group goes too
+        return code
     except subprocess.TimeoutExpired:
         _kill(p)
         p.wait()
