@@ -25,10 +25,10 @@ from pagelog.core.interfaces import TooManyReleases
 RULES = ("no_matching_tag", "new_dependency", "new_install_script", "trusted_publisher_dropped",
          "repository_changed", "repository_dropped", "version_removed")
 SOFT = ("version_removed", "repository_dropped")   # REVIEW only, never ALERT by themselves
-# Q-13f-18, a builder question (TC71): the level of a first check whose base already moved the
-# repository (a `repository_changed` flag built by `_takeover`): "ALERT" or "REVIEW". This is the
-# one place to change it. `check` names the takeover flags in its `soft_fires` set (indexes into
-# the flags it returns); only they are soft at REVIEW, never a normal repository_changed.
+# Q-13f-18 (TC71, decided "ALERT" by the builder): the level of a first check whose base already
+# moved the repository (a `repository_changed` flag built by `_takeover`): "ALERT" or "REVIEW".
+# This is the one place to change it. `check` names the takeover flags in its `soft_fires` set
+# (indexes into the flags it returns); only they are soft at REVIEW, never a normal one.
 TAKEOVER_LEVEL = "ALERT"
 # Q-13f-3, default (b): a version flagged only by these rules is not added to `flagged`, so it can
 # be the walk base and the good pin target. Option (a) (it is flagged) is: `DROP_ALONE = ()`.
@@ -215,7 +215,8 @@ def _takeover(doc: dict[str, Any], v: str) -> list[dict[str, Any]]:
                 and _key(doc["versions"][b]) != _key(doc["versions"][pred]):   # both name one (Q-13f-1)
             return [{"rule": "repository_changed", "package": name, "version": v, "previous": previous(doc, v),
                      "evidence": [f"repository differs between {pred} and {b}, before the first check; "
-                                  "Pagelog has not judged either one"]}]
+                                  "Pagelog has not judged either one",
+                                  f"the repository moved in {b}, {_published(doc, b)}"]}]
         b = pred
     return []
 
@@ -333,13 +334,24 @@ def flags_for(doc: dict[str, Any], version: str, tags: list[str],
     return out
 
 
-_CLEAN_REPO = re.compile(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+", re.ASCII)
+_PART = r"[A-Za-z0-9][A-Za-z0-9._-]*"   # never a leading dash, never "." or ".."
+_CLEAN_REPO = re.compile(rf"{_PART}(?:/{_PART})+", re.ASCII)
+_ISO_UTC = re.compile(r"(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z", re.ASCII)
+
+
+def _published(doc: dict[str, Any], version: str) -> str:
+    """The date part of the packument `time` entry of `version`, only when the whole value is an
+    ISO 8601 UTC timestamp; otherwise "publish date unknown". No raw packument text gets out."""
+    t = doc.get("time")
+    got = t.get(version) if isinstance(t, dict) else None
+    m = _ISO_UTC.fullmatch(got) if isinstance(got, str) else None
+    return f"published {m.group(1)}" if m else "publish date unknown"
 
 
 def _accept_hint(watch: str, repo: str) -> str:
     """The line that names the accept command. Text from a package record is never printed as a
     shell command unless it is a plain host/owner/repo; both values are quoted."""
-    if not (_CLEAN_REPO.fullmatch(repo) and re.fullmatch(r"[A-Za-z0-9._-]+", watch)):
+    if not (_CLEAN_REPO.fullmatch(repo) and re.fullmatch(_PART, watch, re.ASCII)):
         return "repository text not shown as a command; see the receipt"
     return ("If the project announced this move (check its old repository or release notes): "
             f"pagelog watch accept-repo {shlex.quote(watch)} {shlex.quote(repo)}")

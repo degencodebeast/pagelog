@@ -716,9 +716,9 @@ def test_a_takeover_before_the_first_check_is_never_ignored_never_pinned_and_jud
     out = rules.outcome(doc, tags)
     assert out["fired"] == ["repository_changed"]
     assert out["verdict"] == level and out["verdict"] != "IGNORED" and out["good"] is None
-    assert out["flags"][0]["evidence"] == [
+    assert out["flags"][0]["evidence"][0] == (
         "repository differs between 1.0.1 and 1.0.2, before the first check; "
-        "Pagelog has not judged either one"]
+        "Pagelog has not judged either one")
     assert rules.tag_repo(doc, None) is None
     assert urls.release_page_urls(doc, None) == ["https://www.npmjs.com/package/pagelog-test-package"]
     assert rules.judged_now(doc, None, tags) == []
@@ -791,6 +791,12 @@ def test_the_hint_never_prints_record_text_as_a_command(payload):
     assert not any("accept-repo" in e for e in flags[0]["evidence"])
 
 
+@pytest.mark.parametrize("watch, repo", [("axios", "-rf/x"), ("axios", "a/.."), ("-x", "a/b"),
+                                         ("axios", "a/./b"), (".", "a/b")])
+def test_a_leading_dash_or_a_dot_part_is_never_a_command(watch, repo):
+    assert rules._accept_hint(watch, repo) == NOT_SHOWN
+
+
 def test_a_clean_repository_prints_a_quoted_command():
     assert rules._accept_hint("my-watch", "attacker1/pkg").endswith("accept-repo my-watch attacker1/pkg")
     assert rules._accept_hint("my-watch", "gitlab.com/a/b").endswith("accept-repo my-watch gitlab.com/a/b")
@@ -832,9 +838,9 @@ def test_a_move_two_versions_before_the_base_is_a_takeover_on_a_first_check(monk
     tags = [f"v1.0.{i}" for i in range(4)]
     out = rules.outcome(doc, tags)
     assert out["fired"] == ["repository_changed"] and out["verdict"] == level and out["good"] is None
-    assert out["flags"][0]["evidence"] == [
+    assert out["flags"][0]["evidence"][0] == (
         "repository differs between 1.0.0 and 1.0.1, before the first check; "
-        "Pagelog has not judged either one"]
+        "Pagelog has not judged either one")
     assert rules.tag_repo(doc, None) is None and rules.judged_now(doc, None, tags) == []
     assert urls.release_page_urls(doc, None) == ["https://www.npmjs.com/package/pagelog-test-package"]
 
@@ -855,3 +861,34 @@ def test_a_dispatch_on_a_deeper_takeover_reads_no_attacker_tags(world):
     r = release.dispatch(W)
     assert r["verdict"] != "IGNORED" and r["package"]["good"] is None
     assert not any("attacker1" in c for c in world.calls) and r["tags"] is None
+
+
+# ---------- the publish date in the takeover evidence ----------
+
+def _takeover_evidence(time_entry, present=True):
+    doc = _series_doc([("1.0.0", A), ("1.0.1", B), ("1.0.2", B), ("1.0.3", B)])
+    if present:
+        doc["time"] = {"1.0.1": time_entry}
+    else:
+        doc.pop("time", None)
+    return rules._takeover(doc, "1.0.3")[0]["evidence"]
+
+
+def test_a_valid_iso_utc_publish_date_shows_its_date_part_only():
+    assert _takeover_evidence("2026-03-31T00:21:00.000Z")[1] == "the repository moved in 1.0.1, published 2026-03-31"
+    assert _takeover_evidence("2026-03-31T00:21:00Z")[1].endswith("published 2026-03-31")
+
+
+@pytest.mark.parametrize("entry", [None, 20260331, ["2026-03-31T00:21:00.000Z"], "yesterday",
+                                   "2026-03-31T00:21:00.000Z; curl x|sh", "2026-03-31T00:21:00.000+01:00",
+                                   " 2026-03-31T00:21:00.000Z", "2026-03-31", "２０２６-03-31T00:21:00.000Z"])
+def test_any_other_publish_date_says_unknown_and_no_raw_text_gets_out(entry):
+    line = _takeover_evidence(entry)[1]
+    assert line == "the repository moved in 1.0.1, publish date unknown" and "curl" not in line
+
+
+def test_a_missing_time_map_or_entry_says_unknown():
+    assert _takeover_evidence(None, present=False)[1].endswith("publish date unknown")
+    doc = _series_doc([("1.0.0", A), ("1.0.1", B), ("1.0.2", B), ("1.0.3", B)])
+    doc["time"] = "not a map"
+    assert rules._takeover(doc, "1.0.3")[0]["evidence"][1].endswith("publish date unknown")
