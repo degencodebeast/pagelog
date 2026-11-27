@@ -170,7 +170,15 @@ def drive_page_loop():
     from page_world import PAGE_A, Patch, World
 
     print("  faked: Apify, Telegram, scorer, Box, clock, scan. real: watch.job chain, rules, alert text.")
-    world = World(Patch(), Path(os.environ["HOME"]) / "pagelog-home").install()
+    patch = Patch()
+    try:
+        return _drive_page_loop(patch, World, PAGE_A, Path(os.environ["HOME"]) / "pagelog-home", watch)
+    finally:
+        patch.undo()  # the drive may run inside a larger process: leave no fake or env behind
+
+
+def _drive_page_loop(patch, World, PAGE_A, home, watch):
+    world = World(patch, home).install()
     require_offline()
     results = []
 

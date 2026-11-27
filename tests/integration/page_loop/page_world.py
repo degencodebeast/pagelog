@@ -27,16 +27,32 @@ PAGE_A = f"# Plans\nPrice: $20 per month\n{FILL}\n"
 
 
 class Patch:
-    """The few monkeypatch calls `World.install` makes, for a caller outside pytest."""
+    """The few monkeypatch calls `World.install` makes, for a caller outside pytest.
+    `undo()` puts every attribute and environment variable back, last change first."""
+
+    def __init__(self):
+        self._undo = []
 
     def setattr(self, obj, name, value):
+        self._undo.append(lambda o=obj, n=name, v=getattr(obj, name): setattr(o, n, v))
         setattr(obj, name, value)
 
+    def _env(self, k):
+        old = os.environ.get(k)
+        self._undo.append(lambda: os.environ.__setitem__(k, old) if old is not None
+                          else os.environ.pop(k, None))
+
     def setenv(self, k, v):
+        self._env(k)
         os.environ[k] = v
 
     def delenv(self, k, raising=True):
+        self._env(k)
         os.environ.pop(k, None)
+
+    def undo(self):
+        while self._undo:
+            self._undo.pop()()
 
 
 class World:
@@ -104,7 +120,7 @@ class World:
         config.set_value("watch.demo.slug", "demo")
         config.set_value("watch.demo.url", "https://example.test/p")
         secrets.set_hash("cron", hashlib.sha256(CRON_KEY.encode()).hexdigest())
-        gateway.reset()
+        mp.setattr(gateway, "_urls", None)  # forget the cached connector list; undone with the rest
         mp.setattr(gateway, "TRANSPORT", httpx.MockTransport(self.handle))
         mp.setattr(scoring, "score", self.fake_score)
         mp.setattr(store, "BOX", store.MemoryBox())

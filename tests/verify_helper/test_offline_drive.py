@@ -67,3 +67,40 @@ def test_drive_raises_when_the_transport_or_box_is_not_a_fake(in_home, monkeypat
         with pytest.raises(RuntimeError, match="not a fake"):
             V.drive_page_loop()
     assert reached == []
+
+
+def _state():
+    import os
+    from pagelog.core import gateway, interfaces, store
+    from pagelog.watch import scoring
+    env = {k: os.environ.get(k) for k in ("PAGELOG_HOME", "PAGELOG_NOW", "HOME", "NO_PROXY",
+                                          "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
+                                          "PAGELOG_SAMPLE_DATA")}
+    return {"transport": gateway.TRANSPORT, "box": store.BOX, "urls": gateway._urls,
+            "score": scoring.score, "scan_run": interfaces.scan_run, "env": env}
+
+
+def test_drive_restores_every_process_wide_value(in_home, monkeypatch):
+    from pagelog.core import gateway
+    monkeypatch.setenv("PAGELOG_NOW", "2026-01-01T00:00:00+00:00")
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.invalid:3128")
+    monkeypatch.setattr(gateway, "_urls", {"box": "https://before.invalid"})
+    monkeypatch.setattr(gateway, "TRANSPORT", object())
+    before = _state()
+    assert V.drive_page_loop() == 0
+    assert _state() == before
+
+
+def test_drive_restores_the_values_when_it_raises(in_home, monkeypatch):
+    from pagelog import watch
+    from pagelog.core import gateway
+    monkeypatch.setattr(gateway, "_urls", {"box": "https://before.invalid"})
+    before = _state()
+
+    def boom(*a, **k):
+        raise OSError("stop here")
+
+    monkeypatch.setattr(watch, "check", boom)
+    with pytest.raises(OSError):
+        V.drive_page_loop()
+    assert _state() == before
