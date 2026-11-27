@@ -1,6 +1,8 @@
 """TC86: the tag list is read page by page (100 a page, at most 20 pages). Three cases stay
 apart: read and empty, refused or failed, over the cap."""
-from release_world import REPLAY, axios_script
+import json
+
+from release_world import REPLAY, TESTPKG, World, axios_script
 from pagelog import release
 from pagelog.core.interfaces import WatchConfig
 
@@ -58,7 +60,7 @@ def test_failed_page_2_gives_no_partial_list_and_no_too_many_line(world):
     assert not any(e.startswith("tags read:") for e in ev)
 
 
-def test_over_the_cap_is_unknown_too_many_tags_and_the_check_is_not_marked(world, monkeypatch):
+def test_over_the_cap_is_unknown_too_many_tags(world):
     world.tags = filler(2100) + ["v1.14.1"]
     world.script = axios_script()
     r1 = release.dispatch(AXIOS)
@@ -67,13 +69,29 @@ def test_over_the_cap_is_unknown_too_many_tags_and_the_check_is_not_marked(world
     assert TOO_MANY in ev and NO_LIST in ev
     assert not any(e.startswith("tags read:") for e in ev)
     assert not any("/tags?per_page=100&page=22" in c for c in world.calls)
-    # not marked: the same target with the same rules is checked again, not NO CHANGE
-    world.tags = ["v1.14.1", "v1.14.0"]
-    monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T10:40:00Z")
-    world.script = axios_script()
-    r2 = release.dispatch(AXIOS)
-    assert r2["verdict"] != "NO CHANGE"
-    assert r2["package"]["rules_fired"] == r1["package"]["rules_fired"]
+
+
+def test_over_the_cap_leaves_a_clean_release_unmarked(monkeypatch, tmp_path):
+    # a clean 1.0.4 (a copy of 1.0.0) is IGNORED and marked seen; over the cap it is not
+    # marked, so the next check reads the tags again (IGNORED), and only then NO CHANGE
+    world = World(monkeypatch, tmp_path, TESTPKG)
+    doc = json.loads(TESTPKG.read_text())
+    doc["versions"] = {"1.0.0": doc["versions"]["1.0.0"],
+                       "1.0.4": {**doc["versions"]["1.0.0"], "version": "1.0.4"}}
+    doc["time"] = {"created": doc["time"]["created"], "1.0.0": "2026-11-28T09:00:00.000Z",
+                   "1.0.4": "2026-11-28T09:10:00.000Z"}
+    doc["dist-tags"]["latest"] = "1.0.4"
+    world.record = doc
+    w = WatchConfig(slug="pagelog-test-package", kind="npm", npm_package="pagelog-test-package")
+    world.tags = filler(2100) + ["v1.0.0", "v1.0.4"]
+    first = release.dispatch(w)
+    assert first["tags"] is None and TOO_MANY in first["package"]["evidence"]
+    world.tags = ["v1.0.0", "v1.0.4"]
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T15:40:00Z")
+    second = release.dispatch(w)
+    assert second["verdict"] == "IGNORED" and second["tags"] == world.tags
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T16:40:00Z")
+    assert release.dispatch(w)["verdict"] == "NO CHANGE"
 
 
 def test_exactly_2000_tags_reads_an_empty_page_21_and_uses_the_list(world):
