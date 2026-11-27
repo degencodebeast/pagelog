@@ -1,0 +1,21 @@
+[project]
+name = "pagelog"
+version = "0.1.0"
+description = "Watch a web page, keep dated copies, alert on price or date changes."
+requires-python = ">=3.13"
+dependencies = []
+
+[project.scripts]
+pagelog = "pagelog.check:main"
+
+[dependency-groups]
+dev = ["pytest"]
+
+# No build backend is in the offline cache yet, so uv does not install the package.
+# Run the command with: uv run python -m pagelog.check check <slug> <url>
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
