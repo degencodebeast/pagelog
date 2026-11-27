@@ -121,23 +121,77 @@ def test_reopen_expired_card_refuses(clock):
     assert cards.get(c.id).state == "approved"
 
 
-def test_reopen_and_decide_race_has_one_legal_outcome(clock):
+def _held(first, second, monkeypatch):
+    """Block `first` inside the locked write, start `second`, and count the card reads that
+    `second` makes before `first` finishes. Only the read before the lock is allowed."""
     import threading
-    for _ in range(20):
-        c = cards.create("r", {})
-        cards.decide(c.id, "approved")
-        out = {}
-        def a():
-            try: out["reopen"] = cards.reopen(c.id, "missed").state
-            except ValueError: out["reopen"] = "refused"
-        def b():
-            try: out["done"] = cards.decide(c.id, "done").state
-            except ValueError: out["done"] = "refused"
-        ts = [threading.Thread(target=a), threading.Thread(target=b)]
-        [t.start() for t in ts]; [t.join() for t in ts]
-        # Exactly one wins: reopen first makes done legal from pending too, so check final state.
-        final = cards.get(c.id).state
-        if out["reopen"] == "refused":
-            assert final == "done"
-        else:
-            assert final in ("pending", "done")
+    import time
+    entered, release = threading.Event(), threading.Event()
+    real_write, real_read = cards._write, cards._read
+    second_reads = []
+
+    def slow_write(card):
+        if threading.current_thread().name == "first":
+            entered.set()
+            assert release.wait(5)
+        real_write(card)
+
+    def spy_read(card_id):
+        if threading.current_thread().name == "second":
+            second_reads.append(card_id)
+        return real_read(card_id)
+
+    monkeypatch.setattr(cards, "_write", slow_write)
+    monkeypatch.setattr(cards, "_read", spy_read)
+    out = {}
+
+    def run(name, call):
+        try:
+            out[name] = call().state
+        except ValueError as e:
+            out[name] = f"refused: {e}"
+
+    a = threading.Thread(target=run, args=("first", first), name="first")
+    a.start()
+    assert entered.wait(5)
+    b = threading.Thread(target=run, args=("second", second), name="second")
+    b.start()
+    time.sleep(0.3)
+    reads_while_held = len(second_reads)
+    still_running = b.is_alive()
+    release.set()
+    a.join()
+    b.join()
+    return out, reads_while_held, still_running
+
+
+def _approved(clock):
+    c = cards.create("r", {})
+    cards.decide(c.id, "approved")
+    return c
+
+
+def test_decide_waits_for_reopen_lock(clock, monkeypatch):
+    c = _approved(clock)
+    out, reads, running = _held(lambda: cards.reopen(c.id, "missed"),
+                                lambda: cards.decide(c.id, "done"), monkeypatch)
+    assert running and reads == 1
+    assert out == {"first": "pending", "second": "done"}
+    assert cards.get(c.id).state == "done"
+
+
+def test_reopen_waits_for_decide_lock(clock, monkeypatch):
+    c = _approved(clock)
+    out, reads, running = _held(lambda: cards.decide(c.id, "done"),
+                                lambda: cards.reopen(c.id, "missed"), monkeypatch)
+    assert running and reads == 1
+    assert out["first"] == "done" and out["second"].startswith("refused")
+    assert cards.get(c.id).state == "done"
+
+
+def test_second_reopen_waits_and_is_refused(clock, monkeypatch):
+    c = _approved(clock)
+    out, reads, running = _held(lambda: cards.reopen(c.id, "missed"),
+                                lambda: cards.reopen(c.id, "missed"), monkeypatch)
+    assert running and reads == 1
+    assert out["first"] == "pending" and out["second"].startswith("refused")
