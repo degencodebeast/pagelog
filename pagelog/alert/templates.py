@@ -120,10 +120,14 @@ def not_sent_row(x: dict[str, Any]) -> str:
     return f"Not sent: {_WHAT.get(what, trim(what, 40))}"
 
 
-def summary(day: str, reviews: list[dict[str, Any]], not_sent: list[dict[str, Any]]) -> str:
+def summary(day: str, reviews: list[dict[str, Any]], not_sent: list[dict[str, Any]],
+            failed: int = 0) -> str:
     """`reviews`: REVIEW receipts (or ledger lines when the receipt is not in the cache).
-    `not_sent`: ledger lines of messages that did not go out."""
+    `not_sent`: ledger lines of messages that did not go out.
+    `failed`: the day's `check_failed` count; the line shows only when it is above 0."""
     lines = [f"Daily summary {day} (19:00 to 19:00 Lagos): {len(reviews)} REVIEW"]
+    if failed:
+        lines.append(f"checks failed: {failed}")
     for r in reviews:
         lines += ["", f"REVIEW: {r.get('watch') or r.get('id')}"]
         change = change_line(r.get("diff"))

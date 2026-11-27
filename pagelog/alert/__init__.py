@@ -154,8 +154,9 @@ def daily_summary(day: str) -> None:
     reviews = [_review_receipt(e) for e in lines
                if e.get("event") == "receipt" and e.get("verdict") == "REVIEW"]
     not_sent = [e for e in lines if e.get("event") == "alert_not_sent"]
+    failed = sum(1 for e in lines if e.get("event") == "check_failed")
     if not should_send_summary(reviews, not_sent):
         I.ledger_append({"event": "summary", "day": day, "sent": False, "why": "summary empty"})
         return None
-    _sent("summary", templates.summary(day, reviews, not_sent), {"day": day})
+    _sent("summary", templates.summary(day, reviews, not_sent, failed), {"day": day})
     return None
