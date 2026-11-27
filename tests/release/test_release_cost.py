@@ -106,3 +106,116 @@ def test_release_cost_one_investigation_hold_is_settled_once_and_equals_the_rece
     assert hold == 0.01 and actual <= 0.01
     assert actual == r["cost"]["total"]
     assert sum(i["usd"] for i in r["cost"]["items"]) == pytest.approx(actual, abs=1e-8)
+
+
+# ---------- model token counts ----------
+
+from release_world import tool_use          # noqa: E402
+from pagelog.release import agent, rules    # noqa: E402
+
+FLAGS = rules.suspect(REPLAY.read_bytes(), ["v1.14.0"])
+CTX = {"watch": "axios", "stamp": "20261128T094000Z", "doc": rules.load(REPLAY.read_bytes())}
+
+
+SENT = json.dumps({"max_tokens": 400, "pad": "x" * 1000}).encode()
+
+
+def run_with(usage):
+    run = agent.Run(package="axios", version="1.14.1", watch="axios", stamp="s")
+    sent = SENT
+    run.note_usage(json.dumps({"usage": usage}).encode(), sent)
+    return run, len(sent)
+
+
+def test_release_cost_normal_token_counts_price_as_before():
+    run, _ = run_with({"input_tokens": 600, "output_tokens": 50})
+    assert not run.usage_bad and run.model_calls == 1
+    assert run.model_usd() == 600 * agent.IN_USD + 50 * agent.OUT_USD
+
+
+@pytest.mark.parametrize("bad", [-5, 1e300, 10 ** 300, "abc", float("nan"), True, 2.5])
+@pytest.mark.parametrize("key", ["input_tokens", "output_tokens", "cache_read_input_tokens"])
+def test_release_cost_a_bad_token_count_is_not_reported_and_never_raises(key, bad):
+    run, _ = run_with({"input_tokens": 10, "output_tokens": 5, key: bad})
+    assert run.usage_bad and run.spent() == run.cap_usd == 0.01
+    assert run.tokens_in == run.tokens_out == 0 and run.model_calls == 1
+
+
+def test_release_cost_a_usage_that_is_not_an_object_is_not_reported():
+    run, _ = run_with("lots")
+    assert run.usage_bad and run.spent() == 0.01
+
+
+def test_release_cost_each_limit_is_inclusive():
+    run, size = run_with({"input_tokens": 0, "output_tokens": 400})            # at max_tokens
+    assert not run.usage_bad and run.tokens_out == 400
+    run, size = run_with({"input_tokens": 0, "output_tokens": 401})
+    assert run.usage_bad
+    sent_len = len(SENT)
+    run, _ = run_with({"input_tokens": sent_len, "output_tokens": 1})          # at the bytes sent
+    assert not run.usage_bad and run.tokens_in == sent_len
+    run, _ = run_with({"input_tokens": sent_len - 10, "cache_read_input_tokens": 11,
+                       "output_tokens": 1})                                    # the three input keys add up
+    assert run.usage_bad
+
+
+def test_release_cost_the_hold_counts_whole_even_after_apify_items():
+    run, _ = run_with({"input_tokens": 10 ** 300, "output_tokens": 1})
+    run.cost_items.append({"what": "apify npm_record", "usd": 0.002})
+    assert run.spent() == pytest.approx(0.01) and run.model_usd() == pytest.approx(0.008)
+
+
+@pytest.mark.parametrize("usage", [{"input_tokens": 10 ** 300, "output_tokens": 50},
+                                   {"input_tokens": 600, "output_tokens": 10 ** 300},
+                                   {"input_tokens": -1, "output_tokens": 50}])
+def test_release_cost_an_impossible_turn_settles_the_investigation_at_the_hold(
+        monkeypatch, tmp_path, usage):
+    world = World(monkeypatch, tmp_path)
+    world.script = [{**m, "usage": usage} for m in axios_script()]
+    out = agent.investigate(FLAGS, CTX)
+    settles = [s for s in holds_and_settles() if s[0].startswith("agent ")]
+    assert settles == [("agent axios", 0.01, 0.01)]
+    assert out["cost_usd"] == 0.01 and out["stopped_early"]
+
+
+# ---------- the cap of one run inside an investigation ----------
+
+def tool_world(monkeypatch, tmp_path, left, counts):
+    world = World(monkeypatch, tmp_path)
+    charge(world, counts)
+    run = agent.Run("axios", "1.14.1", "axios", "s")
+    run.cost_items.append({"what": "earlier spend", "usd": round(run.cap_usd - left, 8)})
+    tools = {f.__name__: f for f in agent.make_tools(run)}
+    return world, run, tools
+
+
+def apify_posts(world):
+    return [c for c in world.calls if c.startswith("POST") and "/gateway/apify/" in c]
+
+
+def test_release_cost_a_run_in_an_investigation_is_capped_by_what_the_hold_has_left(monkeypatch, tmp_path):
+    world, run, tools = tool_world(monkeypatch, tmp_path, 0.004, {"fetch": 3})   # prices at 0.0045
+    tools["npm_record"](package="axios", version="1.14.1")
+    assert "maxTotalChargeUsd=0.004&" in apify_posts(world)[0]
+    assert run.cost_items[-1] == {"what": "apify npm_record", "usd": HOLD}         # above its cap: the hold
+
+
+def test_release_cost_a_run_that_fits_its_cap_keeps_its_real_cost(monkeypatch, tmp_path):
+    world, run, tools = tool_world(monkeypatch, tmp_path, 0.004, {"apify-actor-start": 1, "fetch": 1})
+    tools["npm_record"](package="axios", version="1.14.1")
+    assert run.cost_items[-1]["usd"] == 0.00155
+
+
+def test_release_cost_a_big_hold_still_sends_the_usual_cap(monkeypatch, tmp_path):
+    world, run, tools = tool_world(monkeypatch, tmp_path, 0.01, {"fetch": 1})
+    tools["npm_record"](package="axios", version="1.14.1")
+    assert "maxTotalChargeUsd=0.01&" in apify_posts(world)[0]                     # min(0.05, what is left)
+
+
+def test_release_cost_a_hold_below_the_cheapest_run_refuses_with_no_gateway_call(monkeypatch, tmp_path):
+    world, run, tools = tool_world(monkeypatch, tmp_path, 0.001, {"fetch": 1})
+    before = len(world.calls)
+    out = tools["npm_record"](package="axios", version="1.14.1")
+    assert "no Apify run" in out and len(world.calls) == before and not apify_posts(world)
+    assert [i for i in run.cost_items if i["what"].startswith("apify")] == []     # nothing was spent
+    assert agent.MIN_RUN_USD == 0.00155
