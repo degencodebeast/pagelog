@@ -71,22 +71,28 @@ def _caps() -> tuple[float, float]:
     from pagelog.core.interfaces import config_load
     try:
         cfg: Config = config_load()
-    except (NotImplementedError, FileNotFoundError):
+    except (NotImplementedError, FileNotFoundError):  # no config yet: defaults
         return DAY_CAP_USD, MONTH_CAP_USD
     return cfg.day_cap_usd, cfg.month_cap_usd
 
 
+def _check_amount(amount: float) -> None:
+    if not amount >= 0:  # also rejects NaN
+        raise ValueError(f"amount must be 0 or more, got {amount}")
+
+
 def reserve(amount_usd: float, what: str) -> Reservation:
+    _check_amount(amount_usd)
     day_cap, month_cap = _caps()
     with _locked():
         lines = _lines()
         today = clock.lagos_day()
         tomorrow = (clock.now().astimezone(clock.LAGOS) + timedelta(days=1)).strftime("%Y-%m-%d")
-        if _spent(lines, today) + amount_usd > day_cap + 1e-9:
-            raise BudgetExhausted(tomorrow)
-        if _spent(lines, today[:7]) + amount_usd > month_cap + 1e-9:
+        if _spent(lines, today[:7]) + amount_usd > month_cap + 1e-9:  # month stop wins
             y, m = int(today[:4]), int(today[5:7])
             raise BudgetExhausted(f"{y + m // 12}-{m % 12 + 1:02d}-01")
+        if _spent(lines, today) + amount_usd > day_cap + 1e-9:
+            raise BudgetExhausted(tomorrow)
         res = Reservation(uuid.uuid4().hex[:12], amount_usd, what)
         _append_unlocked({"event": "reserve", "reservation": res.id,
                           "amount_usd": amount_usd, "what": what})
@@ -94,5 +100,7 @@ def reserve(amount_usd: float, what: str) -> Reservation:
 
 
 def settle(reservation: Reservation, actual_usd: float | None) -> None:
+    if actual_usd is not None:
+        _check_amount(actual_usd)
     amount = reservation.amount_usd if actual_usd is None else actual_usd
     append({"event": "settle", "reservation": reservation.id, "actual_usd": amount})

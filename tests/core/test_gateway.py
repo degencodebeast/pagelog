@@ -132,3 +132,54 @@ def test_fixtures_flow_through_the_client(monkeypatch):
 def test_npm_fixture_is_labelled_synthetic():
     rec = json.loads((FIX / "npm_record.synthetic.json").read_text())
     assert rec["_synthetic"].startswith("synthetic, labelled")
+
+
+def test_connection_id_and_bot_token_are_masked(monkeypatch):
+    url = "https://api.sprites.dev/v1/gateway/box/SECRETID/2.0/x"
+    use(monkeypatch, lambda req: httpx.Response(403, text=f"endpoint is blocked by policy {url}"))
+    with pytest.raises(Refused) as e:
+        gateway.call("GET", url)
+    assert "SECRETID" not in e.value.refusal.call and "SECRETID" not in e.value.refusal.body
+    assert "SECRETID" not in str(e.value) and "/gateway/box/<id>/" in e.value.refusal.call
+
+    def boom(req):
+        raise httpx.ReadTimeout("x")
+
+    use(monkeypatch, boom)
+    with pytest.raises(Unknown) as u:
+        gateway.call("GET", "https://api.telegram.org/bot123456:AbC-d_ef/sendMessage")
+    assert "AbC" not in str(u.value) and "bot<token>" in str(u.value)
+    use(monkeypatch, lambda req: httpx.Response(302))
+    with pytest.raises(Unknown) as u:
+        gateway.call("GET", url)
+    assert "SECRETID" not in str(u.value)
+
+
+def test_only_name_not_found_is_dns(monkeypatch):
+    import socket
+
+    def lookup(code):
+        def h(req):
+            try:
+                raise socket.gaierror(code, "x")
+            except socket.gaierror as e:
+                raise httpx.ConnectError("dns") from e
+        return h
+
+    for code in (-2, socket.EAI_NONAME):
+        use(monkeypatch, lookup(code))
+        with pytest.raises(Refused) as e:
+            direct.call("example.invalid", "GET", "/")
+        assert e.value.refusal.layer == "dns"
+    use(monkeypatch, lookup(socket.EAI_AGAIN))
+    with pytest.raises(Unknown) as e:
+        direct.call("example.invalid", "GET", "/")
+    assert not isinstance(e.value, Refused)
+
+
+@pytest.mark.parametrize("body", [{"connections": [{"provider": "box"}]}, {"connections": [1]},
+                                  {"nope": []}, {"connections": [{"id": "a"}]}])
+def test_odd_connector_list_is_unknown(monkeypatch, body):
+    use(monkeypatch, lambda req: httpx.Response(200, json=body))
+    with pytest.raises(Unknown):
+        gateway.urls()

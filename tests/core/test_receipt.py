@@ -117,3 +117,31 @@ def test_hash_block_names_the_bytes():
     h = receipt.hash_block(saved, "ab" * 32)
     assert h["file_sha256"]["of"] == "file" and h["body_sha256"]["of"] == "body"
     assert h["box_sha1"]["value"] == saved.box_sha1
+
+
+def _page_alert(prefix, prefix_of="file_sha256"):
+    h = {"file_sha256": {"value": "ab" * 32}}
+    return receipt.new("page", "w", hashes=h, alert={"message_id": 1, "date": 1,
+                                                     "prefix": prefix, "prefix_of": prefix_of})
+
+
+@pytest.mark.parametrize("kind", ["page", "package"])
+def test_sent_alert_needs_the_16_hex_file_prefix(kind):
+    h = {"file_sha256": {"value": "ab" * 32}}
+    a = {"message_id": 1, "date": 1, "prefix": "ab" * 8, "prefix_of": "file_sha256"}
+    receipt.validate(receipt.new(kind, "w", hashes=h, alert=a))
+    for bad in (None, "", "zz" * 8, "AB" * 8, "ab" * 7, "cd" * 8):
+        with pytest.raises(ValueError):
+            receipt.validate(receipt.new(kind, "w", hashes=h, alert={**a, "prefix": bad}))
+    with pytest.raises(ValueError):
+        receipt.validate(receipt.new(kind, "w", alert=a))  # no hashes to match
+    with pytest.raises(ValueError):
+        receipt.validate(_page_alert("ab" * 8, prefix_of=None))
+
+
+def test_v1_flat_hashes_are_kept():
+    v1 = {"kind": "pagelog-receipt", "slug": "w", "box_path": "pagelog-evidence/w/20260101T000000Z.md",
+          "body_sha256": "ab" * 32, "file_sha256": "cd" * 32, "box_sha1": "ef" * 20}
+    h = receipt.load(v1)["hashes"]
+    assert h["file_sha256"]["value"] == "cd" * 32 and h["box_sha1"]["value"] == "ef" * 20
+    assert h["body_sha256"]["value"] == "ab" * 32 and h["file_sha256"]["of"] == "file"

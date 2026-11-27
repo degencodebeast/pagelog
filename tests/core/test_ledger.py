@@ -81,3 +81,33 @@ def test_month_cap_message_names_first_of_next_month(monkeypatch):
     with pytest.raises(BudgetExhausted) as e:
         ledger.reserve(0.10, "b")
     assert str(e.value) == "budget exhausted, resumes on 2026-12-01"
+
+
+def test_negative_amounts_are_refused():
+    with pytest.raises(ValueError):
+        ledger.reserve(-5.0, "lift the cap")
+    r = ledger.reserve(0.01, "ok")
+    with pytest.raises(ValueError):
+        ledger.settle(r, -1.0)
+    with pytest.raises(ValueError):
+        ledger.reserve(float("nan"), "nan")
+
+
+def test_month_stop_message_wins_over_day_cap(monkeypatch):
+    monkeypatch.setattr(ledger, "_caps", lambda: (0.10, 0.10))
+    monkeypatch.setenv("PAGELOG_NOW", "2026-12-30T12:00:00Z")
+    ledger.reserve(0.10, "a")
+    with pytest.raises(BudgetExhausted) as e:
+        ledger.reserve(0.01, "b")
+    assert str(e.value) == "budget exhausted, resumes on 2027-01-01"
+
+
+def test_broken_config_is_not_hidden(monkeypatch):
+    from pagelog.core import interfaces
+
+    def broken():
+        raise ValueError("bad toml")
+
+    monkeypatch.setattr(interfaces, "config_load", broken)
+    with pytest.raises(ValueError):
+        ledger.reserve(0.01, "a")

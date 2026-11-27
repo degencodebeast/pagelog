@@ -1,5 +1,6 @@
 """Gateway client: one call, no redirect, no retry, refusal layers from the exact body."""
 import json
+import re
 from collections import Counter
 from typing import Any, Mapping
 
@@ -11,6 +12,15 @@ BASE = "https://api.sprites.dev/v1/gateway"
 LIST_URL = f"{BASE}/list"
 TRANSPORT: httpx.BaseTransport | None = None  # tests swap in a fake (seam S1)
 _urls: dict[str, str] | None = None
+
+
+_CONN = re.compile(r"(/gateway/[^/\s?]+/)[^/\s?]+")
+_BOT = re.compile(r"bot\d+:[A-Za-z0-9_-]+")
+
+
+def mask(text: str) -> str:
+    """Hide the connection id and any Telegram bot token before text reaches a receipt."""
+    return _BOT.sub("bot<token>", _CONN.sub(r"\1<id>", text))
 
 
 def refusal_layer(text: str) -> Layer | None:
@@ -32,14 +42,14 @@ def send(method: str, url: str, body: bytes | None, headers: Mapping[str, str] |
         with httpx.Client(transport=TRANSPORT, follow_redirects=False, timeout=timeout) as c:
             r = c.request(method, url, content=body, headers=dict(headers or {}))
     except httpx.HTTPError as e:
-        raise Unknown(f"{method} {url} -> {type(e).__name__} (no retry)") from e
+        raise Unknown(mask(f"{method} {url} -> {type(e).__name__} (no retry)")) from e
     return Response(r.status_code, r.content, dict(r.headers))
 
 
 def classify(method: str, url: str, r: Response) -> Response:
     """Return r when it is a usable 2xx; otherwise raise Refused or Unknown."""
-    call = f"{method} {url}"
-    text = r.body.decode("utf-8", "replace")
+    call = mask(f"{method} {url}")
+    text = mask(r.body.decode("utf-8", "replace"))
     if r.status == 403:
         layer = refusal_layer(text)
         if layer is None:
@@ -63,19 +73,23 @@ def call_json(method: str, url: str, payload: Any = None, timeout: float = 200) 
     try:
         return json.loads(r.body)
     except ValueError as e:
-        raise Unknown(f"{method} {url} -> body is not JSON (no retry)") from e
+        raise Unknown(mask(f"{method} {url} -> body is not JSON (no retry)")) from e
 
 
 def urls() -> dict[str, str]:
     """Provider -> base URL. Asked once per process; exactly one connection per provider."""
     global _urls
     if _urls is None:
-        items = call_json("GET", LIST_URL)["connections"]
-        counts = Counter(c["provider"] for c in items)
-        bad = sorted(p for p, n in counts.items() if n != 1)
-        if bad:
-            raise Unknown(f"not exactly one connection for: {', '.join(bad)}")
-        _urls = {c["provider"]: f"{BASE}/{c['provider']}/{c['id']}" for c in items}
+        try:
+            items = call_json("GET", LIST_URL)["connections"]
+            counts = Counter(c["provider"] for c in items)
+            bad = sorted(p for p, n in counts.items() if n != 1)
+            if bad:
+                raise Unknown(f"not exactly one connection for: {', '.join(bad)}")
+            found = {c["provider"]: f"{BASE}/{c['provider']}/{c['id']}" for c in items}
+        except (KeyError, TypeError) as e:
+            raise Unknown("connector list has an unexpected shape (no retry)") from e
+        _urls = found
     return dict(_urls)
 
 

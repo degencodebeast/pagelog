@@ -1,8 +1,9 @@
 """Receipt v3, and readers for v1 to v3. A stored receipt is never rewritten."""
 import json
+import re
 from typing import Any
 
-from pagelog.core import clock, rules
+from pagelog.core import clock, rules, store
 from pagelog.core.interfaces import Receipt, SavedCopy, SavedReceipt
 
 VERSION = 3
@@ -37,6 +38,7 @@ def new(kind: str, watch: str, **fields: Any) -> Receipt:
     unknown = set(fields) - set(r)
     if unknown:
         raise TypeError(f"unknown receipt fields: {sorted(unknown)}")
+    watch = store.slug(watch)
     r.update(fields, kind=kind, watch=watch, stamp=stamp, id=f"{watch}/{stamp}")
     return r
 
@@ -72,9 +74,16 @@ def validate(r: Receipt) -> None:
         if filled:
             raise ValueError(f"{r['kind']} receipt has no copy; these fields must be null: {filled}")
     alert = r.get("alert")
-    if alert and alert.get("prefix") is not None:
-        if alert.get("prefix_of") != "file_sha256" or len(alert["prefix"]) != 16:
-            raise ValueError("alert prefix must be 16 hex of file_sha256 with prefix_of set")
+    if alert and r["kind"] in ("page", "package"):
+        # TC15: a sent alert for a check with a copy carries the first 16 hex of file_sha256.
+        prefix = alert.get("prefix")
+        file_hash = ((r.get("hashes") or {}).get("file_sha256") or {}).get("value")
+        if alert.get("prefix_of") != "file_sha256":
+            raise ValueError("alert needs prefix_of file_sha256")
+        if not (isinstance(prefix, str) and re.fullmatch(r"[0-9a-f]{16}", prefix)):
+            raise ValueError("alert prefix must be 16 hex characters")
+        if file_hash is None or prefix != file_hash[:16]:
+            raise ValueError("alert prefix must equal the first 16 hex of hashes.file_sha256")
 
 
 def load(source: bytes | str | dict[str, Any]) -> Receipt:
@@ -96,9 +105,12 @@ def load(source: bytes | str | dict[str, Any]) -> Receipt:
     r["stamp"] = r["copy_filename"].split(".", 1)[0] if r["copy_filename"] else None
     if r["watch"] and r["stamp"]:
         r["id"] = f"{r['watch']}/{r['stamp']}"
-    if r["hashes"] is None and raw.get("body_sha256"):
-        r["hashes"] = {"body_sha256": {"algo": "sha256", "of": "body",
-                                       "value": raw["body_sha256"], "covers": "page body only"}}
+    if r["hashes"] is None:
+        flat = {"body_sha256": ("sha256", "body"), "file_sha256": ("sha256", "file"),
+                "box_sha1": ("sha1", "file")}
+        found = {k: {"algo": a, "of": of, "value": raw[k]} for k, (a, of) in flat.items()
+                 if isinstance(raw.get(k), str)}
+        r["hashes"] = found or None
     return r
 
 

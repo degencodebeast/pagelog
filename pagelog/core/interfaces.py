@@ -143,15 +143,26 @@ class ScanResult:
 DECLARED: dict[str, tuple[str, str, Callable[..., Any]]] = {}
 
 
+def resolve(module: str, name: str) -> Callable[..., Any] | None:
+    """The implementation, or None when it is not built yet. Only a missing target module or a
+    missing attribute counts as "not built"; any other import error is a real bug and raises."""
+    try:
+        mod = importlib.import_module(module)
+    except ModuleNotFoundError as e:
+        if e.name is not None and (module == e.name or module.startswith(e.name + ".")):
+            return None
+        raise
+    return getattr(mod, name, None)
+
+
 def _forward(module: str, name: str):
     """Mark a stub as the declared signature of `module.name` and forward calls."""
     def decorate(stub: Callable[..., Any]) -> Callable[..., Any]:
         @functools.wraps(stub)
         def call(*args: Any, **kwargs: Any) -> Any:
-            try:
-                target = getattr(importlib.import_module(module), name)
-            except (ImportError, AttributeError) as e:
-                raise NotImplementedError(f"{module}.{name} is not built yet") from e
+            target = resolve(module, name)
+            if target is None:
+                raise NotImplementedError(f"{module}.{name} is not built yet")
             return target(*args, **kwargs)
         DECLARED[stub.__name__] = (module, name, stub)
         return call
@@ -159,6 +170,12 @@ def _forward(module: str, name: str):
 
 
 # ---------- core: clock, rules ----------
+
+@_forward("pagelog.core.rules", "version")
+def rules_version() -> str:
+    """The rules version label written into every receipt."""
+    ...
+
 
 @_forward("pagelog.core.clock", "now")
 def clock_now() -> datetime:
@@ -197,6 +214,12 @@ def direct_call(host: str, method: str, path: str, body: bytes | None = None) ->
 
 
 # ---------- core: store, receipt, ledger ----------
+
+@_forward("pagelog.core.store", "slug")
+def store_slug(name: str) -> str:
+    """Watch slug `[a-z0-9-]+`; `@u/p` becomes `u-p`. Receipt ids use it."""
+    ...
+
 
 @_forward("pagelog.core.store", "save_copy")
 def store_save_copy(watch: str, stamp: str, kind: CopyKind, data: bytes) -> SavedCopy:
@@ -296,6 +319,12 @@ def config_load() -> Config:
 @_forward("pagelog.core.config", "set_value")
 def config_set_value(key: str, value: str) -> None:
     """`pagelog config set <key> <value>`."""
+    ...
+
+
+@_forward("pagelog.core.config", "public_watches")
+def config_public_watches(cfg: Config) -> list[dict[str, Any]]:
+    """Watch fields safe to print. The chat id is never part of it."""
     ...
 
 

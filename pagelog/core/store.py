@@ -12,12 +12,15 @@ import uuid
 from typing import Protocol
 
 from pagelog.core import gateway, home
-from pagelog.core.interfaces import CopyKind, NotVerified, Receipt, SavedCopy, SavedReceipt
+from pagelog.core.interfaces import (CopyKind, NotVerified, Receipt, SavedCopy, SavedReceipt,
+                                     Unknown)
 
 ROOT = "pagelog-evidence"
 COPY_SUFFIX = {"page": ".copy.md", "npm": ".copy.json", "release_page": ".release-page.md"}
 CONTENT_TYPE = {".md": "text/markdown", ".json": "application/json"}
 _SLUG = re.compile(r"[a-z0-9-]+")
+_STAMP = re.compile(r"\d{8}T\d{6}Z")
+_NAME = re.compile(r"\d{8}T\d{6}Z(\.copy\.md|\.copy\.json|\.release-page\.md|\.json|\.md)")
 
 
 def slug(name: str) -> str:
@@ -26,6 +29,12 @@ def slug(name: str) -> str:
     if not _SLUG.fullmatch(s):
         raise ValueError(f"cannot make a watch slug from {name!r}")
     return s
+
+
+def _stamp(stamp: str) -> str:
+    if not _STAMP.fullmatch(stamp):
+        raise ValueError(f"bad stamp {stamp!r}")
+    return stamp
 
 
 class Box(Protocol):
@@ -43,12 +52,16 @@ class GatewayBox:
     def _folder(self, parent: str, name: str) -> str:
         key = (parent, name)
         if key not in self._folders:
-            listing = gateway.call_json(
-                "GET", f"{self.base}/2.0/folders/{parent}/items?fields=name,type&limit=1000")
-            found = next((e["id"] for e in listing.get("entries", [])
-                          if e.get("type") == "folder" and e.get("name") == name), None)
-            self._folders[key] = found or gateway.call_json(
-                "POST", f"{self.base}/2.0/folders", {"name": name, "parent": {"id": parent}})["id"]
+            try:
+                listing = gateway.call_json(
+                    "GET", f"{self.base}/2.0/folders/{parent}/items?fields=name,type&limit=1000")
+                found = next((e["id"] for e in listing.get("entries", [])
+                              if e.get("type") == "folder" and e.get("name") == name), None)
+                self._folders[key] = found or gateway.call_json(
+                    "POST", f"{self.base}/2.0/folders",
+                    {"name": name, "parent": {"id": parent}})["id"]
+            except (KeyError, TypeError, AttributeError) as e:
+                raise Unknown("Box folder reply has an unexpected shape (no retry)") from e
         return self._folders[key]
 
     def upload(self, watch: str, name: str, data: bytes, content_type: str) -> dict:
@@ -61,8 +74,11 @@ class GatewayBox:
                + data + f"\r\n--{boundary}--\r\n".encode()
         r = gateway.call("POST", f"{self.base}/upload/files/content", body,
                          {"Content-Type": f"multipart/form-data; boundary={boundary}"})
-        entry = json.loads(r.body)["entries"][0]
-        return {"id": entry["id"], "sha1": entry.get("sha1")}
+        try:
+            entry = json.loads(r.body)["entries"][0]
+            return {"id": entry["id"], "sha1": entry.get("sha1")}
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
+            raise Unknown("Box upload reply has an unexpected shape (no retry)") from e
 
 
 class MemoryBox:
@@ -75,7 +91,7 @@ class MemoryBox:
     def upload(self, watch: str, name: str, data: bytes, content_type: str) -> dict:
         path = f"{ROOT}/{watch}/{name}"
         if path in self.files:
-            raise ValueError(f"Box already holds {path}; no overwrite")
+            raise Unknown(f"Box already holds {path}: 409, no overwrite (no retry)")
         self.files[path] = data
         sha1 = hashlib.sha1(data + (b"x" if self.corrupt else b"")).hexdigest()
         return {"id": str(len(self.files)), "sha1": sha1}
@@ -98,6 +114,8 @@ def cache_dir(watch: str) -> "os.PathLike[str]":
 def _put(watch: str, name: str, data: bytes) -> tuple[dict, str, str]:
     """Upload to Box, check SHA-1, then write the cache atomically."""
     watch = slug(watch)
+    if not _NAME.fullmatch(name):
+        raise ValueError(f"bad file name {name!r}")
     ext = os.path.splitext(name)[1]
     f = _box().upload(watch, name, data, CONTENT_TYPE[ext])
     local = hashlib.sha1(data).hexdigest()
@@ -112,19 +130,21 @@ def _put(watch: str, name: str, data: bytes) -> tuple[dict, str, str]:
 
 
 def save_copy(watch: str, stamp: str, kind: CopyKind, data: bytes) -> SavedCopy:
-    name = f"{stamp}{COPY_SUFFIX[kind]}"
+    name = f"{_stamp(stamp)}{COPY_SUFFIX[kind]}"
     f, box_path, cache_path = _put(watch, name, data)
     return SavedCopy(name, box_path, f["id"], f["sha1"], hashlib.sha256(data).hexdigest(), cache_path)
 
 
 def save_receipt(watch: str, stamp: str, data: bytes) -> SavedReceipt:
-    name = f"{stamp}.json"
+    name = f"{_stamp(stamp)}.json"
     f, box_path, cache_path = _put(watch, name, data)
     return SavedReceipt(f"{slug(watch)}/{stamp}", name, box_path, f["id"],
                         hashlib.sha256(data).hexdigest(), cache_path)
 
 
 def read_cache(watch: str, name: str) -> bytes:
+    if not _NAME.fullmatch(name):
+        raise ValueError(f"bad file name {name!r}")
     return (cache_dir(slug(watch)) / name).read_bytes()
 
 
@@ -136,6 +156,8 @@ def latest_copy(watch: str, kind: CopyKind) -> tuple[str, bytes] | None:
 
 def list_receipts(limit: int) -> list[Receipt]:
     from pagelog.core import receipt
+    if limit <= 0:
+        return []
     root = home() / "cache"
     files = sorted(root.glob("*/*.json"), key=lambda p: (p.stem, p.parent.name), reverse=True) \
         if root.is_dir() else []

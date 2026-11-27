@@ -1,5 +1,4 @@
 """Every function declared in interfaces.py keeps its signature in the module that builds it."""
-import importlib
 import inspect
 
 import pytest
@@ -26,9 +25,8 @@ def _fits(declared: inspect.Signature, actual: inspect.Signature) -> str | None:
 @pytest.mark.parametrize("name", sorted(interfaces.DECLARED))
 def test_implementation_matches_declared_signature(name):
     module, fn, stub = interfaces.DECLARED[name]
-    try:
-        impl = getattr(importlib.import_module(module), fn)
-    except (ImportError, AttributeError):
+    impl = interfaces.resolve(module, fn)
+    if impl is None:
         pytest.skip(f"{module}.{fn} is built by a later ticket")
     assert _fits(inspect.signature(stub), inspect.signature(impl)) is None
 
@@ -50,3 +48,22 @@ def test_functions_named_by_the_ticket_are_declared():
               "clock_now", "direct_call", "scan_run", "release_dispatch", "store_list_receipts",
               "gateway_call", "receipt_write", "cards_decide", "cards_create"):
         assert n in interfaces.DECLARED
+
+
+def test_real_import_error_inside_a_built_module_is_not_hidden(tmp_path, monkeypatch):
+    pkg = tmp_path / "brokenpkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("")
+    (pkg / "mod.py").write_text("import not_a_real_package_xyz\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    with pytest.raises(ModuleNotFoundError, match="not_a_real_package_xyz"):
+        interfaces.resolve("brokenpkg.mod", "f")
+    assert interfaces.resolve("brokenpkg.absent", "f") is None
+    assert interfaces.resolve("pagelog.core.clock", "absent_fn") is None
+
+
+def test_new_declarations():
+    for n in ("store_slug", "config_public_watches", "rules_version"):
+        assert n in interfaces.DECLARED
+    assert interfaces.store_slug("@u/p") == "u-p"
+    assert interfaces.rules_version()

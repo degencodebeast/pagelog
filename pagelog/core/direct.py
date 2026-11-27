@@ -6,10 +6,15 @@ from pagelog.core import gateway
 from pagelog.core.interfaces import Refusal, Refused, Response, Unknown
 
 
+# Name not found (NXDOMAIN, or a resolver that refuses). Temporary errors (EAI_AGAIN) are not.
+_NAME_NOT_FOUND = {-2, socket.EAI_NONAME, socket.EAI_FAIL,
+                   getattr(socket, "EAI_NODATA", -5)}
+
+
 def _is_dns(e: BaseException | None) -> bool:
     while e is not None:
         if isinstance(e, socket.gaierror):
-            return True
+            return e.args[0] in _NAME_NOT_FOUND
         e = e.__cause__ or e.__context__
     return False
 
@@ -22,6 +27,6 @@ def call(host: str, method: str, path: str, body: bytes | None = None,
     except Unknown as e:
         if _is_dns(e.__cause__):
             raise Refused(Refusal("dns", None, f"name lookup failed for {host}",
-                                  f"{method} {url}")) from e
+                                  gateway.mask(f"{method} {url}"))) from e
         raise
     return gateway.classify(method, url, r)

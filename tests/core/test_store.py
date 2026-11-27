@@ -93,3 +93,72 @@ def test_gateway_box_uploads_with_sha1_through_the_connector(monkeypatch, env):
     s = store.save_copy("w", "20261127T120000Z", "page", b"hello")
     assert uploaded["data"] == b"hello" and s.box_file_id == "f1"
     gateway.reset()
+
+
+def test_path_names_and_stamps_are_refused(env):
+    store.save_copy("w", "20261127T120000Z", "page", b"x")
+    for bad in ("../../cards/abc.json", "../x.copy.md", "a/b.json", "x.json"):
+        with pytest.raises(ValueError):
+            store.read_cache("w", bad)
+    for bad in ("../20261127T120000Z", "2026", "20261127T120000Z/../x"):
+        with pytest.raises(ValueError):
+            store.save_copy("w", bad, "page", b"x")
+        with pytest.raises(ValueError):
+            store.save_receipt("w", bad, b"{}")
+
+
+@pytest.mark.parametrize("limit", [0, -1])
+def test_list_receipts_nonpositive_limit_is_empty(env, limit):
+    receipt.write(receipt.new("unknown", "w", verdict="UNKNOWN"))
+    assert store.list_receipts(limit) == []
+
+
+def test_receipt_id_uses_the_watch_slug(env):
+    r = receipt.new("unknown", "@u/p", verdict="UNKNOWN", stamp="20261127T120000Z")
+    saved = receipt.write(r)
+    assert r["id"] == saved.id == "u-p/20261127T120000Z" and r["watch"] == "u-p"
+    assert store.list_receipts(5)[0]["id"] == r["id"]
+
+
+def test_memorybox_duplicate_is_unknown_like_a_409(env):
+    from pagelog.core.interfaces import Unknown
+    store.save_copy("w", "20261127T120000Z", "page", b"x")
+    with pytest.raises(Unknown):
+        store.save_copy("w", "20261127T120000Z", "page", b"x")
+
+
+@pytest.mark.parametrize("reply", [{"entries": []}, {"nope": 1}, {"entries": [{}]}])
+def test_odd_box_upload_reply_is_unknown(monkeypatch, env, reply):
+    from pagelog.core.interfaces import Unknown
+
+    def h(req):
+        p = req.url.path
+        if p.endswith("/v1/gateway/list"):
+            return httpx.Response(200, json={"connections": [{"provider": "box", "id": "c1"}]})
+        if req.method == "GET":
+            return httpx.Response(200, json={"entries": [{"type": "folder", "name": "pagelog-evidence", "id": "1"},
+                                                         {"type": "folder", "name": "w", "id": "2"}]})
+        return httpx.Response(201, json=reply)
+
+    gateway.reset()
+    monkeypatch.setattr(gateway, "TRANSPORT", httpx.MockTransport(h))
+    monkeypatch.setattr(store, "BOX", None)
+    with pytest.raises(Unknown):
+        store.save_copy("w", "20261127T120000Z", "page", b"x")
+    gateway.reset()
+
+
+def test_odd_folder_reply_is_unknown(monkeypatch, env):
+    from pagelog.core.interfaces import Unknown
+
+    def h(req):
+        if req.url.path.endswith("/v1/gateway/list"):
+            return httpx.Response(200, json={"connections": [{"provider": "box", "id": "c1"}]})
+        return httpx.Response(200, json={"entries": [{"type": "folder"}]})  # no name match, create has no id
+
+    gateway.reset()
+    monkeypatch.setattr(gateway, "TRANSPORT", httpx.MockTransport(h))
+    monkeypatch.setattr(store, "BOX", None)
+    with pytest.raises(Unknown):
+        store.save_copy("w", "20261127T120000Z", "page", b"x")
+    gateway.reset()
