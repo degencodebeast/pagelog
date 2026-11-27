@@ -119,9 +119,9 @@ PAGE = {
          "existed."),
         ("What a suspect release means.", "Code rules flag a release that adds a dependency, "
          "adds or changes an install script, drops its trusted publisher, has no matching "
-         "git tag, or changes its repository. A dropped repository field or a removed "
-         "version asks for a review, never an alert alone. A flag claims only what its "
-         "rule found."),
+         "git tag, or changes its repository. A dropped repository field asks for a "
+         "review, never an alert alone. A removed version asks for a review, or an alert "
+         "when Pagelog had flagged that version. A flag claims only what its rule found."),
         ("", "Every cost names its vendor."),
         ("", "Replays are labelled."),
     ),

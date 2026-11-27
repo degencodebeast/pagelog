@@ -5,7 +5,7 @@ from pagelog.design import text
 from pagelog.release import rules
 
 CLAIM3 = dict(text.PAGE["claims"])["What a suspect release means."]
-FIRST, REVIEW_SENTENCE = CLAIM3.split(". ")[0], CLAIM3.split(". ")[1]
+FIRST, DROPPED, REMOVED = CLAIM3.split(". ")[:3]
 
 # Names from the integration rules and from the 13f rules (repository_dropped, SOFT).
 PHRASES = {
@@ -15,7 +15,7 @@ PHRASES = {
     "no_matching_tag": "has no matching git tag",
     "repository_changed": "changes its repository",
     "repository_dropped": "A dropped repository field",
-    "version_removed": "a removed version",
+    "version_removed": "A removed version",
 }
 # REVIEW only rules: SOFT in the 13f rules, `version_removed` alone before.
 REVIEW_ONLY = set(getattr(rules, "SOFT", ("version_removed",)))
@@ -25,8 +25,25 @@ REVIEW_ONLY = set(getattr(rules, "SOFT", ("version_removed",)))
 def test_rule_has_one_claim_phrase(name):
     assert name in PHRASES, f"rule {name} has no phrase in claim 3"
     assert CLAIM3.count(PHRASES[name]) == 1
-    sentence = REVIEW_SENTENCE if name in REVIEW_ONLY else FIRST
-    other = FIRST if name in REVIEW_ONLY else REVIEW_SENTENCE
-    assert PHRASES[name] in sentence
-    assert PHRASES[name] not in other
+    sentences = [FIRST, DROPPED, REMOVED]
+    own = sentences[{"repository_dropped": 1, "version_removed": 2}.get(name, 0)]
+    assert PHRASES[name] in own
+    assert not any(PHRASES[name] in x for x in sentences if x is not own)
+    assert (name in REVIEW_ONLY) == (own is not FIRST)
 
+
+
+def _removed_outcome(flagged):
+    """Run the rules: 1.2.0 was seen at the last check and is gone now."""
+    doc = {"name": "pkg", "dist-tags": {"latest": "1.1.0"},
+           "versions": {"1.0.0": {"name": "pkg", "version": "1.0.0"},
+                        "1.1.0": {"name": "pkg", "version": "1.1.0"}}}
+    last = {"target": "1.1.0", "versions": ["1.0.0", "1.1.0", "1.2.0"], "flagged": flagged}
+    return rules.outcome(doc, ["v1.0.0", "v1.1.0"], last)
+
+
+def test_claim_names_every_level_version_removed_can_return():
+    review, alert = _removed_outcome([]), _removed_outcome(["1.2.0"])
+    assert review["fired"] == alert["fired"] == ["version_removed"]
+    assert (review["verdict"], alert["verdict"]) == ("REVIEW", "ALERT")
+    assert "review" in REMOVED and "alert" in REMOVED and "flagged" in REMOVED
