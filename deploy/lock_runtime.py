@@ -4,7 +4,7 @@
 Sprite. That works only when no runtime (non-dev) package changed since the last deploy.
 
     python3 -I deploy/lock_runtime.py <deployed uv.lock> <new uv.lock> <network.json or "-">
-    python3 -I deploy/lock_runtime.py policy-on <network.json>    (exit 0 when a policy is on)
+    python3 -I deploy/lock_runtime.py policy-on <network.json>    (exit 0 on, 1 off, 2 unknown)
 
 Prints one line that starts with "lock check: ok" or "lock check: STOP". Exit 0 or 1.
 Standard library only, so it runs before any venv exists.
@@ -49,14 +49,27 @@ def runtime(lock_text: str) -> list[str]:
     return sorted(out)
 
 
+def policy_state(network_json: str | None) -> str:
+    """"on", "off" or "unknown". None (no file) and `{"rules": []}` are off; a policy with any
+    domain rule is on. An empty file, bad JSON or any other shape is unknown: never read as off."""
+    if network_json is None:
+        return "off"
+    try:
+        rules = json.loads(network_json)["rules"]
+        if not isinstance(rules, list) or not all(isinstance(r, dict) for r in rules):
+            return "unknown"
+        return "on" if any("domain" in r for r in rules) else "off"
+    except Exception:  # empty, bad JSON, a list, no "rules": unknown
+        return "unknown"
+
+
 def policy_on(network_json: str | None) -> bool:
-    """A policy with any domain rule is on. A missing file or `{"rules": []}` means no enforcement."""
-    if not network_json:
-        return False
-    return any("domain" in r for r in json.loads(network_json).get("rules", []))
+    return policy_state(network_json) == "on"
 
 
 def check(deployed: str | None, new: str, network_json: str | None) -> tuple[int, str]:
+    if policy_state(network_json) == "unknown":
+        return 1, "lock check: STOP: DNS policy state unknown (network.json is empty or not a rules object); no sync"
     if deployed is None:
         return 1, "lock check: STOP: no deployed uv.lock on the Sprite; run deploy.sh first"
     if runtime(deployed) == runtime(new):
@@ -75,16 +88,19 @@ def _read(path: str) -> str | None:
         return None
     try:
         with open(path) as f:
-            return f.read() or None
+            return f.read()
     except FileNotFoundError:
         return None
 
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "policy-on":
-        sys.exit(0 if policy_on(_read(sys.argv[2])) else 1)
+        sys.exit({"on": 0, "off": 1}.get(policy_state(_read(sys.argv[2])), 2))
     if len(sys.argv) != 4:
         sys.exit("usage: lock_runtime.py <deployed uv.lock> <new uv.lock> <network.json | ->")
-    rc, msg = check(_read(sys.argv[1]), _read(sys.argv[2]) or "", _read(sys.argv[3]))
+    try:
+        rc, msg = check(_read(sys.argv[1]), _read(sys.argv[2]) or "", _read(sys.argv[3]))
+    except Exception as e:  # a lock that does not parse: unknown, never ok
+        rc, msg = 1, f"lock check: STOP: uv.lock could not be read ({type(e).__name__}); no sync"
     print(msg)
     sys.exit(rc)

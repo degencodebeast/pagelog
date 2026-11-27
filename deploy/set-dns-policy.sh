@@ -57,6 +57,12 @@ python3 -I -c 'import json, sys; r = json.load(open(sys.argv[1]))["rules"]; asse
   || die "deploy/dns-policy.json is not a valid rules list"
 echo "  $(python3 -I -c 'import json, sys; print(", ".join(f"{x["action"]} {x["domain"]}" for x in json.load(open(sys.argv[1]))["rules"]))' "$POLICY")"
 
+step "before the POST: the synced remote_checks.py has the dns and network-json checks"
+remote_expect "gateway|dns|network-json" "$(in_code 'uv run --no-sync python deploy/remote_checks.py usage 2>&1 || true')"
+
+step "before the POST: the gateway works (GET /v1/gateway/list)"
+remote_expect "gateway/list: PASS" "$(in_code 'uv run --no-sync python deploy/remote_checks.py gateway')"
+
 step "set the policy (one POST; no retry)"
 api POST "$WORK/post.json" "$POLICY"
 if [ "$MODE" = live ]; then rules_equal "$WORK/post.json" || die "POST answer rules differ from dns-policy.json (unknown result)"; fi
@@ -71,7 +77,7 @@ remote_expect "network.json: PASS" "$(in_code 'uv run --no-sync python deploy/re
 step "a host outside the list gives layer dns (prints the resolver code; Q-05a-6)"
 remote_expect "dns: PASS" "$(in_code 'uv run --no-sync python deploy/remote_checks.py dns')"
 
-step "the gateway still works: GET /v1/gateway/list (prints providers and counts only)"
+step "after the POST: the gateway still works: GET /v1/gateway/list (prints providers and counts only)"
 remote_expect "gateway/list: PASS" "$(in_code 'uv run --no-sync python deploy/remote_checks.py gateway')"
 
 echo

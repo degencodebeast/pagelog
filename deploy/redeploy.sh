@@ -25,6 +25,8 @@ fetch() {  # fetch <remote path> <local file>: copy a small Sprite file to the l
   local out
   out="$(sprite exec "${SP[@]}" -- bash -lc "$cmd" 2>&1)" || { echo "$out"; die "remote step failed"; }
   if grep -qx ABSENT <<<"$out"; then return 0; fi
+  grep -qx BEGIN <<<"$out" && grep -qx END <<<"$out" \
+    || die "could not read $1 from the Sprite: no ABSENT and no BEGIN/END markers (unknown result; no sync)"
   sed -n '/^BEGIN$/,/^END$/p' <<<"$out" | sed '1d;$d' | base64 -d > "$2" \
     || die "could not read $1 from the Sprite (unknown result)"
 }
@@ -39,11 +41,15 @@ lock_check() {  # Q-11-7: offline `uv sync` cannot download, so no runtime packa
   local msg rc=0
   msg="$(python3 -I "$DEPLOY_DIR/lock_runtime.py" "$WORK/deployed.lock" "$WORK/new.lock" "$WORK/network.json")" || rc=$?
   if [ -n "$ONLINE" ] || [ "$rc" = 0 ]; then echo "  $msg"; fi
+  [ -n "$msg" ] || die "lock check: no answer from lock_runtime.py (unknown result; no sync)"
   if [ -n "$ONLINE" ]; then
-    ! python3 -I "$DEPLOY_DIR/lock_runtime.py" policy-on "$WORK/network.json" \
-      || die "--online: the DNS policy is on. A short policy lift needs the builder's yes; this script never lifts it."
-    echo "  --online: no DNS policy on; the uv sync may download"
-    return 0
+    local state=0
+    python3 -I "$DEPLOY_DIR/lock_runtime.py" policy-on "$WORK/network.json" || state=$?
+    case "$state" in
+      1) echo "  --online: no DNS policy on; the uv sync may download"; return 0 ;;
+      0) die "--online: the DNS policy is on. A short policy lift needs the builder's yes; this script never lifts it." ;;
+      *) die "--online: DNS policy state unknown (network.json is empty or not a rules object); no sync" ;;
+    esac
   fi
   [ "$rc" = 0 ] || die "${msg#lock check: STOP: }"
 }

@@ -51,3 +51,16 @@ def test_dns_check_fails_when_the_host_answers(monkeypatch, capsys):
     monkeypatch.setattr(gateway, "TRANSPORT", httpx.MockTransport(lambda r: httpx.Response(200, text="<html>")))
     assert remote_checks.dns() == 1
     assert "does not deny it" in capsys.readouterr().out
+
+
+def test_dry_run_proves_the_sprite_before_the_post():
+    """N4: the remote_checks.py usage check and a gateway check come before the POST."""
+    import subprocess
+    r = subprocess.run(["bash", str(DEPLOY / "set-dns-policy.sh"), "--dry-run", "--sprite", "hack-pagelog"],
+                       capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stderr
+    out = r.stdout
+    post = out.index("  POST https://api.sprites.dev/v1/sprites/<SPRITE_NAME>/policy/network")
+    assert out.index(r"remote_checks.py\ usage") < post
+    assert out.index(r"remote_checks.py\ gateway") < post
+    assert out.rindex(r"remote_checks.py\ gateway") > post  # and again after the policy is on
