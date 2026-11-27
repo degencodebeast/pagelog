@@ -130,3 +130,26 @@ def test_an_odd_message_field_is_ignored(client, card, ran, message):
 
 def test_a_non_object_update_is_400(client):
     assert client.post("/tg", content=b"[1]", headers=KEY).status_code == 400
+
+
+@pytest.mark.parametrize("fail", ["hold_fails", "spawn_fails"])
+def test_an_approve_job_that_does_not_start_reopens_the_card(client, card, ran, monkeypatch, fail):
+    """Q-12-13: `cards_reopen` (ticket 05j) moves approved back to pending; faked here."""
+    reopened = []
+
+    def reopen(card_id, reason):
+        reopened.append((card_id, reason))
+        cards._write(cards.Card(**{**cards.asdict(cards.get(card_id)), "state": "pending"}))
+    monkeypatch.setattr(interfaces, "cards_reopen", reopen, raising=False)
+    ran[fail] = True
+    r = tap(client, f"approve:{card.id}")
+    assert r.json()["text"] == "Could not start. Tap Approve again."
+    assert reopened and reopened[0][0] == card.id
+    assert cards.get(card.id).state == "pending" and ran["args"] == []
+    status = [x["status"] for x in interfaces.ledger_read("2026-11-27") if x.get("job") == "approve"]
+    assert status == (["missed"] if fail == "hold_fails" else ["failed"])
+    if fail == "spawn_fails":
+        assert ran["released"] == [f"pagelog-approve-{card.id}"]
+    ran[fail] = False
+    r = tap(client, f"approve:{card.id}")  # the second tap works
+    assert "text" not in r.json() and ran["args"] == [["approve", "--card", card.id]]

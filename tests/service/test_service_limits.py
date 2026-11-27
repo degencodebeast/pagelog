@@ -9,6 +9,18 @@ RID = "breach/20261127T094530Z"
 
 
 @pytest.fixture
+def trusted(monkeypatch):
+    """`trust_fly_client_ip = true` (the Config field comes from ticket 05j)."""
+    from dataclasses import asdict
+    from types import SimpleNamespace
+
+    from pagelog.core import interfaces
+    real = interfaces.config_load
+    monkeypatch.setattr(interfaces, "config_load", lambda: SimpleNamespace(
+        **asdict(real()), trust_fly_client_ip=True))
+
+
+@pytest.fixture
 def one_receipt(put):
     return put(receipt.new("breach", "breach", stamp="20261127T094530Z"))
 
@@ -34,7 +46,8 @@ def test_check_answers_303_404_400(client, one_receipt):
 
 
 @pytest.mark.parametrize("path", ["/", f"/verify/{RID}", "/check"])
-def test_31st_request_in_a_minute_from_one_ip_is_refused(client, one_receipt, path):
+def test_trusted_31st_request_in_a_minute_from_one_ip_is_refused(client, one_receipt, trusted,
+                                                                 path):
     ip = {"Fly-Client-IP": "203.0.113.7"}
 
     def hit(headers):
@@ -52,10 +65,28 @@ def test_with_no_client_ip_the_301st_request_is_refused(client, one_receipt):
     for _ in range(300):
         assert client.get("/").status_code == 200
     assert client.get("/").status_code == 429
-    assert client.get("/", headers={"Fly-Client-IP": "203.0.113.9"}).status_code == 200
 
 
-def test_the_limit_opens_again_next_minute(client, one_receipt, monkeypatch):
+def test_untrusted_rotated_header_gets_nothing_over_300(client, one_receipt):
+    """Default: Fly-Client-IP is not trusted, so a new header value per request does not
+    open a new bucket, and one IP has no 30 cap of its own."""
+    for i in range(300):
+        assert client.get("/", headers={"Fly-Client-IP": f"203.0.113.{i % 250}"}).status_code == 200
+    assert client.get("/", headers={"Fly-Client-IP": "198.51.100.1"}).status_code == 429
+
+
+def test_untrusted_one_ip_is_not_held_to_30(client, one_receipt):
+    for _ in range(31):
+        assert client.get("/", headers={"Fly-Client-IP": "203.0.113.7"}).status_code == 200
+
+
+def test_trusted_ips_still_share_the_300_cap(client, one_receipt, trusted):
+    for i in range(300):
+        assert client.get("/", headers={"Fly-Client-IP": f"203.0.113.{i % 20}"}).status_code == 200
+    assert client.get("/", headers={"Fly-Client-IP": "198.51.100.1"}).status_code == 429
+
+
+def test_the_limit_opens_again_next_minute(client, one_receipt, trusted, monkeypatch):
     ip = {"Fly-Client-IP": "203.0.113.7"}
     for _ in range(30):
         client.get("/", headers=ip)
@@ -64,7 +95,7 @@ def test_the_limit_opens_again_next_minute(client, one_receipt, monkeypatch):
     assert client.get("/", headers=ip).status_code == 200
 
 
-def test_check_over_the_limit_is_429(client, one_receipt):
+def test_check_over_the_limit_is_429(client, one_receipt, trusted):
     for _ in range(30):
         client.get("/", headers={"Fly-Client-IP": "203.0.113.7"})
     r = client.post("/check", data={"id": RID}, headers={"Fly-Client-IP": "203.0.113.7"})

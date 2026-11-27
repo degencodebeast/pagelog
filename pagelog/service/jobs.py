@@ -39,7 +39,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from pagelog.core import interfaces as I
 
@@ -105,10 +105,15 @@ def _kill(p: subprocess.Popen) -> None:
         pass
 
 
-def _child(args: list[str]) -> int | str:
+def _spawn(args: list[str]) -> subprocess.Popen:
+    """Start `pagelog <args>` in its own session. Raises OSError when it cannot start."""
     p = subprocess.Popen([PAGELOG, *args], start_new_session=True)
     with _CHILDREN_LOCK:
         _CHILDREN.add(p)
+    return p
+
+
+def _wait(p: subprocess.Popen) -> int | str:
     try:
         return p.wait(timeout=TIMEOUT_S)
     except subprocess.TimeoutExpired:
@@ -128,26 +133,44 @@ def stop_all() -> None:
         _kill(p)
 
 
-RUN: Callable[[list[str]], int | str] = _child  # tests replace it
+SPAWN: Callable[[list[str]], Any] = _spawn  # tests replace these
+WAIT: Callable[[Any], int | str] = _wait
 HOLD: Callable[[str], None] = hold
 BEAT: Callable[[str, threading.Event], None] = beat
 RELEASE: Callable[[str], None] = release
 
 
-def run(event: str, job: str, name: str, args: list[str]) -> None:
-    """Hold, run `pagelog <args>`, release; ledger lines `{event, job, status}`."""
+class NotStarted(Exception):
+    """The Task hold or the child process could not start; the ledger line is written."""
+
+
+def start(event: str, job: str, name: str, args: list[str]) -> Any:
+    """Hold the Task, then start `pagelog <args>`. Returns the process for `finish`.
+    No hold: status `missed`. No process: the hold is released, status `failed` with exit
+    "not started". Both raise NotStarted."""
     try:
         HOLD(name)
     except OSError as e:
         I.ledger_append({"event": event, "job": job, "status": "missed", "why": str(e)[:200]})
-        return
+        raise NotStarted(str(e)) from None
+    try:
+        return SPAWN(args)
+    except OSError as e:
+        RELEASE(name)
+        I.ledger_append({"event": event, "job": job, "status": "failed", "exit": "not started",
+                         "why": str(e)[:200]})
+        raise NotStarted(str(e)) from None
+
+
+def finish(event: str, job: str, name: str, proc: Any) -> None:
+    """Beat while the job runs, release the Task, write the end line."""
     stop = threading.Event()
     beating = threading.Thread(target=BEAT, args=(name, stop), daemon=True)
     beating.start()
     code: int | str = "error"
     try:
-        code = RUN(args)
-    except Exception as e:  # the runner itself failed: the slot is failed, the Task still goes
+        code = WAIT(proc)
+    except Exception as e:  # waiting failed: the slot is failed, the Task still goes
         code = f"error: {type(e).__name__}"
     finally:
         stop.set()
@@ -158,3 +181,12 @@ def run(event: str, job: str, name: str, args: list[str]) -> None:
     if code == "timeout":
         I.ledger_append({"event": "job_killed", "job": job, "what":
                          f"UNKNOWN: {job} killed at the {TIMEOUT_S / 60:g} min limit"})
+
+
+def run(event: str, job: str, name: str, args: list[str]) -> None:
+    """`start` then `finish`; a job that did not start has its ledger line already."""
+    try:
+        proc = start(event, job, name, args)
+    except NotStarted:
+        return
+    finish(event, job, name, proc)

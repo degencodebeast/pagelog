@@ -78,7 +78,7 @@ def test_the_running_mark_clears_after_the_job(client, ran, monkeypatch):
 
 def test_a_failed_slot_is_an_end_so_no_recovered(client, ran, monkeypatch):
     from pagelog.service import jobs
-    monkeypatch.setattr(jobs, "RUN", lambda args: 1)
+    monkeypatch.setattr(jobs, "WAIT", lambda proc: 1)
     assert client.post("/cron", headers=KEY).status_code == 202
     monkeypatch.setenv("PAGELOG_NOW", "2026-11-27T10:06:00+00:00")
     assert client.post("/cron", headers=KEY).status_code == 202

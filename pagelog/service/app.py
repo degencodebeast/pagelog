@@ -1,8 +1,8 @@
 """The Starlette app: `uvicorn pagelog.service.app:app` (see `pagelog.service` for the start).
 
 Limits (G3): every request body is capped at 64 KB (413). `/`, `POST /check` and `/verify/*`
-allow 30 requests a minute per `Fly-Client-IP`; with no such header they share one limit of
-300 a minute (429). `/` is cached for 60 seconds. `/cron` takes one call per job per 5 minutes.
+share one limit of 300 requests a minute; when the config trusts `Fly-Client-IP`, each client
+IP also has 30 a minute (429). `/` is cached for 60 seconds. `/cron` takes one call per job per 5 minutes.
 Time comes from `core.clock` (seam S3). No route makes a paid call; `/cron` and `/tg` start
 child jobs that do.
 """
@@ -63,14 +63,20 @@ class Limits:
         self.page: tuple[datetime, str] | None = None
 
     def allow(self, request: Request) -> bool:
-        ip = request.headers.get("fly-client-ip", "").strip()
-        key, cap = (f"ip:{ip}", PER_IP) if ip else ("shared", SHARED)
+        """Every request counts against the shared cap. The per-IP cap applies only when the
+        config trusts `Fly-Client-IP` (Q-12-14): any client can send that header."""
+        trust = getattr(I.config_load(), "trust_fly_client_ip", False)  # field from ticket 05j
+        ip = request.headers.get("fly-client-ip", "").strip() if trust else ""
         minute = int(I.clock_now().timestamp() // 60)
         with self.lock:
             if minute != self.minute:
                 self.minute, self.counts = minute, {}
-            self.counts[key] = self.counts.get(key, 0) + 1
-            return self.counts[key] <= cap
+            ok = True
+            for key, cap in (("shared", SHARED), (f"ip:{ip}", PER_IP)) if ip else \
+                    (("shared", SHARED),):
+                self.counts[key] = self.counts.get(key, 0) + 1
+                ok = ok and self.counts[key] <= cap
+            return ok
 
 
 LIMITS = Limits()

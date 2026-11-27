@@ -29,6 +29,7 @@ import threading
 from typing import Any
 
 from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
@@ -41,6 +42,7 @@ SECRET = "tg"
 HEADER = "X-Telegram-Bot-Api-Secret-Token"
 _DATA = re.compile(r"(approve|decline):([0-9a-f]{16})")
 _LOCK = threading.Lock()
+NOT_STARTED = "Could not start. Tap Approve again."
 
 
 def _seen_path():
@@ -71,10 +73,18 @@ def _answer(query_id: str, text: str | None = None,
     return JSONResponse(body, background=background)
 
 
-def _approve(card_id: str) -> BackgroundTask:
-    """Ticket 13b wires the PR confirmation; the job calls `release.open_pr` through the CLI."""
-    return BackgroundTask(jobs.run, "approve_job", "approve", f"pagelog-approve-{card_id}",
-                          ["approve", "--card", card_id])
+def _approve(query_id: str, card_id: str) -> JSONResponse:
+    """Start the approve job before answering, so a start failure can be told on the tap.
+    Ticket 13b wires the PR confirmation; the job calls `release.open_pr` through the CLI.
+    Not started (Q-12-13): the card goes back to `pending` and the tap says so."""
+    name = f"pagelog-approve-{card_id}"
+    try:
+        proc = jobs.start("approve_job", "approve", name, ["approve", "--card", card_id])
+    except jobs.NotStarted as e:
+        I.cards_reopen(card_id, f"approve job not started: {e}"[:200])
+        return _answer(query_id, NOT_STARTED)
+    return _answer(query_id, background=BackgroundTask(jobs.finish, "approve_job", "approve",
+                                                        name, proc))
 
 
 async def tg(request: Request) -> Response:
@@ -91,7 +101,7 @@ async def tg(request: Request) -> Response:
         return Response(status_code=400)
     if _seen(update_id):
         return Response(status_code=200)
-    reply = _handle(update)  # an exception leaves the id unrecorded: Telegram's retry is handled
+    reply = await run_in_threadpool(_handle, update)  # an exception leaves the id unrecorded: Telegram's retry is handled
     _record(update_id)
     return reply
 
@@ -119,5 +129,5 @@ def _handle(update: dict[str, Any]) -> Response:
         return _answer(query["id"], f"already decided: {state}" if state != "pending" else str(e))
     I.ledger_append({"event": "card_tap", "card_id": card_id, "action": action})
     if action == "approve":
-        return _answer(query["id"], background=_approve(card_id))
+        return _approve(query["id"], card_id)
     return _answer(query["id"], REPLY["declined"])

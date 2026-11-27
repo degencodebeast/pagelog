@@ -49,7 +49,7 @@ def no_paid(monkeypatch):
 @pytest.fixture
 def ran(monkeypatch):
     """Fake child jobs and Task hold. `ran["args"]` lists each job's argv."""
-    seen = {"args": [], "holds": [], "released": [], "hold_fails": False}
+    seen = {"args": [], "holds": [], "released": [], "hold_fails": False, "spawn_fails": False}
 
     def hold(name):
         if seen["hold_fails"]:
@@ -59,7 +59,14 @@ def ran(monkeypatch):
     monkeypatch.setattr(jobs, "HOLD", hold)
     monkeypatch.setattr(jobs, "BEAT", lambda name, stop: None)
     monkeypatch.setattr(jobs, "RELEASE", lambda name: seen["released"].append(name))
-    monkeypatch.setattr(jobs, "RUN", lambda args: seen["args"].append(args) or 0)
+    def spawn(args):
+        if seen["spawn_fails"]:
+            raise OSError("exec format error")
+        seen["args"].append(args)
+        return args
+
+    monkeypatch.setattr(jobs, "SPAWN", spawn)
+    monkeypatch.setattr(jobs, "WAIT", lambda proc: 0)
     return seen
 
 
