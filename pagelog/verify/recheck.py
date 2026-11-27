@@ -121,8 +121,10 @@ def _package(copy: bytes, rcpt: Receipt) -> dict[str, Any]:
     if "last_seen" in pkg:  # a 13d receipt: the verdict and the pin target re-check too
         want = I.release_outcome(copy, rcpt.get("tags") or [], pkg["last_seen"])
         got = rcpt.get("verdict")
+        # Q-13d-16: only a recomputed ALERT may end as UNKNOWN, and only with the fix step
+        # named as the reason ("<rules>; fix not prepared: <problems>", from dispatch).
         if got != want["verdict"] and not (want["verdict"] == "ALERT" and got == "UNKNOWN"
-                                           and "fix not prepared" in (rcpt.get("rule") or "")):
+                                           and "; fix not prepared: " in (rcpt.get("rule") or "")):
             return _out("MISMATCH", f"verdict {got}, the rules give {want['verdict']}", rcpt)
         if pkg.get("good") != want["good"]:
             return _out("MISMATCH", f"good pin target {pkg.get('good')}, the rules give "

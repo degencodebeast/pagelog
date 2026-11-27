@@ -204,3 +204,37 @@ def test_release_page_reads_the_repository_of_the_check_base():
     doc["versions"]["1.15.0"] = dict(doc["versions"]["1.14.1"], version="1.15.0")
     assert rules.no_clean_base(doc, no_clean)
     assert urls.release_page_urls(doc, no_clean) == ["https://www.npmjs.com/package/axios"]
+
+
+# ---------- Q-13d-16: the "fix not prepared" exception is only for a recomputed ALERT ----------
+
+def _fix_not_prepared(world):
+    """A true receipt: the rules give ALERT, the pin step fails (the demo repo has no
+    pagelog-test-package), so the receipt is UNKNOWN "...; fix not prepared: ..."."""
+    doc = json.loads(TESTPKG.read_text())
+    world.record = doc
+    world.tags = ["v1.0.0"]
+    world.script = [text("1.0.1 adds ms.", 1)]
+    r = release.dispatch(TESTPKG_W)
+    assert r["verdict"] == "UNKNOWN" and "; fix not prepared: " in r["rule"]
+    assert _recheck(r)["result"] == "PASS"
+    return r
+
+
+@pytest.mark.parametrize("verdict", ["NO CHANGE", "IGNORED", "REVIEW"])
+def test_fix_not_prepared_never_passes_where_the_rules_give_another_verdict(demo, monkeypatch, verdict):
+    from pagelog.core import interfaces
+    r = _fix_not_prepared(demo)
+    monkeypatch.setattr(interfaces, "release_outcome",
+                        lambda *a: {"verdict": verdict, "bad": r["package"]["bad"],
+                                    "good": r["package"]["good"]})
+    out = _recheck(r)
+    assert out["result"] == "MISMATCH" and verdict in out["reason"]
+
+
+def test_unknown_without_the_fix_step_as_reason_is_a_mismatch(demo):
+    r = _fix_not_prepared(demo)
+    edited = json.loads(json.dumps(r))
+    edited["rule"] = edited["rule"].replace("; fix not prepared: ", "; card not sent: (fix not prepared) ")
+    assert "fix not prepared" in edited["rule"] and "; fix not prepared: " not in edited["rule"]
+    assert _recheck(edited)["result"] == "MISMATCH"
