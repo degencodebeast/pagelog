@@ -181,3 +181,44 @@ def test_not_sent_rows_are_capped_at_twenty(rec):  # noqa: F811
     assert sum(x.startswith("Not sent:") for x in lines) == 20
     assert "and 5 more" in lines
     assert len(p["text"]) < 4096
+
+
+def test_long_not_sent_rows_are_trimmed_to_150(rec):  # noqa: F811
+    for i in range(25):
+        ledger.append({"event": "alert_not_sent", "what": "fix_card", "verdict": "ALERT",
+                       "receipt_id": f"{'w' * 215}/{i:04d}", "card_id": f"c{i}", "why": "x"})
+    alert.daily_summary(DAY)
+    (p,) = rec.payloads
+    print(p["text"][:400])
+    lines = p["text"].splitlines()
+    assert len(p["text"]) <= 4096
+    assert lines[0].startswith("Daily summary 2026-11-27")
+    rows = [x for x in lines if x.startswith("Not sent:")]
+    assert len(rows) == 20 and all(len(x) <= 150 for x in rows)
+    assert "and 5 more" in lines
+
+
+def test_exactly_twenty_not_sent_rows_have_no_more_line(rec):  # noqa: F811
+    for i in range(20):
+        ledger.append({"event": "alert_not_sent", "what": "alert", "receipt_id": f"w/{i}",
+                       "verdict": "ALERT", "why": "x"})
+    alert.daily_summary(DAY)
+    (p,) = rec.payloads
+    lines = p["text"].splitlines()
+    assert sum(x.startswith("Not sent:") for x in lines) == 20
+    assert not any("more" in x for x in lines)
+
+
+def test_missed_summary_slot_after_2300_utc_shows_the_lagos_date(rec, monkeypatch):  # noqa: F811
+    from pagelog.service import jobs
+    monkeypatch.setattr(jobs, "_STOPPING", jobs.threading.Event())
+    jobs._STOPPING.set()
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-27T23:30:00Z")  # 00:30 Lagos on the 28th
+    jobs.run("slot", "summary", "pagelog-summary", ["summary"])
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T10:00:00Z")
+    jobs.run("slot", "check", "pagelog-check", ["check", "--all"])
+    monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T18:00:00Z")
+    alert.daily_summary("2026-11-28")
+    (p,) = rec.payloads
+    print(p["text"])
+    assert p["text"].splitlines()[-1] == "earlier summary not sent: 2026-11-28"
