@@ -50,8 +50,10 @@ def test_hostile_package_names_give_no_npm_url(name):
     assert urls.release_page_urls({"name": name}) == []
 
 
-def test_the_release_page_repository_comes_from_the_previous_version_only():
+def test_the_release_page_repository_comes_from_the_previous_version_only_when_the_repository_did_not_move():
     evil = "https://github.com/attacker1/axios"
     assert urls.release_page_urls(_doc(None, evil, evil)) == ["https://www.npmjs.com/package/axios"]
-    assert urls.release_page_urls(_doc("axios/axios", evil, evil))[0] == (
+    # Q-13f-17: a first check where the target moved the repository reads no page from either side
+    assert urls.release_page_urls(_doc("axios/axios", evil, evil)) == ["https://www.npmjs.com/package/axios"]
+    assert urls.release_page_urls(_doc("axios/axios", "axios/axios", "axios/axios"))[0] == (
         "https://github.com/axios/axios/releases")

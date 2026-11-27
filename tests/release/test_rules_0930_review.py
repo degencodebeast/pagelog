@@ -19,7 +19,7 @@ from pagelog.verify import recheck
 
 AXIOS = WatchConfig(slug="axios", kind="npm", npm_package="axios")
 TESTPKG_W = WatchConfig(slug="pagelog-test-package", kind="npm", npm_package="pagelog-test-package")
-NO_CLEAN = "no clean earlier version to compare"
+NO_CLEAN = "no clean judged version to compare with"
 
 
 @pytest.fixture
@@ -87,7 +87,7 @@ def test_b2_good_is_never_a_version_this_check_flagged(demo):
     world.record = doc
     world.tags = ["v1.13.5", "v1.13.6", "v1.14.0", "v1.14.1", "v1.14.2", "v1.14.3"]
     _state("axios", {"target": "1.14.0", "rules": [], "flagged": [],
-                     "versions": ["1.13.5", "1.13.6", "1.14.0"]})
+                     "versions": ["1.13.5", "1.13.6", "1.14.0"], "judged": ["1.13.5", "1.13.6", "1.14.0"]})
     world.script = axios_script()
     r = release.dispatch(AXIOS)
     assert r["package"]["bad"] == "1.14.3" and r["package"]["good"] == "1.14.0"
@@ -126,11 +126,11 @@ def _testpkg_with_102(drop_100=False):
 def test_case_a_every_version_seen_is_flagged_gives_unknown(demo):
     world = demo
     world.record = _testpkg_with_102()
-    state = {"target": "1.0.1", "rules": ["new_dependency"], "versions": ["1.0.0", "1.0.1"],
+    state = {"target": "1.0.1", "rules": ["new_dependency"], "versions": ["1.0.0", "1.0.1"], "judged": ["1.0.0", "1.0.1"],
              "flagged": ["1.0.0", "1.0.1"]}
     p = _state(TESTPKG_W.slug, state)
     r = release.dispatch(TESTPKG_W)
-    assert r["verdict"] == "UNKNOWN" and r["rule"] == NO_CLEAN
+    assert r["verdict"] == "UNKNOWN" and r["rule"].startswith(NO_CLEAN)
     assert len(world.alerts) == 1 and json.loads(p.read_text()) == state
     assert not any("/tags" in c for c in world.calls) and _recheck(r)["result"] == "PASS"
 
@@ -138,7 +138,7 @@ def test_case_a_every_version_seen_is_flagged_gives_unknown(demo):
 def test_case_b_the_clean_version_unpublished_gives_unknown_and_version_removed(demo):
     world = demo
     world.record = _testpkg_with_102(drop_100=True)
-    state = {"target": "1.0.1", "rules": ["new_dependency"], "versions": ["1.0.0", "1.0.1"],
+    state = {"target": "1.0.1", "rules": ["new_dependency"], "versions": ["1.0.0", "1.0.1"], "judged": ["1.0.0", "1.0.1"],
              "flagged": ["1.0.1"]}
     _state(TESTPKG_W.slug, state)
     r = release.dispatch(TESTPKG_W)
@@ -179,7 +179,7 @@ def test_recheck_mismatch_when_one_target_byte_moves_the_good_pin_target(demo):
     doc["dist-tags"]["latest"] = "1.0.3"
     world.record = doc
     world.tags = ["v1.0.0", "v1.0.1", "v1.0.2", "v1.0.3"]
-    _state(TESTPKG_W.slug, {"target": "1.0.1", "rules": [], "versions": ["1.0.0", "1.0.1"],
+    _state(TESTPKG_W.slug, {"target": "1.0.1", "rules": [], "versions": ["1.0.0", "1.0.1"], "judged": ["1.0.0", "1.0.1"],
                             "flagged": []})
     world.script = [text("1.0.3 adds evil.", 1)]
     r = release.dispatch(TESTPKG_W)
@@ -197,10 +197,10 @@ def test_recheck_mismatch_when_one_target_byte_moves_the_good_pin_target(demo):
 def test_release_page_reads_the_repository_of_the_check_base():
     doc = rules.load(REPLAY.read_bytes())
     doc["versions"]["1.14.0"]["repository"] = "github:attacker1/axios"   # new since the last check
-    last = {"target": "1.13.6", "versions": ["1.13.5", "1.13.6"], "flagged": []}
+    last = {"target": "1.13.6", "versions": ["1.13.5", "1.13.6"], "judged": ["1.13.5", "1.13.6"], "flagged": []}
     assert rules.base(doc, last) == "1.13.6"
     assert urls.release_page_urls(doc, last)[0] == "https://github.com/axios/axios/releases"
-    no_clean = {"target": "1.14.1", "versions": ["1.14.1"], "flagged": ["1.14.1"]}
+    no_clean = {"target": "1.14.1", "versions": ["1.14.1"], "judged": ["1.14.1"], "flagged": ["1.14.1"]}
     doc["versions"]["1.15.0"] = dict(doc["versions"]["1.14.1"], version="1.15.0")
     assert rules.no_clean_base(doc, no_clean)
     assert urls.release_page_urls(doc, no_clean) == ["https://www.npmjs.com/package/axios"]

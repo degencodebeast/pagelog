@@ -59,11 +59,14 @@ class Refused(GatewayError):
 
 class Unknown(GatewayError):
     """3xx, empty body, timeout, odd status: UNKNOWN in the receipt, no retry.
-    `status` is the HTTP status of the reply when there was one, else None."""
+    `status` is the HTTP status of the reply when there was one, else None. `body` is the
+    masked reply text cut at 500 characters, for release/pr.py only; None when no reply body
+    was passed, '' for an empty reply."""
 
-    def __init__(self, message: str, *, status: int | None = None):
+    def __init__(self, message: str, *, status: int | None = None, body: str | None = None):
         super().__init__(message)
         self.status = status
+        self.body = body
 
 
 class NotVerified(Unknown):
@@ -504,6 +507,13 @@ def release_prepare_pin(package: str, good: str, added: list[str] | None = None)
 @_forward("pagelog.release", "open_pr")
 def release_open_pr(card_id: str) -> Receipt:
     """Opens the pin PR; on a refusal writes its own `approve` receipt."""
+    ...
+
+
+@_forward("pagelog.release.pr", "attempted_card")
+def release_pr_attempted(card_id: str) -> bool:
+    """True when an approve receipt with a `pr_attempt` entry exists for the card. KeyError for an
+    unknown or unreadable card."""
     ...
 
 
