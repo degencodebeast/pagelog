@@ -7,37 +7,48 @@ import pytest
 from pagelog.design import CSS, text
 
 SOURCE = CSS.read_text()
-NO_COMMENTS = re.sub(r"/\*.*?\*/", "", SOURCE, flags=re.S)
 
 
-def rules() -> dict[str, dict[str, str]]:
-    """Selector -> declarations. Innermost blocks only, so rules inside @media count too;
-    the first rule for a selector wins (the media rules change no colour)."""
-    out: dict[str, dict[str, str]] = {}
-    for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", NO_COMMENTS):
-        decls = dict((k.strip(), v.strip()) for k, _, v in
-                     (d.partition(":") for d in body.split(";") if ":" in d))
-        for s in sel.split(","):
-            out.setdefault(s.strip(), decls)
+def strip_comments(css: str) -> str:
+    return re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+
+
+NO_COMMENTS = strip_comments(SOURCE)
+
+
+def blocks(css: str) -> list[tuple[str, dict[str, str]]]:
+    """Every innermost block, also those inside @media: (selector list, declarations)."""
+    out = []
+    for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", strip_comments(css)):
+        decls = {k.strip(): v.strip() for k, _, v in
+                 (d.partition(":") for d in body.split(";") if ":" in d)}
+        out.append((sel.strip(), decls))
     return out
 
 
-RULES = rules()
-VARS = {k.strip(): v.strip() for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", NO_COMMENTS)
-        if sel.strip() == ":root"
-        for k, _, v in (d.partition(":") for d in body.split(";") if ":" in d)}
+def parse(css: str) -> dict[str, dict[str, str]]:
+    """Selector -> declarations, merged over all blocks in source order, so a later value
+    wins as in the cascade (a narrow screen sees the @media values)."""
+    out: dict[str, dict[str, str]] = {}
+    for sel, decls in blocks(css):
+        for s in sel.split(","):
+            out.setdefault(s.strip(), {}).update(decls)
+    return out
 
 
-def resolve(value: str) -> str:
+RULES = parse(SOURCE)
+VARS = RULES[":root"]
+
+
+def resolve(value: str, vars_: dict[str, str] = VARS) -> str:
     while (m := re.search(r"var\((--[\w-]+)\)", value)):
-        value = value.replace(m.group(0), VARS[m.group(1)])
+        value = value.replace(m.group(0), vars_[m.group(1)])
     return value
 
 
-def colour(selector: str, prop: str) -> str:
-    value = resolve(RULES[selector][prop])
+def hex_in(value: str) -> str:
     found = re.search(r"#[0-9A-Fa-f]{6}", value)
-    assert found, f"{selector} {prop}: no hex colour in {value!r}"
+    assert found, f"no hex colour in {value!r}"
     return found.group(0)
 
 
@@ -58,11 +69,14 @@ REMOTE = re.compile(r"([a-z][a-z0-9+.-]*:|//)", re.I)
 
 
 def remote_targets(css: str) -> list[str]:
-    """Targets of url() and @import that name a scheme or another host."""
-    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    """Targets that could reach another host: url() and @import with a scheme or //, any
+    quoted string with a scheme or // (image-set), and any backslash escape (url(h\\74tps:)."""
+    css = strip_comments(css)
     targets = re.findall(r"url\(\s*['\"]?([^'\")]*)", css, flags=re.I)
     targets += re.findall(r"@import\s+(?:url\()?\s*['\"]?([^'\")\s;]+)", css, flags=re.I)
-    return [t for t in targets if REMOTE.match(t.strip())]
+    targets += re.findall(r"['\"]\s*([^'\"]*)", css)
+    found = [t for t in targets if REMOTE.match(t.strip())]
+    return found + re.findall(r"\\\S{0,8}", css)
 
 
 def test_css_calls_no_other_host():
@@ -75,6 +89,16 @@ def test_host_check_allows_own_relative_font_files():
     assert remote_targets(own) == []
     assert remote_targets(own.replace("fonts/", "https://cdn.example/")) != []
     assert remote_targets("@import '//fonts.example/x.css';") != []
+
+
+@pytest.mark.parametrize("css", [
+    ".a{background:url(h\\74tps://cdn.example/x.png)}",
+    ".a{background:image-set('https://cdn.example/x.png' 1x)}",
+    ".a{background:image-set(\"//cdn.example/x.png\" 1x)}",
+    "@\\69mport 'x.css';",
+])
+def test_host_check_catches_escapes_and_quoted_hosts(css):
+    assert remote_targets(css) != []
 
 
 def test_fonts_named_in_one_block_with_system_fallback():
@@ -123,54 +147,71 @@ def test_no_script_and_no_dash():
 
 # --- contrast (WCAG AA): 4.5 body text, 3 large text and UI ----------------------------
 
-GROUND, PAPER, TINT, BLUE = VARS["--ground"], VARS["--paper"], VARS["--tint"], VARS["--blue"]
-TEXT_PAIRS = [
-    ("body text on ground", colour("body", "color"), colour("body", "background")),
-    ("text on paper", VARS["--ink"], PAPER),
-    ("text on form ground", VARS["--ink"], colour(".recheck", "background")),
-    ("muted on ground", colour(".muted", "color"), GROUND),
-    ("muted on paper", colour(".muted", "color"), PAPER),
-    ("muted on form ground", colour(".muted", "color"), TINT),
-    ("link on ground", colour("a", "color"), GROUND),
-    ("link on paper", colour("a", "color"), PAPER),
-    ("header", colour(".head", "color"), colour(".head", "background")),
-    ("header link", colour(".head a", "color"), colour(".head", "background")),
-    ("footer", colour("footer", "color"), GROUND),
-    ("ALERT", colour(".v-alert", "color"), colour(".v-alert", "background")),
-    ("REVIEW", colour(".v-review", "color"), colour(".v-review", "background")),
-    ("IGNORED", colour(".v-ignored", "color"), GROUND),
-    ("NO CHANGE", colour(".v-nochange", "color"), colour(".v-nochange", "background")),
-    ("UNKNOWN", colour(".v-unknown", "color"), colour(".v-unknown", "background")),
-    ("no verdict", colour(".v-none", "color"), GROUND),
-    ("replay", colour(".replay", "color"), GROUND),
-    ("cost items", colour(".cost-items", "color"), GROUND),
-    ("button", colour(".recheck button", "color"), colour(".recheck button", "background")),
-    ("button hover", colour(".recheck button", "color"),
-     colour(".recheck button:hover", "background")),
-    ("input", colour(".recheck input", "color"), colour(".recheck input", "background")),
-    ("PASS", colour(".r-pass", "color"), colour(".r-pass", "background")),
-    ("MISMATCH", colour(".r-mismatch", "color"), colour(".r-mismatch", "background")),
-    ("RULES CHANGED", colour(".r-rules", "color"), colour(".r-rules", "background")),
-    ("RECORD ONLY", colour(".r-record", "color"), colour(".r-record", "background")),
-    ("postmark on ground", colour(".ring", "color"), GROUND),
-    ("postmark on paper", colour(".ring", "color"), PAPER),
-    ("no copy hash", colour(".hash.none", "color"), PAPER),
-    ("removed line", VARS["--ink"], colour(".diff .rem", "background")),
-    ("added line", VARS["--ink"], colour(".diff .add", "background")),
-    ("command", colour(".cmd", "color"), colour(".cmd", "background")),
-]
-FOCUS = colour(":focus-visible", "outline")
-UI_PAIRS = [
-    ("focus ring on ground", FOCUS, GROUND),
-    ("focus ring on paper", FOCUS, PAPER),
-    ("focus ring on form ground", FOCUS, TINT),
-    ("focus ring on header", colour(".on-blue :focus-visible", "outline-color"), BLUE),
-    ("input border", colour(".recheck input", "border"), PAPER),
-    ("button on form ground", colour(".recheck button", "background"), TINT),
-    ("empty postmark ring", colour(".ring-none", "border"), GROUND),
-    ("match rule", colour(".match", "border-left"), GROUND),
-    ("no match rule", colour(".match.no", "border-left-color"), GROUND),
-]
+def pairs(rules: dict[str, dict[str, str]]):
+    """(text pairs at 4.5:1, UI pairs at 3:1) as (name, fg, bg), read from merged rules."""
+    v = rules[":root"]
+
+    def c(selector: str, prop: str) -> str:
+        return hex_in(resolve(rules[selector][prop], v))
+
+    ground, paper, tint, blue, ink = (hex_in(resolve(v[k], v)) for k in
+                                      ("--ground", "--paper", "--tint", "--blue", "--ink"))
+    focus = c(":focus-visible", "outline")
+    text_pairs = [
+        ("body text on ground", c("body", "color"), c("body", "background")),
+        ("text on paper", ink, paper),
+        ("text on form ground", ink, c(".recheck", "background")),
+        ("muted on ground", c(".muted", "color"), ground),
+        ("muted on paper", c(".muted", "color"), paper),
+        ("muted on form ground", c(".muted", "color"), tint),
+        ("link on ground", c("a", "color"), ground),
+        ("link on paper", c("a", "color"), paper),
+        ("header", c(".head", "color"), c(".head", "background")),
+        ("header link", c(".head a", "color"), c(".head", "background")),
+        ("footer", c("footer", "color"), ground),
+        ("ALERT", c(".v-alert", "color"), c(".v-alert", "background")),
+        ("REVIEW", c(".v-review", "color"), c(".v-review", "background")),
+        ("IGNORED", c(".v-ignored", "color"), ground),
+        ("NO CHANGE", c(".v-nochange", "color"), c(".v-nochange", "background")),
+        ("UNKNOWN", c(".v-unknown", "color"), c(".v-unknown", "background")),
+        ("no verdict", c(".v-none", "color"), ground),
+        ("replay", c(".replay", "color"), ground),
+        ("cost items", c(".cost-items", "color"), ground),
+        ("button", c(".recheck button", "color"), c(".recheck button", "background")),
+        ("button hover", c(".recheck button", "color"), c(".recheck button:hover", "background")),
+        ("input", c(".recheck input", "color"), c(".recheck input", "background")),
+        ("PASS", c(".r-pass", "color"), c(".r-pass", "background")),
+        ("MISMATCH", c(".r-mismatch", "color"), c(".r-mismatch", "background")),
+        ("RULES CHANGED", c(".r-rules", "color"), c(".r-rules", "background")),
+        ("RECORD ONLY", c(".r-record", "color"), c(".r-record", "background")),
+        ("postmark on ground", c(".ring", "color"), ground),
+        ("postmark on paper", c(".ring", "color"), paper),
+        ("no copy hash", c(".hash.none", "color"), paper),
+        ("removed line", ink, c(".diff .rem", "background")),
+        ("added line", ink, c(".diff .add", "background")),
+        ("command", c(".cmd", "color"), c(".cmd", "background")),
+    ]
+    ui_pairs = [
+        ("focus ring on ground", focus, ground),
+        ("focus ring on paper", focus, paper),
+        ("focus ring on form ground", focus, tint),
+        ("focus ring on header", c(".on-blue :focus-visible", "outline-color"), blue),
+        ("input border", c(".recheck input", "border"), paper),
+        ("button on form ground", c(".recheck button", "background"), tint),
+        ("empty postmark ring", c(".ring-none", "border"), ground),
+        ("match rule", c(".match", "border-left"), ground),
+        ("no match rule", c(".match.no", "border-left-color"), ground),
+    ]
+    return text_pairs, ui_pairs
+
+
+def contrast_failures(css: str) -> list[str]:
+    text_pairs, ui_pairs = pairs(parse(css))
+    return ([n for n, fg, bg in text_pairs if ratio(fg, bg) < 4.5]
+            + [n for n, fg, bg in ui_pairs if ratio(fg, bg) < 3])
+
+
+TEXT_PAIRS, UI_PAIRS = pairs(RULES)
 
 
 @pytest.mark.parametrize("name,fg,bg", TEXT_PAIRS, ids=[p[0] for p in TEXT_PAIRS])
@@ -183,18 +224,48 @@ def test_ui_contrast_aa(name, fg, bg):
     assert ratio(fg, bg) >= 3, f"{name}: {fg} on {bg} is {ratio(fg, bg):.2f}"
 
 
+def test_a_later_override_counts_for_contrast():
+    assert contrast_failures(SOURCE) == []
+    assert "muted on ground" in contrast_failures(SOURCE + "\n.muted{color:#BBBBBB}\n")
+    assert "button" in contrast_failures(
+        SOURCE + "\n@media (max-width:400px){.recheck button{background:#9DB1E0}}\n")
+
+
 # --- keyboard focus --------------------------------------------------------------------
 
+def outline_removals(css: str) -> list[str]:
+    """Selectors of any block (also inside @media) that hide an outline."""
+    hidden = re.compile(r"(none|0[a-z%]*|transparent|hidden)\b.*|.*\b(transparent|none)\b.*")
+    bad = []
+    for sel, decls in blocks(css):
+        for k, v in decls.items():
+            v = v.replace("!important", "").strip()
+            if k in ("outline", "outline-style", "outline-color") and hidden.fullmatch(v):
+                bad.append(sel)
+            if k == "outline-width" and re.fullmatch(r"0[a-z%]*", v):
+                bad.append(sel)
+            if k == "outline" and re.match(r"0[a-z%]*\b", v):
+                bad.append(sel)
+    return bad
+
+
 def test_links_and_buttons_show_focus():
-    outline = resolve(RULES[":focus-visible"]["outline"])
+    focus = RULES[":focus-visible"]
+    outline = resolve(focus["outline"])
     width = re.match(r"(\d+(?:\.\d+)?)px\s+solid", outline)
     assert width and float(width.group(1)) >= 2, outline
-    assert resolve(RULES[":focus-visible"]["outline-offset"]) == "2px"
+    assert resolve(focus["outline-offset"]) == "2px"
     # The bare :focus-visible rule covers every link and button; nothing turns it off.
-    for sel, decls in RULES.items():
-        for k, v in decls.items():
-            if k.startswith("outline") and re.fullmatch(r"(none|0)(\s.*)?", v):
-                pytest.fail(f"{sel} removes the focus outline")
+    assert outline_removals(SOURCE) == []
+
+
+@pytest.mark.parametrize("extra", [
+    "a{outline:none}", "a{outline:0}", "a{outline:0px}", "a{outline:0 solid red}",
+    "a{outline-width:0}", "a{outline-color:transparent}", "a{outline:3px solid transparent}",
+    "a{outline-style:none}", "@media (max-width:860px){a:focus-visible{outline:none}}",
+])
+def test_focus_removal_is_caught(extra):
+    assert outline_removals(SOURCE + "\n" + extra + "\n") != []
 
 
 # --- the words the templates need ------------------------------------------------------
@@ -223,6 +294,16 @@ def test_text_has_every_word_the_pages_need():
         "RECORD ONLY", "no_refusals", "key_scan", "laptop_cmd",
         "400_title", "400_body", "404_title", "404_body", "429_title", "429_body"}
     assert len(text.PAGE["claims"]) == 5
+
+
+def test_verify_page_words_match_the_export():
+    p = text.PAGE
+    # verify-pass-package.html: the injection-flag row; every /verify page: the key scan line.
+    assert p["injection_row"]["one"].format(count=1, text="ignore previous") == \
+        '1 line flagged: "ignore previous"'
+    assert p["injection_row"]["many"].format(count=3, text="x") == '3 lines flagged: "x"'
+    assert p["key_scan"].format(result=p["key_scan_clean"], patterns=0, logins=0) == \
+        "Key scan: no known key pattern found (0 key patterns, 0 login files)"
 
 
 def line(table, key, **kw):
@@ -271,8 +352,10 @@ def test_sample_messages_match_the_export():
         line(f, "your_repo", exposure="range exposed, lockfile safe"),
         line(f, "fix", name="@sample/dates", good="2.4.0"),
         line(f, "refused_layers", count=1, layers="our_allow_list"),
+        # Item names the release path writes (release/flow.py, release/agent.py).
         line(m, "cost_items", total="0.0068", items=", ".join(
-            [f"{text.cost_name('apify fetch')} 0.0040",
+            [f"{text.cost_name('apify npm_record')} 0.0020",
+             f"{text.cost_name('apify release_page')} 0.0020",
              f"{text.cost_name('anthropic claude-haiku-5-5 (900 in, 120 out)')} 0.0028"])),
     ]
     assert card == [
@@ -284,8 +367,9 @@ def test_sample_messages_match_the_export():
         "Your repo: range exposed, lockfile safe",
         "Fix: pin @sample/dates to 2.4.0 (last good version)",
         "Refused calls: 1 (our_allow_list)",
-        # "Apify fetch" on every surface (controller rule), not the export card's "fetches".
-        "Cost: USD 0.0068 (Apify fetch 0.0040, Anthropic agent 0.0028)",
+        # Exact item names (Q-06-2), not the export card's "Apify fetches 0.0040".
+        "Cost: USD 0.0068 (Apify npm record 0.0020, Apify release page 0.0020, "
+        "Anthropic agent 0.0028)",
     ]
     assert line(text.REPLY, "approved", pr_url="<PR link>") == "Pin PR opened: <PR link>"
     assert text.REPLY["declined"] == "Declined. No PR opened."
@@ -296,3 +380,12 @@ def test_cost_names_by_exact_item():
     assert text.cost_name("apify npm_record") == "Apify npm record"
     assert text.cost_name("apify release_page") == "Apify release page"
     assert text.cost_name("apify something new") == "apify something new"
+
+
+@pytest.mark.parametrize("what,name", [
+    ("", "item"), (None, "item"), ("   ", "item"), (42, "42"),
+    ("anthropic refund", "anthropic refund"),
+    ("anthropic claude-haiku-5-5 (900 in, 120 out)", "Anthropic agent"),
+])
+def test_cost_name_never_empty_never_raises(what, name):
+    assert text.cost_name(what) == name

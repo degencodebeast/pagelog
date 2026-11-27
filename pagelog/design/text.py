@@ -8,6 +8,8 @@ are fixed codes.
 """
 from __future__ import annotations
 
+import re
+
 # ALERT and UNKNOWN for one check receipt.
 MESSAGE = {
     "head": "{verdict}: {watch}",
@@ -60,17 +62,21 @@ COST_NAMES = {
     "apify release_page": "Apify release page",
     "scorer": "OpenRouter score",
 }
-# The agent's item carries its model and token counts after this start.
-COST_NAME_STARTS = {"anthropic ": "Anthropic agent"}
+# The agent's item: "anthropic <model> (<tokens> in, <tokens> out)".
+AGENT_ITEM = re.compile(r"anthropic \S+ \(.*\)")
+NO_NAME = "item"  # the word templates.cost_line uses for an item with no name
 
 
-def cost_name(what: str) -> str:
-    if what in COST_NAMES:
-        return COST_NAMES[what]
-    for start, name in COST_NAME_STARTS.items():
-        if what.startswith(start):
-            return name
-    return what
+def cost_name(what: object) -> str:
+    """Screen name of one cost item. Never empty, never raises."""
+    raw = "" if what is None else str(what).strip()
+    if not raw:
+        return NO_NAME
+    if raw in COST_NAMES:
+        return COST_NAMES[raw]
+    if AGENT_ITEM.fullmatch(raw):
+        return "Anthropic agent"
+    return raw
 
 
 PAGE = {
@@ -158,9 +164,13 @@ PAGE = {
     "no_refusals": "No refused calls.",
     "refusal_fields": ("Call", "Layer", "Status", "Body"),
     "injection_flags": "Injection flags",
+    # after the bold source label, for example "Package README"
+    "injection_row": {"one": '{count} line flagged: "{text}"',
+                      "many": '{count} lines flagged: "{text}"'},
     "injection_note": "flags only; they never change the verdict",
     "no_injection_flags": "No injection flags.",
     "key_scan": "Key scan: {result} ({patterns} key patterns, {logins} login files)",
+    "key_scan_clean": "no known key pattern found",
     "downloads": "Downloads",
     "download_copy": "Copy",
     "download_previous": "Previous copy",

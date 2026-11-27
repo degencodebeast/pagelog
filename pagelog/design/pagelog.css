@@ -2,7 +2,8 @@
 
 /* Font source: the one place that names fonts. Self-hosted latin subsets from Fontsource
    (SIL Open Font License 1.1, see static/fonts/README.md), served from this same site; no
-   font host is linked. Paths are relative to this file. */
+   font host is linked. A browser resolves static/fonts/... against the URL that serves this
+   CSS, so serve pagelog.css from the URL directory that also holds static/. */
 @font-face{font-family:'Bricolage Grotesque';font-style:normal;font-weight:800;font-display:swap;src:url(static/fonts/bricolage-grotesque-latin-800-normal.woff2) format("woff2")}
 @font-face{font-family:'Public Sans';font-style:normal;font-weight:400;font-display:swap;src:url(static/fonts/public-sans-latin-400-normal.woff2) format("woff2")}
 @font-face{font-family:'Public Sans';font-style:normal;font-weight:600;font-display:swap;src:url(static/fonts/public-sans-latin-600-normal.woff2) format("woff2")}
