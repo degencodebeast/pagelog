@@ -166,10 +166,13 @@ def not_sent_row(x: dict[str, Any]) -> str:
 
 
 def summary(day: str, reviews: list[dict[str, Any]], not_sent: list[dict[str, Any]],
-            failed: int = 0) -> str:
+            failed: int = 0, missed: int = 0, skipped: int = 0) -> str:
     """`reviews`: REVIEW receipts (or ledger lines when the receipt is not in the cache).
     `not_sent`: ledger lines of messages that did not go out.
-    `failed`: the day's `check_failed` count; the line shows only when it is above 0."""
+    `failed`: the day's `check_failed` count; the line shows only when it is above 0.
+    `missed`, `skipped`: missed slots and checks skipped at the budget cap (Q17); each count
+    line follows the REVIEW list and shows only when it is above 0; `not_sent` rows go under
+    "alerts not sent: N"."""
     base = _public_url()
     lines = [f"Daily summary {day} (19:00 to 19:00 Lagos): {len(reviews)} REVIEW"]
     if failed:
@@ -181,6 +184,10 @@ def summary(day: str, reviews: list[dict[str, Any]], not_sent: list[dict[str, An
             lines.append(change)
         lines.append(recheck_line(r.get("id"), base))
     if not_sent:
-        lines += ["", f"Messages not sent: {len(not_sent)}"]
+        lines += ["", f"alerts not sent: {len(not_sent)}"]
         lines += [not_sent_row(x) for x in not_sent]
+    if missed:
+        lines += ["", f"missed checks: {missed}"]
+    if skipped:
+        lines += ["", f"checks skipped at the budget cap: {skipped}"]
     return fit(lines, [])

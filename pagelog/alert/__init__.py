@@ -124,10 +124,11 @@ def confirm_pr(pr_url: str) -> None:
     _sent("confirm_pr", templates.confirm_pr(pr_url), {})
 
 
-def should_send_summary(reviews: list[Any], not_sent: list[Any]) -> bool:
-    """Q17 (open): the spec sends the summary only on a day with at least one REVIEW.
-    The wiring rule would be `bool(reviews or not_sent)` (plus missed slots)."""
-    return bool(reviews)
+def should_send_summary(reviews: list[Any], not_sent: list[Any], missed: list[Any],
+                        skipped: list[Any]) -> bool:
+    """Q17: send when the window holds a REVIEW, an alert not sent, a missed check or a check
+    skipped at the budget cap. A quiet day sends nothing."""
+    return bool(reviews or not_sent or missed or skipped)
 
 
 def _review_receipt(line: dict[str, Any]) -> dict[str, Any]:
@@ -153,10 +154,14 @@ def daily_summary(day: str) -> None:
     lines = _window(day)
     reviews = [_review_receipt(e) for e in lines
                if e.get("event") == "receipt" and e.get("verdict") == "REVIEW"]
-    not_sent = [e for e in lines if e.get("event") == "alert_not_sent"]
+    # a failed send of the summary itself is logged but is no trigger and is not counted
+    not_sent = [e for e in lines
+                if e.get("event") == "alert_not_sent" and e.get("what") != "summary"]
+    missed = [e for e in lines if e.get("event") == "slot" and e.get("status") == "missed"]
+    skipped = [e for e in lines if e.get("event") == "check_skipped"]
     failed = sum(1 for e in lines if e.get("event") == "check_failed")
-    if not should_send_summary(reviews, not_sent):
+    if not should_send_summary(reviews, not_sent, missed, skipped):
         I.ledger_append({"event": "summary", "day": day, "sent": False, "why": "summary empty"})
         return None
-    _sent("summary", templates.summary(day, reviews, not_sent, failed), {"day": day})
+    _sent("summary", templates.summary(day, reviews, not_sent, failed, len(missed), len(skipped)), {"day": day})
     return None
