@@ -83,5 +83,7 @@ def test_mask_without_env_key_still_masks_header(monkeypatch):
 def test_dry_output_shows_the_command(capsys):
     run = FakeRun("[]")
     V.live_check(CD_PREFIX, "azure", run=run)
-    print("DRY:", " ".join(run.calls[0][0]))
-    assert "check --watch azure" in capsys.readouterr().out
+    line = "DRY: " + " ".join(run.calls[0][0])
+    with capsys.disabled():
+        print(line)
+    assert "check --watch azure" in line
