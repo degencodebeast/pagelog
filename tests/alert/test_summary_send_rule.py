@@ -91,6 +91,7 @@ def test_earlier_summary_line_after_counts_and_not_counted(rec, monkeypatch):  #
     monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T18:00:00Z")
     alert.daily_summary("2026-11-28")
     (p,) = rec.payloads
+    print(p["text"])
     assert p["text"].splitlines()[-3:] == ["missed checks: 1", "",
                                            f"earlier summary not sent: {DAY}"]
     assert "alerts not sent" not in p["text"]
