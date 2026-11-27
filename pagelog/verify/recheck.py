@@ -164,7 +164,8 @@ def _old_state(out: dict[str, Any], copy: bytes, rcpt: Receipt) -> dict[str, Any
     """Q-13f-20: the last-check state of a receipt written before `judged` is read as no state
     now, so a receipt that no longer replays is RULES CHANGED, not MISMATCH."""
     last = (rcpt.get("package") or {}).get("last_seen")
-    if out["result"] != "MISMATCH" or not (isinstance(last, dict) and "judged" not in last):
+    if out["result"] != "MISMATCH" or not (isinstance(last, dict) and _state_shape_ok(last)
+                                           and "judged" not in last):
         return out
     try:
         today = I.release_outcome(copy, rcpt.get("tags") or [], last)["verdict"]

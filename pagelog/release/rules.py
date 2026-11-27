@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import unicodedata
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -206,8 +207,9 @@ def _takeover(doc: dict[str, Any], v: str) -> list[dict[str, Any]]:
     predecessor: the move happened before Pagelog looked, and neither version is judged."""
     b = previous(doc, v)
     pred = previous(doc, b) if b else None
-    if not (b and pred) or _key(doc["versions"][b]) == _key(doc["versions"][pred]):
-        return []
+    if not (b and pred and _repo(doc["versions"][b]) and _repo(doc["versions"][pred])) \
+            or _key(doc["versions"][b]) == _key(doc["versions"][pred]):
+        return []   # both must name a repository (Q-13f-1)
     name = doc.get("name") if isinstance(doc.get("name"), str) else ""
     return [{"rule": "repository_changed", "package": name, "version": v, "previous": b,
              "evidence": [f"repository differs between {pred} and {b}, before the first check; "
@@ -320,12 +322,23 @@ def flags_for(doc: dict[str, Any], version: str, tags: list[str],
         flag("repository_changed", [
             f"repository still {_repo(new)}, first changed in {fv}" if fv != version and far else
             f"repository {_repo(new)} differs from {_repo(other)} at {at}"]
-            + ([f"If the project announced this move (check its old repository or release notes): "
-                f"pagelog watch accept-repo {watch or name} {_repo(new)}"] if accepted is not None else []))
+            + ([_accept_hint(watch or name, _repo(new))] if accepted is not None else []))
     elif repo == "dropped":
         flag("repository_dropped", [f"repository dropped: {prev} named {_repo(old)}, "
                                     f"{version} names none"])
     return out
+
+
+_CLEAN_REPO = re.compile(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+", re.ASCII)
+
+
+def _accept_hint(watch: str, repo: str) -> str:
+    """The line that names the accept command. Text from a package record is never printed as a
+    shell command unless it is a plain host/owner/repo; both values are quoted."""
+    if not (_CLEAN_REPO.fullmatch(repo) and re.fullmatch(r"[A-Za-z0-9._-]+", watch)):
+        return "repository text not shown as a command; see the receipt"
+    return ("If the project announced this move (check its old repository or release notes): "
+            f"pagelog watch accept-repo {shlex.quote(watch)} {shlex.quote(repo)}")
 
 
 def _state(last: Any) -> dict[str, Any] | None:

@@ -144,7 +144,8 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
     def mark() -> None:
         if may_mark:
             judged = rules.judged_now(doc, last, tags or [])   # Q-13f-11: what this check compared and judged
-            kept = (last or {}).get("accepted_repository")
+            kept = ((rules._state(last) or {}).get("accepted_repository"))
+            kept = kept if isinstance(kept, str) and kept.strip() else None
             _mark_seen(watch.slug, target, rules.state_rules(doc, tags or [], flagged, judged, kept),
                        rules.releases(doc), flagged, judged, kept)
     evidence = [e for f in flags for e in f["evidence"]] + rules.notes(doc, tags)
