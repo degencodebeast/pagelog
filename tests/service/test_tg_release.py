@@ -196,3 +196,19 @@ def test_job_failed_on_the_real_core(client, card, gh, job):
     assert cards.get(card.id).state == "pending"
     [line] = events("card_reopened")
     assert line["why"] == "approve job failed (exit timeout)"
+
+
+def test_m1_a_stop_after_a_clean_exit_reopens_the_card_today(client, card, ran, monkeypatch):
+    """Review M1 (open, the controller decides): the real `jobs._wait` maps any exit during a
+    service stop to "stopped", even exit 0, so the card reopens. Update the two lines marked
+    "M1" after the decision."""
+    def spawn(args):
+        p = jobs.subprocess.Popen([jobs.sys.executable, "-c", "pass"], start_new_session=True)
+        jobs._STOPPING.set()  # the stop comes after the start check, while the child runs
+        return p
+    monkeypatch.setattr(jobs, "SPAWN", spawn)
+    monkeypatch.setattr(jobs, "WAIT", jobs._wait)  # the real one, not the `ran` fake
+    tap(client, card.id)
+    assert events("approve_job")[-1]["exit"] == "stopped"
+    assert cards.get(card.id).state == "pending"  # M1
+    assert events("card_reopened")[-1]["why"] == "approve job failed (exit stopped)"  # M1
