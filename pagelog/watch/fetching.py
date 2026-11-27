@@ -1,6 +1,7 @@
 """Fetch one page through Apify web-fetch (spec 6, Fetch). No retry; every odd result is UNKNOWN."""
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from pagelog.core import gateway, interfaces, ledger
@@ -10,6 +11,10 @@ HOLD_USD = 0.002          # spec: a page fetch is priced at USD 0.002 until the 
 MAX_CHARGE_USD = 0.05     # `maxTotalChargeUsd`
 MIN_BODY_CHARS = 200      # non-space characters; a shorter body is UNKNOWN (Q-07-3 d)
 FINAL = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED-OUT")
+WAIT_S = 60               # the Apify run endpoints cap waitForFinish at 60 s
+READS = 4                 # dataset reads after a non-final run (TC88)
+READ_GAP_S = 20
+SLEEP = time.sleep        # tests replace it
 
 
 # kept for existing callers
@@ -36,7 +41,7 @@ def fetch(watch: WatchConfig) -> dict[str, Any]:
         if render:
             payload["wait"] = watch.render_wait_ms
         run = gateway.call_json(
-            "POST", f"{base}/v2/actors/apify~web-fetch/runs?waitForFinish={180 if render else 150}"
+            "POST", f"{base}/v2/actors/apify~web-fetch/runs?waitForFinish={WAIT_S}"
                     f"&maxTotalChargeUsd={MAX_CHARGE_USD}&memory=256", payload)["data"]
         out["run_id"], out["dataset_id"] = run.get("id"), run.get("defaultDatasetId")
         ledger.append({"event": "fetch_run", "watch": watch.slug,
@@ -44,14 +49,25 @@ def fetch(watch: WatchConfig) -> dict[str, Any]:
                        "status": run.get("status")})
         if run.get("status") in FINAL:
             actual = run_cost(run)
-        if run.get("status") != "SUCCEEDED":
+        items_url = f"{base}/v2/datasets/{out['dataset_id']}/items"
+        if run.get("status") == "SUCCEEDED":
+            items = gateway.call_json("GET", items_url)
+        elif run.get("status") in FINAL:
             out["reason"] = f"Apify run status {run.get('status')}"
-            if run.get("status") not in FINAL:
+            return out
+        else:  # not final: read the same run's dataset, never a second run
+            for n in range(READS):
+                if n:
+                    SLEEP(READ_GAP_S)
+                items = gateway.call_json("GET", items_url)
+                if items:
+                    break
+            else:
+                out["reason"] = f"Apify run status {run.get('status')}"
                 ledger.append({"event": "fetch_pending", "watch": watch.slug,
                                "run_id": out["run_id"], "dataset_id": out["dataset_id"],
-                               "what": "run not final; one later dataset read"})
-            return out
-        items = gateway.call_json("GET", f"{base}/v2/datasets/{out['dataset_id']}/items")
+                               "what": f"run not final after {READS} dataset reads"})
+                return out
         item = items[0]
         body = item.get("markdown") or ""
         status = (item.get("fetch") or {}).get("httpStatusCode")

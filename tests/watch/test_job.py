@@ -78,11 +78,14 @@ def test_daily_cap_stops_the_job_with_a_ledger_line(world):
     assert skipped and skipped[0]["what"].startswith("budget exhausted, resumes on ")
 
 
-def test_non_final_run_is_unknown_and_keeps_ids(world):
+def test_non_final_run_is_unknown_and_keeps_ids(world, monkeypatch):
+    from pagelog.watch import fetching
+    monkeypatch.setattr(fetching, "SLEEP", lambda s: None, raising=False)
     world.run = {"data": {"id": "R1", "defaultDatasetId": "D1", "status": "RUNNING"}}
+    world.reads = [[], [], [], []]       # the dataset stays empty
     r = world.run_check()[0]
     assert r["verdict"] == "UNKNOWN" and r["apify_run"] == "R1" and r["apify_dataset"] == "D1"
-    assert world.apify_calls == 1        # no dataset read now
+    assert world.apify_calls == 5        # one POST, then 4 dataset reads (TC88)
     assert any(e["event"] == "fetch_pending" and e["dataset_id"] == "D1" for e in world.ledger())
 
 

@@ -29,6 +29,8 @@ class World:
         self.item = {"markdown": "", "fetch": {"httpStatusCode": 200}}
         self.apify_calls = 0
         self.apify_403: str | None = None
+        self.reads: list | None = None      # per dataset read: an items list, or an int status
+        self.requests: list[tuple[str, str]] = []
         self.score_result = 0
         self.score_calls: list[dict] = []
         self.alerts: list[dict] = []
@@ -43,10 +45,15 @@ class World:
             return httpx.Response(200, json=CONNECTIONS)
         if "/gateway/apify/" in path:
             self.apify_calls += 1
+            self.requests.append((req.method, str(req.url)))
             if self.apify_403:
                 return httpx.Response(403, text=self.apify_403)
             if req.method == "POST":
                 return httpx.Response(200, json=self.run)
+            if self.reads is not None:
+                r = self.reads.pop(0)
+                return httpx.Response(r, text="endpoint is not in allowed list") if isinstance(r, int) \
+                    else httpx.Response(200, json=r)
             return httpx.Response(200, json=[self.item])
         return httpx.Response(500, text="unexpected call")
 
@@ -93,5 +100,6 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(interfaces, "alert_send", alert_send)
     monkeypatch.setattr(interfaces, "scan_run", lambda: ScanResult({}, [], False))  # no real scan
     yield w
+    assert not any("actor-runs" in u for _, u in w.requests)   # TC88: never an actor-runs call
     monkeypatch.delenv("PAGELOG_NOW", raising=False)
     gateway.reset()
