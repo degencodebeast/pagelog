@@ -199,9 +199,12 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
                                      ("repository_changed", "repository takeover"))
                  if any(f["rule"] == rule for f in flags)]
         r = package_receipt(o["verdict"], "; ".join(parts))
-        _tell(r)
-        if r["alert"]:
+        if r["verdict"] == "REVIEW":   # Q-20b-4: never sent at once; the 19:00 summary shows it once
             mark()
+        else:   # an ALERT marks only when it was sent
+            _tell(r)
+            if r["alert"]:
+                mark()
         return _write(r)
 
     # 3. the agent
