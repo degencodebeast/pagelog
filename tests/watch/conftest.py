@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from pagelog.core import clock, config, gateway, store
+from pagelog.core.interfaces import ScanResult
 from pagelog.watch import scoring
 
 FIX = Path(__file__).parent.parent / "fixtures" / "07"
@@ -87,6 +88,7 @@ def world(monkeypatch, tmp_path):
         return {"message_id": 7, "date": 1795000000,
                 "prefix": h["value"][:16] if h else None, "prefix_of": "file_sha256" if h else None}
     monkeypatch.setattr(interfaces, "alert_send", alert_send)
+    monkeypatch.setattr(interfaces, "scan_run", lambda: ScanResult({}, [], False))  # no real scan
     yield w
     monkeypatch.delenv("PAGELOG_NOW", raising=False)
     gateway.reset()

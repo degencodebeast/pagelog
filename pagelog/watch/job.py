@@ -103,6 +103,7 @@ def _refusal(r: Refusal) -> dict[str, Any]:
     return {"call": r.call, "layer": r.layer, "status": r.status, "body": r.body}
 
 
+_key_scan: dict[str, Any] | None = None  # this run's scan: counts and pattern names only
 _sent: set[str] = set()  # watches that got an alert in this run: no second alert (G32)
 
 
@@ -118,7 +119,19 @@ def _tell(rcpt: Receipt) -> dict[str, Any] | None:
             "prefix": sent.get("prefix"), "prefix_of": sent.get("prefix_of")}
 
 
+def _scan_once() -> dict[str, Any] | None:
+    """One key scan per run (not per watch). Counts and pattern names only. Not built or any
+    error: one ledger line and `key_scan: null`; the job goes on."""
+    try:
+        r = interfaces.scan_run()
+        return {"counts": dict(r.counts), "patterns": list(r.patterns), "found": r.found}
+    except Exception as e:
+        ledger.append({"event": "key_scan_failed", "what": type(e).__name__})
+        return None
+
+
 def _finish(rcpt: Receipt) -> Receipt:
+    rcpt["key_scan"] = _key_scan
     if rcpt["verdict"] in ("ALERT", "UNKNOWN"):
         rcpt["alert"] = _tell(rcpt)
     try:
@@ -203,6 +216,8 @@ def _check_one(w: WatchConfig, replay: str | None) -> Receipt:
         score_field = {"value": sc["score"], "reason": sc["reason"] or sc["error"],
                        "requested_model": sc["requested_model"], "routed_model": sc["model"],
                        "provider": sc["provider"], "tokens": sc["usage"], "cost": sc["cost_usd"]}
+        if sc.get("cost_usd") is not None and not sc.get("cost_reported", True):
+            score_field["cost_note"] = "cost not reported"
     r = receipt.new(
         "page", w.slug, verdict=v["verdict"], rule=v["rule"], score=score_field, diff=diff,
         cost=_cost(items), refusals=refusals, injection_flags=v["injection_flags"],
@@ -220,6 +235,8 @@ def check(watch_id: str | None = None, replay: str | None = None) -> list[Receip
     watches = [w for w in config.load().watches if watch_id in (None, w.slug)]
     if watch_id and not watches:
         raise ValueError(f"no watch {watch_id!r}")
+    global _key_scan
+    _key_scan = _scan_once() if any(w.kind != "npm" for w in watches) else None  # npm waits
     out: list[Receipt] = []
     for w in watches:
         if w.kind == "npm":
