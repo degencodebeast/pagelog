@@ -41,6 +41,16 @@ def test_http_client_is_guarded():
     conn.close()
 
 
+def test_udp_sendto_and_sendmsg_are_guarded():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as u:
+        with pytest.raises(pytest.fail.Exception, match="network call in a test: 192.0.2.1"):
+            u.sendto(b"x", ("192.0.2.1", 9))
+        with pytest.raises(pytest.fail.Exception, match="network call in a test: 192.0.2.1"):
+            u.sendto(b"x", 0, ("192.0.2.1", 9))
+        with pytest.raises(pytest.fail.Exception, match="network call in a test: 192.0.2.1"):
+            u.sendmsg([b"x"], [], 0, ("192.0.2.1", 9))
+
+
 def test_loopback_connect_is_allowed():
     with socket.socket() as server:
         server.bind(("127.0.0.1", 0))
@@ -73,13 +83,15 @@ def test_provider_variables_are_absent_even_when_set_outside(tmp_path):
         "def test_env():\n"
         "    names = ['ANTHROPIC_API_KEY','ANTHROPIC_BASE_URL','OPENROUTER_API_KEY',\n"
         "             'APIFY_TOKEN','TELEGRAM_BOT_TOKEN','GITHUB_TOKEN','GH_TOKEN',\n"
-        "             'NPM_TOKEN','BOX_TOKEN','BOX_REGION']\n"
+        "             'NPM_TOKEN','BOX_TOKEN','BOX_REGION','FOO_API_KEY','BAR_SECRET',\n"
+        "             'SPRITES_TOKEN','ANTHROPIC_AUTH_TOKEN']\n"
         "    assert [n for n in names if n in os.environ] == []\n"
     )
     env = dict(os.environ)
     for name in (
         "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "OPENROUTER_API_KEY", "APIFY_TOKEN",
-        "TELEGRAM_BOT_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "NPM_TOKEN", "BOX_TOKEN", "BOX_REGION",
+        "TELEGRAM_BOT_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "NPM_TOKEN", "BOX_TOKEN", "BOX_REGION", "FOO_API_KEY", "BAR_SECRET",
+        "SPRITES_TOKEN", "ANTHROPIC_AUTH_TOKEN",
     ):
         env[name] = "fake-value"
     out = subprocess.run(

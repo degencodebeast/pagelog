@@ -1,3 +1,10 @@
+"""Autouse guard for every test: no non-loopback network, no provider secrets.
+
+Known limits:
+- A test that uses the C type _socket.socket directly bypasses the guard.
+- Child processes are not guarded; their environment is still scrubbed.
+- Code that catches BaseException can swallow the failure the guard raises.
+"""
 import os
 import socket
 
@@ -15,6 +22,9 @@ PROVIDER_VARS = (
     "GH_TOKEN",
     "NPM_TOKEN",
 )
+
+
+SECRET_SUFFIXES = ("_TOKEN", "_API_KEY", "_SECRET", "_AUTH_TOKEN")
 
 
 def _check(address):
@@ -40,11 +50,28 @@ def _no_network_no_provider_env(monkeypatch):
         _check(address)
         return real_connect_ex(self, address)
 
+    real_sendto = socket.socket.sendto
+    real_sendmsg = socket.socket.sendmsg
+
+    def sendto(self, data, *args):
+        _check(args[-1])
+        return real_sendto(self, data, *args)
+
+    def sendmsg(self, buffers, *args):
+        if len(args) >= 3:
+            _check(args[2])
+        return real_sendmsg(self, buffers, *args)
+
     # create_connection, httpx, urllib, http.client and SDK clients all end in these.
     monkeypatch.setattr(socket.socket, "connect", connect)
     monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
 
+    monkeypatch.setattr(socket.socket, "sendto", sendto)
+    monkeypatch.setattr(socket.socket, "sendmsg", sendmsg)
+
     for name in PROVIDER_VARS:
         monkeypatch.delenv(name, raising=False)
-    for name in [n for n in os.environ if n.startswith("BOX_")]:
+    for name in [
+        n for n in os.environ if n.startswith("BOX_") or n.endswith(SECRET_SUFFIXES)
+    ]:
         monkeypatch.delenv(name, raising=False)
