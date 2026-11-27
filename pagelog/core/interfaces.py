@@ -458,7 +458,9 @@ def release_npm_record(package: str, cost: dict[str, Any] | None = None) -> byte
 
 
 @_forward("pagelog.release", "suspect")
-def release_suspect(record: bytes, tags: list[str]) -> list[dict[str, Any]]:
+def release_suspect(record: bytes, tags: list[str],
+                    last: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """`last`: the state of the last live check the receipt used (`package.last_seen`)."""
     ...
 
 

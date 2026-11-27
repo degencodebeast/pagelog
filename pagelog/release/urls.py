@@ -10,8 +10,8 @@ import re
 from typing import Any
 from urllib.parse import urlsplit
 
-_OWNER = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
-_REPO = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}")
+from pagelog.core import interfaces as I
+
 _NPM_NAME = re.compile(r"(?:@[a-z0-9~][a-z0-9-._~]*/)?[a-z0-9~][a-z0-9-._~]*")  # no leading "-": it would be an npm option
 _SHORT = re.compile(r"(?:github:)?([^/:@\s]+)/([^/:@\s]+)")
 
@@ -19,9 +19,10 @@ _SHORT = re.compile(r"(?:github:)?([^/:@\s]+)/([^/:@\s]+)")
 def _pair(owner: str, repo: str) -> str | None:
     if repo.endswith(".git"):
         repo = repo[:-4]
-    if not (_OWNER.fullmatch(owner) and _REPO.fullmatch(repo)) or ".." in repo:
+    try:
+        return I.config_check_repo(f"{owner}/{repo}")
+    except ValueError:
         return None
-    return f"{owner}/{repo}"
 
 
 def repo_of(doc: dict[str, Any]) -> str | None:

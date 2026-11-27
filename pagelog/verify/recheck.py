@@ -102,10 +102,15 @@ def _copy_hash_check(copy: bytes, rcpt: Receipt) -> tuple[str | None, str]:
 
 def _package(copy: bytes, rcpt: Receipt) -> dict[str, Any]:
     try:
-        flags = I.release_suspect(copy, rcpt.get("tags") or [])
+        flags = I.release_suspect(copy, rcpt.get("tags") or [],
+                                  (rcpt.get("package") or {}).get("last_seen"))
     except NotImplementedError:
         return _out("RECORD ONLY", "suspect rules not built yet: the copy hash was checked, "
                     "the rules were not replayed", rcpt, recorded_not_rerun=True)
+    except ValueError as e:  # the rules stopped, e.g. "too many releases"
+        if str(e) == rcpt.get("rule"):
+            return _out("PASS", f"copy hash matches; the rules stop as the receipt says: {e}", rcpt)
+        return _out("MISMATCH", f"suspect rules stopped: {str(e)[:200]}", rcpt)
     fired = sorted({f["rule"] for f in flags})
     saved = sorted((rcpt.get("package") or {}).get("rules_fired") or [])
     if fired != saved:

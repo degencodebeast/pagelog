@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 from typing import Any, Callable
 
+from pagelog.core import interfaces as I
 from pagelog.core.interfaces import Unknown
 from pagelog.release import rules, sources, urls
 
@@ -23,12 +24,12 @@ REGISTRY = "https://registry.npmjs.org/"
 
 
 def demo_repo() -> str:
-    """`owner/name` of the demo repo. Not in the public code or config schema, so it comes from
-    the Sprite environment (`PAGELOG_DEMO_REPO`)."""
-    repo = os.environ.get("PAGELOG_DEMO_REPO", "")
+    """`owner/name` of the demo repo: the `demo_repo` key in config.toml (Q-13a-3 B). The
+    value is checked here, because a hand-edited config.toml is not checked at load."""
+    repo = I.config_load().demo_repo
     if not repo:
-        raise ValueError("PAGELOG_DEMO_REPO is not set: no demo repository to read")
-    return sources.check_repo(repo)
+        raise ValueError("demo_repo is not set in config.toml: no demo repository to read")
+    return I.config_check_repo(repo)
 
 
 def npm_install(package: str, good: str, files: dict[str, str]) -> dict[str, str]:

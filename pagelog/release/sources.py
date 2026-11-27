@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import base64
 import json
-import re
 from typing import Any
 
 from pagelog.core import direct
@@ -18,13 +17,11 @@ FINAL = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED-OUT")   # Apify run states tha
 OSV_HOST = "api.osv.dev"
 OSV_MAX_BYTES = 200_000
 OSV_TIMEOUT = 10
-REPO = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}")
 
 
 def check_repo(repo: str) -> str:
-    if not isinstance(repo, str) or not REPO.fullmatch(repo) or ".." in repo:
-        raise ValueError(f"not an owner/repo name: {repo!r}")
-    return repo
+    """The one owner/name rule, from `core.config` (Q-05h-2)."""
+    return I.config_check_repo(repo)
 
 
 def _json(body: bytes, what: str) -> Any:

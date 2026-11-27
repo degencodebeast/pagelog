@@ -144,9 +144,9 @@ def open_pr(card_id: str) -> Receipt:
         url = _open(p, log)
     except Refused as e:
         refusals.append(refusal_dict(e.refusal))
-        why = f"PR not opened: refused at {e.refusal.layer} (no retry)"
+        why = f"PR failed: refused at {e.refusal.layer}; PR not opened (no retry)"
     except (GatewayError, KeyError, TypeError, ValueError) as e:
-        why = f"PR not opened: {str(e)[:200] or type(e).__name__} (no retry)"
+        why = f"PR failed: {str(e)[:200] or type(e).__name__}; PR not opened (no retry)"
     else:
         r = receipt.new("approve", watch, rule=f"PR opened: {url}; card {card_id}; "
                         f"check receipt {card.receipt_id}", tool_calls=log, replay=replay)

@@ -72,7 +72,7 @@ class World:
         self._runs: dict[str, tuple[str, str]] = {}
         monkeypatch.setenv("PAGELOG_HOME", str(home))
         monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T09:40:00Z")
-        monkeypatch.setenv("PAGELOG_DEMO_REPO", DEMO)
+        interfaces.config_set_value("demo_repo", DEMO)
         gateway.reset()
         monkeypatch.setattr(gateway, "TRANSPORT", httpx.MockTransport(self.handle))
         monkeypatch.setattr(store, "BOX", store.MemoryBox())
