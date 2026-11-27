@@ -28,7 +28,6 @@ import re
 import threading
 from typing import Any
 
-from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -66,12 +65,11 @@ def _record(update_id: int) -> None:
             fh.write(json.dumps({"update_id": update_id}) + "\n")
 
 
-def _answer(query_id: str, text: str | None = None,
-            background: BackgroundTask | None = None) -> JSONResponse:
+def _answer(query_id: str, text: str | None = None) -> JSONResponse:
     body: dict[str, Any] = {"method": "answerCallbackQuery", "callback_query_id": query_id}
     if text:
         body["text"] = text
-    return JSONResponse(body, background=background)
+    return JSONResponse(body)
 
 
 def _approve(query_id: str, card_id: str) -> JSONResponse:
@@ -91,8 +89,8 @@ def _approve(query_id: str, card_id: str) -> JSONResponse:
             return _answer(query_id, NO_RETRY)
         I.ledger_append({"event": "card_reopened", "card_id": card_id, "why": why})
         return _answer(query_id, NOT_STARTED)
-    return _answer(query_id, background=BackgroundTask(jobs.finish, "approve_job", "approve",
-                                                        name, proc))
+    jobs.background(jobs.finish, "approve_job", "approve", name, proc)  # not a BackgroundTask (D2)
+    return _answer(query_id)
 
 
 def _ignored(what: str) -> Response:

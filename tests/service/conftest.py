@@ -25,6 +25,14 @@ def _paid(*a, **k):
     raise AssertionError("a service route made a gateway or paid call")
 
 
+@pytest.fixture(autouse=True)
+def _jobs_inline(monkeypatch):
+    """Jobs run inline in tests so their ledger lines exist when the request returns; the
+    uvicorn test runs them in threads."""
+    monkeypatch.setattr(jobs, "IN_THREAD", False)
+    monkeypatch.setattr(jobs, "_STOPPING", jobs.threading.Event())
+
+
 @pytest.fixture
 def home(monkeypatch, tmp_path):
     monkeypatch.setenv("PAGELOG_HOME", str(tmp_path))

@@ -10,8 +10,11 @@ with code 0 gives `done`; a non-zero exit, a crash of the runner or the time lim
 case.
 
 Each child runs in its own process group (session), so a kill reaches its own children (npm).
-On a clean service stop (uvicorn shutdown) `stop_all` kills every running group. If the service
-process itself crashes, no code runs: the child keeps running with no heartbeat, its Task
+Jobs run in daemon threads that this module owns (`background`), not in Starlette background
+tasks, so uvicorn never waits for a job before shutdown (review D2). On a clean service stop
+(SIGTERM) the app's lifespan calls `stop_all`: it kills every running group, and each job
+thread still writes its end line (`failed`, exit "stopped") and deletes its Task before
+`stop_all` returns (it waits up to STOP_WAIT_S). If the service process itself crashes, no code runs: the child keeps running with no heartbeat, its Task
 expires within 5 minutes, and the Sprite may then pause and stop the job mid-way; its slot has
 no end line, so the next `/cron` call writes `recovered`.
 
@@ -38,6 +41,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -100,7 +104,11 @@ def release(name: str) -> None:
 
 
 _CHILDREN: set[subprocess.Popen] = set()
+_THREADS: set[threading.Thread] = set()
 _CHILDREN_LOCK = threading.Lock()
+_STOPPING = threading.Event()
+STOP_WAIT_S = 10
+IN_THREAD = True  # tests set False to run a job inline
 
 
 def _kill(p: subprocess.Popen) -> None:
@@ -122,7 +130,7 @@ def _wait(p: subprocess.Popen) -> int | str:
     try:
         code = p.wait(timeout=TIMEOUT_S)
         _kill(p)  # the job ended: anything it left running in its group goes too
-        return code
+        return "stopped" if _STOPPING.is_set() else code
     except subprocess.TimeoutExpired:
         _kill(p)
         p.wait()
@@ -132,12 +140,36 @@ def _wait(p: subprocess.Popen) -> int | str:
             _CHILDREN.discard(p)
 
 
-def stop_all() -> None:
-    """Kill every running child group (the app calls this on shutdown)."""
+def background(fn: Callable[..., None], *args: Any) -> None:
+    """Run `fn(*args)` in a daemon thread this module tracks, so the HTTP answer goes out at
+    once and a service stop does not wait for the job."""
+    if not IN_THREAD:
+        fn(*args)
+        return
+
+    def body() -> None:
+        try:
+            fn(*args)
+        finally:
+            with _CHILDREN_LOCK:
+                _THREADS.discard(threading.current_thread())
+    t = threading.Thread(target=body, daemon=True)
     with _CHILDREN_LOCK:
-        running = list(_CHILDREN)
+        _THREADS.add(t)
+    t.start()
+
+
+def stop_all() -> None:
+    """Kill every running child group, then wait (at most STOP_WAIT_S) for the job threads to
+    write their end lines and delete their Tasks. The app calls this on shutdown."""
+    _STOPPING.set()
+    with _CHILDREN_LOCK:
+        running, threads = list(_CHILDREN), list(_THREADS)
     for p in running:
         _kill(p)
+    deadline = time.monotonic() + STOP_WAIT_S
+    for t in threads:
+        t.join(max(0.0, deadline - time.monotonic()))
 
 
 SPAWN: Callable[[list[str]], Any] = _spawn  # tests replace these

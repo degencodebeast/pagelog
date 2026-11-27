@@ -184,7 +184,7 @@ def test_stop_all_kills_a_running_child_group(slow_pagelog, monkeypatch):
         time.sleep(0.02)
     jobs.stop_all()
     t.join(10)
-    assert out["code"] == -9 and not jobs._CHILDREN
+    assert out["code"] == "stopped" and not jobs._CHILDREN
 
 
 @pytest.fixture
@@ -259,3 +259,95 @@ def test_a_normal_exit_also_ends_what_the_job_left_running(tmp_path, monkeypatch
         time.sleep(0.05)
     else:
         pytest.fail("the grandchild still runs")
+
+
+SERVER = """
+import hashlib, os, sys
+os.environ["PAGELOG_HOME"] = {home!r}
+os.environ["PAGELOG_NOW"] = "2026-11-27T10:00:30+00:00"
+from pagelog.core import secrets
+secrets.set_hash("cron", hashlib.sha256(b"k").hexdigest())
+from pagelog.service import jobs
+jobs.PAGELOG = {fake!r}
+jobs.HOLD = lambda n: None
+jobs.BEAT = lambda n, s: s.wait()
+jobs.RELEASE = lambda n: print("RELEASE", n, flush=True)
+import uvicorn
+uvicorn.run("pagelog.service.app:app", host="127.0.0.1", port={port}, log_level="warning")
+"""
+
+
+def _alive(pid):
+    import os
+    try:
+        os.kill(pid, 0)
+        return True
+    except (ProcessLookupError, TypeError):
+        return False
+
+
+def test_sigterm_stops_uvicorn_and_its_jobs_at_once(tmp_path):
+    """D2: a job runs in a thread the app owns, so uvicorn does not wait for it; the lifespan
+    stop kills the child group, and the job still writes its end line and releases its Task."""
+    import json
+    import os
+    import signal
+    import socket
+    import subprocess
+    import urllib.request
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    fake = tmp_path / "pagelog"
+    fake.write_text(f"#!/bin/sh\necho $$ > {tmp_path}/child.pid\nsleep 120 &\n"
+                    f"echo $! > {tmp_path}/grand.pid\nwait\n")
+    fake.chmod(0o755)
+    home = tmp_path / "home"
+    server = tmp_path / "server.py"
+    server.write_text(SERVER.format(home=str(home), fake=str(fake), port=port))
+    log = open(tmp_path / "uv.log", "w")
+    env = {k: v for k, v in os.environ.items() if k != "PAGELOG_HOME"}
+    uv = subprocess.Popen([sys.executable, str(server)], stdout=log, stderr=subprocess.STDOUT,
+                          cwd=str(Path(__file__).parents[2]), env=env)
+
+    def pid(name):
+        try:
+            return int((tmp_path / name).read_text().strip())
+        except (OSError, ValueError):
+            return None
+    try:
+        for _ in range(100):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/pagelog.css", timeout=1)
+                break
+            except OSError:
+                time.sleep(0.1)
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/cron?job=summary", method="POST",
+                                     headers={"X-Pagelog-Cron": "k"})
+        assert urllib.request.urlopen(req, timeout=5).status == 202
+        for _ in range(100):
+            if pid("grand.pid"):
+                break
+            time.sleep(0.05)
+        child, grand = pid("child.pid"), pid("grand.pid")
+        assert _alive(child) and _alive(grand)
+        uv.send_signal(signal.SIGTERM)
+        uv.wait(timeout=8)  # before D2 uvicorn waited for the job: up to 50 minutes
+        for _ in range(40):
+            if not (_alive(child) or _alive(grand)):
+                break
+            time.sleep(0.05)
+        assert not _alive(child) and not _alive(grand)
+        lines = [json.loads(x) for x in (home / "ledger.jsonl").read_text().splitlines()]
+        slots = [(x["status"], x.get("exit")) for x in lines if x["event"] == "slot"]
+        assert slots == [("started", None), ("failed", "stopped")]
+        log.close()
+        assert "RELEASE pagelog-summary-" in (tmp_path / "uv.log").read_text()
+    finally:
+        if uv.poll() is None:
+            uv.kill()
+            uv.wait()
+        for p in (pid("grand.pid"), pid("child.pid")):
+            if p and _alive(p):
+                os.kill(p, signal.SIGKILL)
+        log.close()

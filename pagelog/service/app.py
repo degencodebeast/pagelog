@@ -18,7 +18,6 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from starlette.applications import Starlette
-from starlette.background import BackgroundTask
 from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route
@@ -248,7 +247,8 @@ def cron(request: Request) -> Response:
         I.ledger_append({"event": "slot", "job": job, "status": "started"})
         _RUNNING.add(job)
     name = f"pagelog-{job}-{I.clock_stamp(now).lower()}"
-    return Response(status_code=202, background=BackgroundTask(_cron_job, job, name))
+    jobs.background(_cron_job, job, name)  # a thread the app owns, not a BackgroundTask (D2)
+    return Response(status_code=202)
 
 
 def _cron_job(job: str, name: str) -> None:
