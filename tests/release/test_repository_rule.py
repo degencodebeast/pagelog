@@ -925,3 +925,33 @@ def test_a_none_none_b_is_a_takeover_and_a_none_a_is_not():
                                    "2026-03-31T25:00:00Z", "2026-13-01T00:00:00.000Z"])
 def test_a_publish_date_that_is_not_a_real_date_says_unknown(entry):
     assert _takeover_evidence(entry)[1] == "the repository moved in 1.0.1, publish date unknown"
+
+
+# ---------- Q-13f-28: a first-check takeover writes a minimal state ----------
+
+def test_a_takeover_is_told_once_then_nothing_until_a_new_release(world, monkeypatch):
+    config.set_value("demo_repo", DEMO)
+    spec = [(f"1.0.{i}", A) for i in range(3)] + [(f"1.0.{i}", "github:neworg/pagelog-test-package")
+                                                  for i in range(3, 6)]
+    world.record = _series_doc(spec)
+    world.tags = [f"v1.0.{i}" for i in range(8)]
+
+    def run(hour):
+        monkeypatch.setenv("PAGELOG_NOW", f"2026-11-28T{hour}:40:00Z")
+        world.script = [text("the repository moved before the first check.", 1)]
+        return release.dispatch(W)
+
+    r10 = run("10")
+    assert r10["package"]["rules_fired"] == ["repository_changed"] and len(world.alerts) == 1
+    state = _saved(world)
+    assert state["judged"] == [] and state["flagged"] == ["1.0.3", "1.0.4", "1.0.5"]
+    assert state["versions"] == [f"1.0.{i}" for i in range(6)]
+    for hour in ("11", "12"):   # nothing new: nothing sent
+        r = run(hour)
+        assert r["verdict"] == "UNKNOWN" and r["rule"].startswith(rules.NO_CLEAN_JUDGED) and r["package"]["good"] is None
+    assert len(world.alerts) == 1
+    world.record = _series_doc(spec + [("1.0.6", "github:neworg/pagelog-test-package")])
+    r13 = run("13")   # a new release: one UNKNOWN alert
+    assert r13["verdict"] == "UNKNOWN" and r13["rule"].startswith(rules.NO_CLEAN_JUDGED)
+    assert len(world.alerts) == 2 and r13["package"]["good"] is None
+    assert not _tag_calls(world) and not any("neworg" in c for c in world.calls)

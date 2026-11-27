@@ -203,11 +203,9 @@ def _pool(last: dict[str, Any]) -> list[str]:
     return last["judged"] if "judged" in last else last.get("versions") or []
 
 
-def _takeover(doc: dict[str, Any], v: str) -> list[dict[str, Any]]:
-    """Q-13f-18: on a first check, the base of `v` names another repository than its own
-    predecessor: the move happened before Pagelog looked, and neither version is judged."""
+def _takeover_pair(doc: dict[str, Any], v: str) -> tuple[str, str] | None:
+    """(the last earlier named version, the version where the repository moved), or None."""
     b = previous(doc, v)
-    name = doc.get("name") if isinstance(doc.get("name"), str) else ""
     walk = []   # SF1: the base and the stable versions below it, MAX_WALK deep; a deeper move is missed
     while b and len(walk) <= MAX_WALK:
         walk.append(b)
@@ -215,11 +213,40 @@ def _takeover(doc: dict[str, Any], v: str) -> list[dict[str, Any]]:
     named = [x for x in walk if _repo(doc["versions"][x])]   # a version with none is skipped (W5)
     for x, y in zip(named, named[1:]):   # each named version against the last earlier named one
         if _key(doc["versions"][x]) != _key(doc["versions"][y]):   # both name one (Q-13f-1)
-            return [{"rule": "repository_changed", "package": name, "version": v, "previous": previous(doc, v),
-                     "evidence": [f"repository differs between {y} and {x}, before the first check; "
-                                  "Pagelog has not judged either one",
-                                  f"the repository moved in {x}, {_published(doc, x)}"]}]
-    return []
+            return y, x
+    return None
+
+
+def _takeover(doc: dict[str, Any], v: str) -> list[dict[str, Any]]:
+    """Q-13f-18: on a first check, the base of `v` names another repository than the last
+    earlier version that names one: the move happened before Pagelog looked, and neither
+    version is judged."""
+    pair = _takeover_pair(doc, v)
+    if not pair:
+        return []
+    y, x = pair
+    name = doc.get("name") if isinstance(doc.get("name"), str) else ""
+    return [{"rule": "repository_changed", "package": name, "version": v, "previous": previous(doc, v),
+             "evidence": [f"repository differs between {y} and {x}, before the first check; "
+                          "Pagelog has not judged either one",
+                          f"the repository moved in {x}, {_published(doc, x)}"]}]
+
+
+def moved_versions(doc: dict[str, Any], v: str) -> list[str]:
+    """Q-13f-28: the versions after a first-check takeover (the moved version up to `v`)."""
+    pair = _takeover_pair(doc, v)
+    if not pair:
+        return []
+    lo, hi = semver_key(pair[1]), semver_key(v)
+    return [x for x in releases(doc) if lo <= semver_key(x) <= hi]
+
+
+def silent_repeat(doc: dict[str, Any], last: dict[str, Any] | None) -> bool:
+    """Q-13f-28: the minimal state a first-check takeover writes (judged empty) and nothing new,
+    nothing gone: the check sends nothing."""
+    last = _state(last)
+    return bool(last) and last.get("judged") == [] and not new_versions(doc, last) \
+        and not [x for x in last.get("versions") or [] if x not in doc["versions"]]
 
 
 def pinnable_base(doc: dict[str, Any], tags: list[str], v: str) -> str | None:
@@ -598,8 +625,10 @@ def outcome(doc: dict[str, Any], tags: list[str],
                             f"publisher: {'yes' if _has_tp(doc['versions'][b]) else 'no'}")
             else:
                 good, pin_note = None, "no judged clean version to pin"
+    moved = moved_versions(doc, v) if v and verdict == "ALERT" and not (last or {}) else []
     return {"flags": flags, "fired": fired, "stopped": stopped, "seen": seen, "bad": bad,
-            "flagged": flagged, "verdict": verdict, "good": good, "pin_note": pin_note}
+            "flagged": flagged, "verdict": verdict, "good": good, "pin_note": pin_note,
+            "moved": moved}
 
 
 def state_rules(doc: dict[str, Any], tags: list[str], flagged: list[str],

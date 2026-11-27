@@ -166,7 +166,8 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
 
     if o["stopped"]:  # never marked: nothing goes unchecked, and it is never NO CHANGE
         r = package_receipt("UNKNOWN", o["stopped"])
-        _tell(r)
+        if not rules.silent_repeat(doc, last):   # Q-13f-28: a takeover already told: nothing new, say nothing
+            _tell(r)
         return _write(r)
     if not flags:
         mark()
@@ -215,6 +216,8 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
     if not plan["ok"]:
         r = package_receipt("UNKNOWN", f"{rule}; fix not prepared: {'; '.join(plan['problems'])}")
         _tell(r)
+        if may_mark and r["alert"] and o["moved"]:   # Q-13f-28: a first-check takeover, told once
+            _mark_seen(watch.slug, target, [], rules.releases(doc), o["moved"], [])
         return _write(r)
     pkg["exposure"] = pin.exposure(package, target, plan.pop("exposure_files"))["exposure"]
 
