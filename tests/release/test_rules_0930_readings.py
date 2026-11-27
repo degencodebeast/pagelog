@@ -40,7 +40,7 @@ def demo(world):
 def test_walk_checks_every_version_since_the_last_check_against_the_last_version_seen():
     doc = axios()
     doc["versions"]["1.14.0"]["dependencies"]["left-pad"] = "1.3.0"   # in memory only
-    last = {"target": "1.13.6", "versions": ["1.13.5", "1.13.6"], "flagged": []}
+    last = {"target": "1.13.6", "versions": ["1.13.5", "1.13.6"], "judged": ["1.13.5", "1.13.6"], "flagged": []}
     flags = rules.check(doc, AXIOS_TAGS, last)
     assert sorted({(f["version"], f["previous"]) for f in flags}) == [
         ("1.14.0", "1.13.6"), ("1.14.1", "1.13.6")]
@@ -52,7 +52,7 @@ def test_walk_takes_prereleases_the_same_way():
     doc = axios()
     doc["versions"]["1.15.0-beta.1"] = {**doc["versions"]["1.14.0"], "version": "1.15.0-beta.1",
                                         "dependencies": {"left-pad": "1.3.0"}}
-    last = {"target": "1.14.1", "versions": rules.releases(axios()), "flagged": ["1.14.1"]}
+    last = {"target": "1.14.1", "versions": rules.releases(axios()), "judged": rules.releases(axios()), "flagged": ["1.14.1"]}
     flags = rules.check(doc, AXIOS_TAGS + ["v1.15.0-beta.1"], last)
     assert {(f["version"], f["previous"], f["rule"]) for f in flags} >= {
         ("1.15.0-beta.1", "1.14.0", "new_dependency")}   # base: last unflagged (Q-13d-3 b)
@@ -61,7 +61,7 @@ def test_walk_takes_prereleases_the_same_way():
 def test_walk_base_is_the_last_unflagged_version_so_a_repeated_dependency_fires():
     doc = pkg()   # 1.0.1 was flagged at the last check for its new dependency `ms`
     doc["versions"]["1.0.2"] = {**doc["versions"]["1.0.1"], "version": "1.0.2"}
-    last = {"target": "1.0.1", "versions": ["1.0.0", "1.0.1"], "flagged": ["1.0.1"]}
+    last = {"target": "1.0.1", "versions": ["1.0.0", "1.0.1"], "judged": ["1.0.0", "1.0.1"], "flagged": ["1.0.1"]}
     assert rules.walk_base(doc, last) == "1.0.0"
     dep = [f for f in rules.check(doc, [], last) if f["rule"] == "new_dependency"]
     assert [(f["version"], f["previous"], f["evidence"]) for f in dep] == [
@@ -76,7 +76,7 @@ def _many(n):
 
 
 def test_walk_caps_at_twenty_versions():
-    last = {"target": "1.0.1", "versions": ["1.0.0", "1.0.1"], "flagged": []}
+    last = {"target": "1.0.1", "versions": ["1.0.0", "1.0.1"], "judged": ["1.0.0", "1.0.1"], "flagged": []}
     assert len({f["version"] for f in rules.check(_many(20), [], last)}) <= 20
     with pytest.raises(rules.TooManyReleases, match="too many releases: 21"):
         rules.check(_many(21), [], last)
@@ -92,7 +92,7 @@ def test_too_many_releases_gives_unknown_and_keeps_the_last_state(demo, monkeypa
     world = demo
     world.record = json.loads(json.dumps(_many(21)))
     w = WatchConfig(slug="pagelog-test-package", kind="npm", npm_package="pagelog-test-package")
-    state = {"target": "1.0.1", "rules": [], "versions": ["1.0.0", "1.0.1"], "flagged": []}
+    state = {"target": "1.0.1", "rules": [], "versions": ["1.0.0", "1.0.1"], "judged": ["1.0.0", "1.0.1"], "flagged": []}
     p = flow._seen_path(w.slug)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(state))
@@ -166,7 +166,7 @@ def _gone(doc):
 
 
 def test_a_version_seen_and_now_gone_is_flagged_and_says_if_it_was_flagged():
-    last = {"target": "1.14.1", "versions": rules.releases(axios()), "flagged": ["1.14.1"]}
+    last = {"target": "1.14.1", "versions": rules.releases(axios()), "judged": rules.releases(axios()), "flagged": ["1.14.1"]}
     flags = [f for f in rules.check(_gone(axios()), AXIOS_TAGS, last)
              if f["rule"] == "version_removed"]
     assert [(f["version"], f["evidence"]) for f in flags] == [
@@ -199,7 +199,7 @@ def test_an_unflagged_version_removed_gives_review(demo, monkeypatch):
     p = flow._seen_path(w.slug)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps({"target": "1.14.0", "rules": [], "flagged": [],
-                             "versions": ["1.13.5", "1.13.6", "1.13.7", "1.14.0"]}))
+                             "versions": ["1.13.5", "1.13.6", "1.13.7", "1.14.0"], "judged": ["1.13.5", "1.13.6", "1.13.7", "1.14.0"]}))
     del doc["versions"]["1.14.1"]
     doc["dist-tags"]["latest"] = "1.14.0"
     world.record = doc
@@ -213,7 +213,7 @@ def test_a_replay_never_reads_the_last_state(demo):
     p = flow._seen_path("axios")
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps({"target": "1.14.1", "rules": [], "flagged": ["1.14.1"],
-                             "versions": ["1.13.5", "1.13.6", "1.14.0", "1.14.1", "1.14.2"]}))
+                             "versions": ["1.13.5", "1.13.6", "1.14.0", "1.14.1", "1.14.2"], "judged": ["1.13.5", "1.13.6", "1.14.0", "1.14.1", "1.14.2"]}))
     world.script = axios_script()
     r = release.dispatch(AXIOS, replay=str(REPLAY))
     assert "version_removed" not in r["package"]["rules_fired"] and r["verdict"] == "ALERT"
@@ -345,7 +345,7 @@ def test_a_too_many_releases_receipt_rechecks_as_pass(demo):
     w = WatchConfig(slug="pagelog-test-package", kind="npm", npm_package="pagelog-test-package")
     p = flow._seen_path(w.slug)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"target": "1.0.1", "rules": [], "versions": ["1.0.0", "1.0.1"],
+    p.write_text(json.dumps({"target": "1.0.1", "rules": [], "versions": ["1.0.0", "1.0.1"], "judged": ["1.0.0", "1.0.1"],
                              "flagged": []}))
     r = release.dispatch(w)
     assert r["verdict"] == "UNKNOWN" and _recheck(r)["result"] == "PASS"
@@ -356,7 +356,7 @@ def _too_many_receipt(world):
     w = WatchConfig(slug="pagelog-test-package", kind="npm", npm_package="pagelog-test-package")
     p = flow._seen_path(w.slug)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"target": "1.0.1", "rules": [], "versions": ["1.0.0", "1.0.1"],
+    p.write_text(json.dumps({"target": "1.0.1", "rules": [], "versions": ["1.0.0", "1.0.1"], "judged": ["1.0.0", "1.0.1"],
                              "flagged": []}))
     return release.dispatch(w)
 
@@ -392,8 +392,8 @@ TESTPKG_W = WatchConfig(slug="pagelog-test-package", kind="npm", npm_package="pa
 
 
 @pytest.mark.parametrize("state, add_new", [
-    ({"target": "1.0.1", "rules": [], "versions": ["1.0.1"], "flagged": ["1.0.1"]}, True),
-    ({"target": "1.0.1", "rules": ["new_dependency"], "versions": ["1.0.0", "1.0.1"],
+    ({"target": "1.0.1", "rules": [], "versions": ["1.0.1"], "judged": ["1.0.1"], "flagged": ["1.0.1"]}, True),
+    ({"target": "1.0.1", "rules": ["new_dependency"], "versions": ["1.0.0", "1.0.1"], "judged": ["1.0.0", "1.0.1"],
       "flagged": ["1.0.0", "1.0.1"]}, False),
 ])
 def test_no_clean_earlier_version_gives_unknown_never_no_change(demo, state, add_new):
@@ -406,7 +406,7 @@ def test_no_clean_earlier_version_gives_unknown_never_no_change(demo, state, add
     assert rules.no_clean_base(doc, state) and rules.check(doc, [], state) == []
     p = _state(TESTPKG_W.slug, state)
     r = release.dispatch(TESTPKG_W)
-    assert r["verdict"] == "UNKNOWN" and r["rule"] == "no clean earlier version to compare"
+    assert r["verdict"] == "UNKNOWN" and r["rule"].startswith("no clean judged version to compare with")
     assert world.alerts[-1]["id"] == r["id"] and not world.cards and not world.model_requests
     assert json.loads(p.read_text()) == state and _recheck(r)["result"] == "PASS"
 
@@ -432,7 +432,7 @@ def test_a_kept_addition_fires_again_and_says_still_carries(demo):
     world.runner_out = {n: t.replace('"^1.0.0"', '"1.0.0"') for n, t in world.demo.items()}
     world.script = [text("1.0.2 still carries ms from 1.0.1.", 1)]
     _state(TESTPKG_W.slug, {"target": "1.0.1", "rules": ["new_dependency"],
-                            "versions": ["1.0.0", "1.0.1"], "flagged": ["1.0.1"]})
+                            "versions": ["1.0.0", "1.0.1"], "judged": ["1.0.0", "1.0.1"], "flagged": ["1.0.1"]})
     r = release.dispatch(TESTPKG_W)
     assert r["verdict"] == "ALERT" and "new_dependency" in r["package"]["rules_fired"]
     assert "still carries ms first added in 1.0.1 (ms@2.1.3, not in 1.0.0)" in r["package"]["evidence"]

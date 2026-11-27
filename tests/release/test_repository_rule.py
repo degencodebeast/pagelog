@@ -124,7 +124,7 @@ def test_the_rule_text_of_a_drop_alone_says_repository_dropped_only(world):
 def test_a_drop_plus_a_removed_flagged_version_names_each_version_once(world):
     config.set_value("demo_repo", DEMO)
     world.record, world.tags = _json_pkg(), TAGS
-    _state({"target": "1.0.0", "rules": [], "versions": ["1.0.0", "1.0.2"], "flagged": ["1.0.2"]})
+    _state({"target": "1.0.0", "rules": [], "versions": ["1.0.0", "1.0.2"], "flagged": ["1.0.2"], "judged": ["1.0.0", "1.0.2"]})
     r = release.dispatch(W)
     assert r["rule"] == "version removed: 1.0.2; repository dropped: 1.0.1"
 
@@ -137,7 +137,7 @@ def _with_102(doc, **deps):
     return doc
 
 
-STATE = {"target": "1.0.1", "versions": ["1.0.0", "1.0.1"], "flagged": []}   # after the drop
+STATE = {"target": "1.0.1", "versions": ["1.0.0", "1.0.1"], "flagged": [], "judged": ["1.0.0", "1.0.1"]}   # after the drop
 
 
 def _state_after_drop():
@@ -151,7 +151,7 @@ def test_a_copy_of_a_dropped_version(switch):
     first = rules.outcome(rules.load(json.dumps(_json_pkg())), TAGS)
     assert first["verdict"] == "REVIEW" and first["flagged"] == ([] if switch else ["1.0.1"])
     doc = _with_102(_json_pkg())
-    state = {"target": "1.0.1", "versions": ["1.0.0", "1.0.1"], "flagged": first["flagged"]}
+    state = {"target": "1.0.1", "versions": ["1.0.0", "1.0.1"], "flagged": first["flagged"], "judged": ["1.0.0", "1.0.1"]}
     out = rules.outcome(rules.load(json.dumps(doc)), TAGS + ["v1.0.2"], state)
     assert (out["verdict"], out["fired"]) == (("IGNORED", []) if switch
                                               else ("REVIEW", ["repository_dropped"]))
@@ -162,7 +162,7 @@ def test_a_bad_dependency_after_a_drop_gives_alert(switch):
     """(b): the base is the dropped 1.0.1 and it is the pin target. (a): the base is 1.0.0 (the
     drop fires again, with the dependency) and the pin target is 1.0.0."""
     doc = _with_102(_json_pkg(), evil="1.0.0")
-    state = {"target": "1.0.1", "versions": ["1.0.0", "1.0.1"], "flagged": _state_after_drop()}
+    state = {"target": "1.0.1", "versions": ["1.0.0", "1.0.1"], "flagged": _state_after_drop(), "judged": ["1.0.0", "1.0.1"]}
     out = rules.outcome(rules.load(json.dumps(doc)), TAGS + ["v1.0.2"], state)
     assert out["verdict"] == "ALERT" and out["bad"] == "1.0.2"
     assert out["good"] == ("1.0.1" if switch else "1.0.0")
@@ -175,8 +175,9 @@ def test_a_bad_dependency_after_a_drop_gives_alert(switch):
 def test_the_pin_target_with_no_state(switch):
     doc = _with_102(rules.load(json.dumps(_json_pkg())), evil="1.0.0")
     out = rules.outcome(doc, TAGS + ["v1.0.2"])
-    # Q-13f-11: a first check pins only the base (1.0.1), and only if it is clean and has a tag
-    assert out["verdict"] == "ALERT" and out["good"] == ("1.0.1" if switch else None)
+    # Q-13f-15: a first check pins only a base that has a tag and the repository of its own
+    # predecessor; here the base 1.0.1 dropped the repository, so there is no pin
+    assert out["verdict"] == "ALERT" and out["good"] is None
 
 
 def test_github_owner_and_repo_ignore_case():
@@ -219,7 +220,7 @@ def _walk(doc, n):
                                     if int(k[-1]) <= i}, "dist-tags": {"latest": f"1.0.{i}"}}
         o = rules.outcome(part, ALLTAGS, state)
         out.append((o["verdict"], o["fired"], [f["evidence"] for f in o["flags"]]))
-        state = {"target": f"1.0.{i}", "versions": rules.releases(part), "flagged": o["flagged"]}
+        state = {"target": f"1.0.{i}", "versions": rules.releases(part), "flagged": o["flagged"], "judged": rules.releases(part)}
     return out
 
 
@@ -241,7 +242,7 @@ def test_a_none_a_reviews_then_nothing(switch):
 
 def test_a_b_b_fires_on_both_b_versions_each_against_a_and_the_repeat_says_still():
     """The two B releases are new together: both compare with A, the reference."""
-    state = {"target": "1.0.0", "versions": ["1.0.0"], "flagged": []}
+    state = {"target": "1.0.0", "versions": ["1.0.0"], "flagged": [], "judged": ["1.0.0"]}
     flags = [f for f in rules.check(_series(A, B, B), ALLTAGS, state) if f["rule"] == "repository_changed"]
     assert [(f["version"], f["evidence"]) for f in flags] == [
         ("1.0.1", ["repository attacker1/pkg differs from example-owner/pagelog-test-package at 1.0.0"]),
@@ -264,7 +265,7 @@ def _slow_reference(doc, last):
     """The highest unflagged version the last check saw (not above its target) that names a
     repository, by a plain scan; the first release above it with each repository."""
     top = rules.semver_key(last["target"])
-    ok = [x for x in last["versions"] if x in doc["versions"] and x not in last["flagged"]
+    ok = [x for x in last["judged"] if x in doc["versions"] and x not in last["flagged"]
           and rules.semver_key(x) <= top and rules._repo(doc["versions"][x])]
     if not ok:
         return None
@@ -284,7 +285,7 @@ def test_the_reference_equals_the_slow_scan_and_check_uses_it_on_random_historie
         doc = _series(*[rnd.choice(alphabet) for _ in range(n)])
         k = rnd.randint(1, n - 1)
         seen = [f"1.0.{i}" for i in range(k)]
-        state = {"target": seen[-1], "versions": seen,
+        state = {"target": seen[-1], "versions": seen, "judged": seen,
                  "flagged": [x for x in seen if rnd.random() < 0.4]}
         assert rules.reference(doc, state) == _slow_reference(doc, state)
         if rules.no_clean_base(doc, state):
@@ -322,7 +323,7 @@ def test_two_checks_a_drop_then_a_new_url_fires_against_the_last_named_and_reads
     assert r2["package"]["rules_fired"] == ["repository_changed"]
     assert any("example-owner/pagelog-test-package" in c and "/tags" in c for c in world.calls)
     ev = r2["package"]["evidence"]
-    assert urls.release_page_urls(doc, {"target": "1.0.2", "versions": ["1.0.0", "1.0.1", "1.0.2"],
+    assert urls.release_page_urls(doc, {"target": "1.0.2", "versions": ["1.0.0", "1.0.1", "1.0.2"], "judged": ["1.0.0", "1.0.1", "1.0.2"],
                                         "flagged": [] if switch else ["1.0.2"]})[0] == \
         "https://github.com/example-owner/pagelog-test-package/releases"
     assert any("differs from example-owner/pagelog-test-package at 1.0.1" in e for e in ev)
@@ -351,7 +352,7 @@ def test_the_number_of_sorts_does_not_grow_with_the_history(monkeypatch):
     for n in (60, 240):
         doc = _moving(n, 5)
         seen = [f"1.0.{i}" for i in range(n - 15)]   # 15 new releases, the repository moves in them
-        state = {"target": seen[-1], "versions": seen, "flagged": []}
+        state = {"target": seen[-1], "versions": seen, "flagged": [], "judged": seen}
         del calls[:]
         out = rules.outcome(doc, [f"v1.0.{i}" for i in range(n)], state)
         assert "repository_changed" in out["fired"]
@@ -388,7 +389,7 @@ def test_poison_single_check_a_low_version_with_the_attackers_repository(world):
     config.set_value("demo_repo", DEMO)
     world.record = _poison_doc()
     world.tags = [f"v{v}" for v in world.record["versions"]]
-    _state({"target": "1.0.1", "rules": [], "versions": ["1.0.0", "1.0.1"], "flagged": []})
+    _state({"target": "1.0.1", "rules": [], "versions": ["1.0.0", "1.0.1"], "flagged": [], "judged": ["1.0.0", "1.0.1"]})
     world.script = [text("the repository moved.", 1)]
     r = release.dispatch(W)
     assert "repository_changed" in r["package"]["rules_fired"]
@@ -403,7 +404,7 @@ def test_poison_two_checks_the_low_version_first_then_the_move_with_a_bad_depend
     world.record = {**full, "versions": {k: v for k, v in full["versions"].items() if k != "1.0.2"},
                     "dist-tags": {"latest": "1.0.1"}}
     world.tags = [f"v{v}" for v in full["versions"]]
-    _state({"target": "1.0.1", "rules": [], "versions": ["1.0.0", "1.0.1"], "flagged": []})
+    _state({"target": "1.0.1", "rules": [], "versions": ["1.0.0", "1.0.1"], "flagged": [], "judged": ["1.0.0", "1.0.1"]})
     release.dispatch(W)
     world.calls.clear()
     world.record = full
@@ -432,7 +433,7 @@ def test_a_malformed_state_takes_the_no_state_path(bad_state):
     assert rules.outcome(doc, ALLTAGS, bad_state) == want
     assert rules.check(doc, ALLTAGS, bad_state) == rules.check(doc, ALLTAGS, None)
     assert rules.base(doc, bad_state) == "1.0.1" and rules.new_versions(doc, bad_state) == []
-    assert rules.tag_repo(doc, bad_state) == rules.tag_repo(doc, None) == "example-owner/pagelog-test-package"
+    assert rules.tag_repo(doc, bad_state) == rules.tag_repo(doc, None)
 
 
 # ---------- Q-13f-11: the reference and the base come from judged versions only ----------
@@ -450,6 +451,7 @@ def _series_doc(spec, dep=None):
     return doc
 
 
+NO_TAGS = "; tag rule not run: no judged repository to read tags from"
 C1 = [("1.0.0", A), ("1.0.1", A), ("1.0.2", B), ("1.0.3", A)]
 
 
@@ -485,7 +487,7 @@ def test_c1_then_c2_or_c3_is_unknown_with_no_read_from_an_unjudged_repository(wo
     world.record = _series_doc(C1 + [("1.0.4", B)], dep)
     monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T10:40:00Z")
     r2 = release.dispatch(W)
-    assert r2["verdict"] == "UNKNOWN" and r2["rule"] == rules.NO_CLEAN_JUDGED
+    assert r2["verdict"] == "UNKNOWN" and r2["rule"] == rules.NO_CLEAN_JUDGED + NO_TAGS
     assert not _tag_calls(world) and not any("attacker1" in c for c in world.calls)
     assert all("attacker1" not in u for u in urls.release_page_urls(world.record, state))
     assert rules.tag_repo(world.record, state) is None
@@ -509,12 +511,14 @@ def test_a_clean_first_check_is_judged_and_the_next_check_uses_it_as_the_referen
     assert rules.reference(world.record, state)[0] == "1.0.1"
 
 
-def test_a_state_without_judged_behaves_as_before():
+def test_a_state_without_judged_takes_the_first_check_path():
+    """Q-13f-14: a pointer from before `judged` is read as no state, so old receipts re-check as
+    first checks and nothing is read from versions nobody judged."""
     doc = _series_doc(C1 + [("1.0.4", B)])
     legacy = {"target": "1.0.3", "versions": rules.releases(doc)[:4], "flagged": ["1.0.3"]}
-    assert rules.reference(doc, legacy)[0] == "1.0.2"          # every version seen counts
-    assert rules.walk_base(doc, legacy) == "1.0.2"
-    assert rules.outcome(doc, [], legacy)["verdict"] != "UNKNOWN"
+    tags = [f"v1.0.{i}" for i in range(5)]
+    assert rules.outcome(doc, tags, legacy) == rules.outcome(doc, tags, None)
+    assert rules.tag_repo(doc, legacy) == rules.tag_repo(doc, None) and rules.base(doc, legacy) == "1.0.3"
     assert rules.outcome(doc, [], {**legacy, "judged": ["bad", 7]}) == rules.outcome(doc, [], None)
 
 
@@ -574,3 +578,88 @@ def test_a_base_with_no_tag_is_not_judged_and_the_next_release_gives_unknown():
     nxt = _series_doc([("1.0.0", A), ("1.0.1", A), ("1.0.2", A)])
     out = rules.outcome(nxt, ["v1.0.1", "v1.0.2"], state)
     assert out["verdict"] == "UNKNOWN" and out["stopped"].startswith(rules.NO_CLEAN_JUDGED)
+
+
+# ---------- SF1: tag_repo only ever names a judged, unflagged version's repository ----------
+
+def _repos_of(doc, versions):
+    return {urls.repo_of(doc["versions"][x]) for x in versions}
+
+
+def test_a_first_check_where_the_repository_moved_reads_no_tags_and_no_page():
+    doc = _series_doc(C1)
+    assert rules.tag_repo(doc, None) is None
+    assert urls.release_page_urls(doc, None) == ["https://www.npmjs.com/package/pagelog-test-package"]
+
+
+def test_c1b_nothing_new_after_c1_reads_nothing_from_the_attacker():
+    doc = _series_doc(C1)
+    tags = [f"v1.0.{i}" for i in range(4)]
+    state = {"target": "1.0.3", "versions": rules.releases(doc), "flagged": ["1.0.3"],
+             "judged": rules.judged_now(doc, None, tags)}
+    assert state["judged"] == ["1.0.3"]
+    assert rules.base(doc, state) is None and rules.tag_repo(doc, state) is None
+    assert all("attacker1" not in u for u in urls.release_page_urls(doc, state))
+    out = rules.outcome(doc, tags, state)
+    assert out["verdict"] == "UNKNOWN" and out["stopped"].startswith(rules.NO_CLEAN_JUDGED)
+
+
+def test_c1c_the_attacker_cannot_move_the_verdict_through_the_tag_list(world):
+    """The tag list is not read at all, so a list without v1.0.3 changes nothing."""
+    config.set_value("demo_repo", DEMO)
+    world.record = _series_doc(C1)
+    tags = [f"v1.0.{i}" for i in range(4)]
+    _state({"target": "1.0.3", "rules": [], "versions": rules.releases(world.record),
+            "flagged": ["1.0.3"], "judged": ["1.0.3"]})
+    world.tags = ["v1.0.2"]   # what the attacker's repository would serve
+    r = release.dispatch(W)
+    assert r["verdict"] == "UNKNOWN" and "no_matching_tag" not in r["package"]["rules_fired"]
+    assert not _tag_calls(world) and not any("attacker1" in c for c in world.calls)
+
+
+def test_tag_repo_is_a_judged_unflagged_repository_or_none_on_random_states():
+    import random
+    rnd = random.Random(7)
+    alphabet = [A, B, None, "gitlab:a/b"]
+    for _ in range(400):
+        n = rnd.randint(3, 10)
+        doc = _series_doc([(f"1.0.{i}", rnd.choice(alphabet) or "") for i in range(n)])
+        k = rnd.randint(1, n)
+        seen = [f"1.0.{i}" for i in range(k)]
+        judged = [x for x in seen if rnd.random() < 0.6]
+        state = {"target": seen[-1], "versions": seen, "flagged": [x for x in judged if rnd.random() < 0.4],
+                 "judged": judged}
+        clean = [x for x in judged if x not in state["flagged"]]
+        got = rules.tag_repo(doc, state)
+        assert got is None or got in _repos_of(doc, clean), (state, got)
+
+
+# ---------- Q-13f-13: the live flow on UNKNOWN; Q-13f-15: a takeover base is not judged ----------
+
+def test_the_live_flow_on_unknown_runs_the_free_rules_and_says_the_tag_rule_did_not_run(world, monkeypatch):
+    config.set_value("demo_repo", DEMO)
+    doc = _series_doc(C1 + [("1.0.4", B)])
+    doc["versions"]["1.0.3"]["_npmUser"] = {"trustedPublisher": {"id": "gh"}}
+    doc["versions"]["1.0.3"]["dist"] = {"attestations": {"provenance": {"x": 1}}}
+    world.record, world.tags = doc, ["v1.0.2"]   # what a read of the attacker's repository would serve
+    _state({"target": "1.0.3", "rules": [], "versions": rules.releases(doc)[:4],
+            "flagged": ["1.0.3"], "judged": ["1.0.3"]})
+    r = release.dispatch(W)
+    assert r["verdict"] == "UNKNOWN" and r["rule"].startswith(rules.NO_CLEAN_JUDGED)
+    assert r["rule"].endswith("; found: " + r["package"]["evidence"][0] + NO_TAGS)
+    assert r["package"]["rules_fired"] == ["trusted_publisher_dropped"]
+    assert not _tag_calls(world) and not any("attacker1" in c for c in world.calls)
+
+
+def test_a_takeover_base_is_not_judged_and_not_pinned():
+    """1.0.1 A, 1.0.2 B, 1.0.3 B: 1.0.2 has a tag but its repository differs from its own
+    predecessor's, so it is not judged and not pinned."""
+    doc = _series_doc([("1.0.0", A), ("1.0.1", A), ("1.0.2", B), ("1.0.3", B)])
+    tags = [f"v1.0.{i}" for i in range(4)]
+    assert rules.pinnable_base(doc, tags, "1.0.3") is None
+    assert rules.judged_now(doc, None, tags) == ["1.0.3"]
+    doc["versions"]["1.0.3"]["dependencies"] = {"evil": "1.0.0"}
+    out = rules.outcome(doc, tags)
+    assert out["verdict"] == "ALERT" and out["good"] is None and out["pin_note"] == "no judged clean version to pin"
+    ok = _series_doc([("1.0.0", A), ("1.0.1", A), ("1.0.2", A)])
+    assert rules.pinnable_base(ok, tags[:3], "1.0.2") == "1.0.1"

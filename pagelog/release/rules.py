@@ -196,6 +196,21 @@ def _pool(last: dict[str, Any]) -> list[str]:
     return last["judged"] if "judged" in last else last.get("versions") or []
 
 
+def pinnable_base(doc: dict[str, Any], tags: list[str], v: str) -> str | None:
+    """Q-13f-12 (c), Q-13f-15: on a first check the base of `v` that may be judged clean and
+    pinned: it has a matching tag, `repository_changed` did not fire, and its repository equals
+    its own predecessor's. None otherwise."""
+    b = previous(doc, v)
+    if not b or not tag_matches(doc.get("name") if isinstance(doc.get("name"), str) else "", b, tags):
+        return None
+    if [f for f in flags_for(doc, v, tags) if f["rule"] == "repository_changed"]:
+        return None
+    pred = previous(doc, b)
+    if pred and _key(doc["versions"][b]) != _key(doc["versions"][pred]):
+        return None
+    return b
+
+
 def judged_now(doc: dict[str, Any], last: dict[str, Any] | None,
                tags: list[str] | None = None) -> list[str]:
     """The `judged` list a check writes: the earlier ones, this target and the versions this
@@ -204,9 +219,8 @@ def judged_now(doc: dict[str, Any], last: dict[str, Any] | None,
     last = _state(last)
     got = set((last or {}).get("judged") or []) | set(new_versions(doc, last))
     v = target(doc)
-    b = previous(doc, v) if v and not isinstance((last or {}).get("versions"), list) else None
-    if b and tag_matches(doc.get("name") if isinstance(doc.get("name"), str) else "", b, tags or []) \
-            and not [f for f in flags_for(doc, v, tags or []) if f["rule"] == "repository_changed"]:
+    b = pinnable_base(doc, tags or [], v) if v and not isinstance((last or {}).get("versions"), list) else None
+    if b:
         got.add(b)
     return sorted(got | ({v} if v else set()), key=lambda x: semver_key(x) or (0,))
 
@@ -289,8 +303,9 @@ def flags_for(doc: dict[str, Any], version: str, tags: list[str],
 
 def _state(last: Any) -> dict[str, Any] | None:
     """The state of the last check, or None (the no-state path) when it is malformed: not an
-    object, or `versions`, `flagged` or `judged` present but not a list of strings."""
-    if not isinstance(last, dict):
+    object, has no `judged` (a state from before it), or has `versions`, `flagged` or `judged`
+    present but not a list of strings."""
+    if not isinstance(last, dict) or "judged" not in last:   # Q-13f-14: no `judged` = no state
         return None
     for key in ("versions", "flagged", "judged"):
         got = last.get(key)
@@ -338,6 +353,10 @@ def check(doc: dict[str, Any], tags: list[str],
 def _below(doc: dict[str, Any], last: dict[str, Any], v: str) -> str | None:
     """With state and nothing new: the release just below `v`, or, when that one is flagged,
     the last unflagged version seen below it (None when there is none)."""
+    if "judged" in last:   # Q-13f-11: only a judged, unflagged version (not above `v`)
+        ok = [x for x in last["judged"] if x in doc["versions"] and x not in (last.get("flagged") or [])
+              and semver_key(x) and semver_key(x) <= semver_key(v)]   # `v` itself, once judged clean
+        return max(ok, key=semver_key) if ok else None
     p = previous(doc, v)
     if p is None or p not in set(last.get("flagged") or []):
         return p
@@ -385,6 +404,8 @@ def tag_repo(doc: dict[str, Any], last: dict[str, Any] | None) -> str | None:
     from pagelog.release import urls
     last = _state(last)
     state = isinstance((last or {}).get("versions"), list)
+    if not state and [f for f in flags_for(doc, v, []) if f["rule"] == "repository_changed"]:
+        return None   # a first check where the repository moved: neither side is judged
     if state and "judged" in last and not new_versions(doc, last):
         state = False   # nothing new: the target was judged before; its base is read as ever
     ref = reference(doc, last) if state else None
@@ -468,6 +489,8 @@ def outcome(doc: dict[str, Any], tags: list[str],
                               if gone else "")
         found = [e for f in flags if f["rule"] != "version_removed" for e in f["evidence"]]
         stopped += f"; found: {'; '.join(found)}" if found else ""
+        if "judged" in (last or {}) and not tags:
+            stopped += "; tag rule not run: no judged repository to read tags from"
     fired = sorted({f["rule"] for f in flags})
     suspects = [f["version"] for f in flags if f["rule"] not in ("version_removed",) + DROP_ALONE]
     full = [f["version"] for f in flags if f["rule"] not in SOFT]   # SOFT rules never give ALERT alone
@@ -495,8 +518,7 @@ def outcome(doc: dict[str, Any], tags: list[str],
                                  "Pagelog has not judged either one"]
         b = previous(doc, v)
         if verdict == "ALERT" and bad:   # pin only the base, with its tag and no repository move
-            name = doc.get("name") if isinstance(doc.get("name"), str) else ""
-            if "repository_changed" not in fired and b and good == b and tag_matches(name, b, tags):
+            if good == b and pinnable_base(doc, tags, v) == b:
                 pin_note = (f"{b}: not judged by Pagelog before; matching tag: yes; trusted "
                             f"publisher: {'yes' if _has_tp(doc['versions'][b]) else 'no'}")
             else:

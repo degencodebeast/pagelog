@@ -344,5 +344,7 @@ def test_the_tag_rule_reads_the_repository_of_the_previous_version(world, monkey
     world.github = gh
     world.script = axios_script()
     r = release.dispatch(AXIOS)
-    assert "no_matching_tag" in r["package"]["rules_fired"]
-    assert not any("/repos/attacker1/" in c for c in world.calls)
+    # Q-13f-11 (a): on a first check the repository moved, so neither side is judged: no tag read
+    assert "repository_changed" in r["package"]["rules_fired"]
+    assert "no_matching_tag" not in r["package"]["rules_fired"]
+    assert r["tags"] is None and not any("/repos/attacker1/" in c for c in world.calls)
