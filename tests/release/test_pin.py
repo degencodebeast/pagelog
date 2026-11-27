@@ -193,3 +193,8 @@ def test_never_says_safe_over_every_branch():
     outs += [_ex(lock, rng=r) for lock, _ in CASES.values() for r in ("~1.13.5", "latest")]
     outs.append(pin.exposure("axios", "1.14.1", {"package.json": "{}"})["exposure"])
     assert all("safe" not in o.lower() for o in outs)
+
+
+def test_a_nested_entry_without_a_version_gives_lockfile_not_read():
+    lock = _lock({"node_modules/axios": {"version": "1.14.0"}, NEST: {}})
+    assert _ex(lock) == "range allows 1.14.1; lockfile not read"
