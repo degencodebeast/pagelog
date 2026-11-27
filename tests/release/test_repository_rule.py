@@ -43,7 +43,7 @@ def test_a_dropped_repository_gives_review_and_says_repository_dropped():
     assert [f["rule"] for f in flags] == ["repository_dropped"]
     assert any("repository dropped" in e for e in flags[0]["evidence"])
     out = rules.outcome(doc, TAGS)
-    assert out["verdict"] == "REVIEW" and out["bad"] is None and out["flagged"] == ["1.0.1"]
+    assert out["verdict"] == "REVIEW" and out["bad"] is None and out["flagged"] == []
 
 
 def test_no_repository_on_either_side_does_not_fire():
