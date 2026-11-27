@@ -63,7 +63,7 @@ def test_budget_exhausted_runs_no_model(world, monkeypatch):
     world.script = axios_script()
     out = agent.investigate(FLAGS, CTX)
     assert not out["ran"] and out["stopped_early"]
-    assert out["found"].startswith("agent not run: budget exhausted, resumes on")
+    assert out["found"] == "" and out["stop"] == "budget"
     assert not any("/gateway/anthropic/" in c for c in world.calls)
 
 
@@ -135,7 +135,7 @@ def test_first_model_turn_over_the_hold_runs_no_model(world):
     big = [{**FLAGS[0], "evidence": ["e" * 100] * 5}]
     out = agent.investigate(big, {**CTX, "cap_usd": 0.0004})   # below FIXED_TOKENS + 400 out
     assert not out["ran"] and out["stopped_early"]
-    assert out["found"].startswith("agent not run: the first model turn would pass")
+    assert out["found"] == "" and out["stop"] == "cost_cap"
     assert not any("/gateway/anthropic/" in c for c in world.calls)
 
 
@@ -163,7 +163,7 @@ def test_each_model_request_is_checked_against_the_hold(world):
     assert out["cost_usd"] <= agent.CAP_USD and out["stopped_early"]
     assert len(world.model_requests) == 2
     assert len(out["tool_calls"]) < agent.TOOL_CALL_LIMIT           # not the tool-call limit
-    assert out["found"].startswith("agent stopped at its cap")      # the budget pre-check stopped it
+    assert out["found"] == "" and out["stop"] == "cost_cap"      # the budget pre-check stopped it
 
 
 def test_a_turn_with_more_input_tokens_than_bytes_sent_is_not_reported(world):

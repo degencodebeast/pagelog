@@ -12,46 +12,103 @@ import re
 
 # ALERT and UNKNOWN for one check receipt.
 MESSAGE = {
-    "head": "{verdict}: {watch}",
+    "head": "Pagelog {verdict}: {watch} changed.",
+    "head_unknown": "Pagelog UNKNOWN: {watch}. Pagelog could not read it, so this is not a change.",
     "page": "Page: {page}",
-    "reason": "Reason: {reason}",
-    "changed": "Changed: {removed} to {added}{more}",
-    "removed": "Removed: {line}{more}",
-    "added": "Added: {line}{more}",
-    "more": " (+{n} more {lines})",
-    "rule": "Rule: {rule}",
-    "hash": "Hash: {prefix} (first 16 hex of the copy's SHA-256)",
-    "no_hash": "Hash: no copy",
+    "reason": "Why: {reason}",
+    "changed": 'Changed: "{removed}" is now "{added}".{more}',
+    "removed": 'Removed: "{line}".{more}',
+    "added": 'Added: "{line}".{more}',
+    "more": " {n} more {lines} changed.",
+    "rule": "Why: {rule}",
+    "hash": "Hash: {prefix}. The receipt holds the same hash.",
+    "no_hash": "Hash: none, no copy saved.",
     "cost": "Cost: USD {total}",
-    "cost_items": "Cost: USD {total} ({items})",
+    "cost_items": "Cost: USD {total}. {items}",
     "cost_unknown": "Cost: unknown",
     "recheck": "Re-check: {public_url}/verify/{receipt_id}",
 }
 ALERT_ORDER = ("head", "page", "changed", "rule", "hash", "cost", "recheck")
 UNKNOWN_ORDER = ("head", "page", "reason", "hash", "cost", "recheck")
 
+# The "Why:" phrase of a page rule, by the start of the rule text. The rule text itself stays
+# in the receipt. A rule with no entry shows its own text.
+PAGE_RULES = {
+    "number rule:": "a number on a price or date line changed.",
+    "score 2": "the scorer rated the change as important.",
+    "score 1": "the scorer rated the change as worth a look.",
+}
+ZONE_NOTE = "Date note: {notes}."
+
 FIX_CARD = {
-    "replay": "Replay of a saved record",
-    "suspect": "Suspect release: {name} {bad}",
-    "rules_fired": "Rules fired: {rules}",
-    "agent_found": "Agent found: {found}",
-    "stopped_early": "The agent stopped early at its cost cap. Its findings so far are above.",
-    "your_repo": "Your repo: {exposure}",
-    "fix": "Fix: pin {name} to {good} (last good version)",
-    "refused": "Refused calls: {count}",
-    "refused_layers": "Refused calls: {count} ({layers})",
+    "replay": "REPLAY of a saved record, not a live check.",
+    "suspect": "Pagelog ALERT: {name} {bad} looks wrong.",
+    "rules_fired": "It {rules}.",
+    "agent_found": "The agent found: {found}",
+    "stopped_early": "The agent stopped at its cost cap.",
+    "stopped_tool_limit": "The agent stopped at its limit of {n} tool calls.",
+    "your_repo": "{exposure}",
+    "fix": "Fix: pin it to {good}, the last good version. Approve opens the PR.",
+    "refused": "Blocked calls: {count}",
+    "refused_layers": "Blocked calls: {count}, {layers}",
+}
+# The agent line when the agent has no finding, by the reason the run stopped (the run's
+# `stop`; None is a run that ended with no summary).
+AGENT_NONE = {
+    None: "The agent found nothing more in its {n} tool calls.",
+    "tool_limit": "The agent found nothing more in its {n} tool calls.",
+    "cost_cap": "The agent stopped at its cost cap.",
+    "budget": "The agent did not run because the daily budget is spent.",
+    "failed": "The agent run failed, so it found nothing more.",
 }
 FIX_CARD_ORDER = ("replay", "suspect", "rules_fired", "agent_found", "stopped_early",
                   "your_repo", "fix", "refused", "hash", "cost", "recheck")
 
+# One plain phrase per suspect rule id, verb first. Phrases that share a verb with the phrase
+# before them drop it: "adds a dependency, ms 2.1.3, and an install script ...". The rule ids
+# stay exact in the receipt and the PR body. An unknown id shows the id itself.
+RULE_PHRASES = {
+    "new_dependency": "adds {deps}",
+    "new_install_script": "adds an install script that runs when the package installs",
+    "no_matching_tag": "has no git tag for this version",
+    "trusted_publisher_dropped": "drops its trusted publisher and its provenance",
+    "repository_changed": "names a different source repository",
+    "repository_dropped": "drops its source repository",
+    "version_removed": "removes a version that was in the registry",
+}
+DEPENDENCY = {"none": "a dependency", "one": "a dependency, {dep}",
+              "many": "{n} dependencies, {deps}"}
+
+# The exposure line, from the two parts of `package.exposure` ("<range part>; <lock part>").
+# {bad} and {good} are the card's versions; a part with no entry shows its own words.
+EXPOSURE = {
+    "range allows": "Your package.json accepts {v}.",
+    "range does not allow": "Your package.json does not accept {v}.",
+    "not a direct dependency": "Your package.json does not list it directly.",
+    "range not read": "Pagelog could not read the range in your package.json.",
+    "lockfile pins good": "Your lockfile still holds {v}, so nothing has changed yet.",
+    "lockfile pins bad": "Your lockfile holds {v}, the version that looks wrong.",
+    "lockfile pins": "Your lockfile holds {v}.",
+    "lockfile also holds": "It also holds {v}, the version that looks wrong, under another package.",
+    "lockfile holds": "Your lockfile holds {v} under other packages.",
+    "no lockfile entry": "Your lockfile has no entry for it.",
+    "lockfile not read": "Pagelog could not read your lockfile.",
+    "not checked": "Pagelog did not check your repository.",
+}
+
 # Inline buttons under a fix card (Telegram draws them), and the replies after a tap.
 # A second tap on a used card sends no new message.
 BUTTONS = {"approve": "Approve", "decline": "Decline"}
-REPLY = {"approved": "Pin PR opened: {pr_url}", "declined": "Declined. No PR opened."}
+REPLY = {"approved": "Pin PR opened: {pr_url}. Review and merge it on GitHub.",
+         "declined": "Declined. Pagelog opened no PR."}
 
 # Words a line shows when the receipt has no value.
-EMPTY = {"rule": "not stated", "rules_fired": "none", "found": "nothing",
+EMPTY = {"rule": "not stated", "rules_fired": "fired no rule", "found": "nothing",
          "exposure": "not checked"}
+
+SUMMARY_HEAD = ("Daily summary for {day}, 19:00 to 19:00 Lagos. "
+                "{n} REVIEW: checks that need a look.")
+CUT_NOTE = "This message was cut. The full record is in the ledger."
 
 # Cost item names as code writes them -> the vendor-named words on screen. Exact names only,
 # so a number never names the wrong work. An item with no entry shows its raw name.
@@ -65,6 +122,22 @@ COST_NAMES = {
 # The agent's item: "anthropic <model> (<tokens> in, <tokens> out)".
 AGENT_ITEM = re.compile(r"anthropic \S+ \(.*\)")
 NO_NAME = "item"  # the word templates.cost_line uses for an item with no name
+
+
+# The cost line names each vendor once, with its items summed: "Apify 0.00025 for 5 reads".
+# Item name -> (vendor words, the word for one item or None for no count).
+VENDORS = {"Apify": ("Apify", "read"), "OpenRouter": ("OpenRouter score", None),
+           "Anthropic": ("the Anthropic agent", None)}
+COUNT = {"one": "{usd} for 1 {unit}", "many": "{usd} for {n} {unit}s"}
+
+
+def cost_vendor(what: object) -> tuple[str, str | None]:
+    """Vendor words and count unit of one cost item, for the Telegram cost line."""
+    name = cost_name(what)
+    for vendor, words in VENDORS.items():
+        if name == vendor or name.startswith(vendor + " "):
+            return words
+    return name, None
 
 
 def cost_name(what: object) -> str:
