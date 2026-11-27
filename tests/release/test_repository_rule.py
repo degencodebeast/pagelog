@@ -480,13 +480,14 @@ def test_c1_then_c2_or_c3_is_unknown_with_no_read_from_an_unjudged_repository(wo
     world.tags = [f"v1.0.{i}" for i in range(6)]
     world.script = [text("1.0.3 changes the repository.", 1)]
     r1 = release.dispatch(W)   # a first check where the repository moved: no pin, so no state
-    assert r1["package"]["rules_fired"] == ["repository_changed"] and "no judged clean version to pin" in r1["rule"]
+    assert r1["package"]["rules_fired"] == ["repository_changed", "repository_takeover"]
+    assert r1["verdict"] != "IGNORED" and r1["package"]["good"] is None   # never ignored, never a pin
     assert "repository differs between 1.0.2 and 1.0.3; Pagelog has not judged either one" in r1["package"]["evidence"]
     o = rules.outcome(world.record, world.tags)
     _state({"target": "1.0.3", "rules": o["fired"], "versions": rules.releases(world.record),
             "flagged": o["flagged"], "judged": rules.judged_now(world.record, None, world.tags)})
     state = _saved(world)
-    assert state["judged"] == ["1.0.3"] and state["flagged"] == ["1.0.3"]   # the base 1.0.2 is not pinnable
+    assert state["judged"] == []   # Q-13f-18: neither the base 1.0.2 nor the target is judged
     world.calls.clear()
     world.record = _series_doc(C1 + [("1.0.4", B)], dep)
     monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T10:40:00Z")
@@ -577,7 +578,7 @@ def test_a_base_with_no_tag_is_not_judged_and_the_next_release_gives_unknown():
     tags_without_base = ["v1.0.1"]
     assert rules.judged_now(doc, None, tags_without_base) == ["1.0.1"]
     assert rules.judged_now(doc, None, ["v1.0.0", "v1.0.1"]) == ["1.0.0", "1.0.1"]
-    assert rules.judged_now(_series_doc(C1), None, [f"v1.0.{i}" for i in range(4)]) == ["1.0.3"]
+    assert rules.judged_now(_series_doc(C1), None, [f"v1.0.{i}" for i in range(4)]) == []   # a takeover
     state = {"target": "1.0.1", "versions": ["1.0.0", "1.0.1"], "flagged": ["1.0.1"], "judged": ["1.0.1"]}
     nxt = _series_doc([("1.0.0", A), ("1.0.1", A), ("1.0.2", A)])
     out = rules.outcome(nxt, ["v1.0.1", "v1.0.2"], state)
@@ -601,7 +602,7 @@ def test_c1b_nothing_new_after_c1_reads_nothing_from_the_attacker():
     tags = [f"v1.0.{i}" for i in range(4)]
     state = {"target": "1.0.3", "versions": rules.releases(doc), "flagged": ["1.0.3"],
              "judged": rules.judged_now(doc, None, tags)}
-    assert state["judged"] == ["1.0.3"]
+    assert state["judged"] == []
     assert rules.base(doc, state) is None and rules.tag_repo(doc, state) is None
     assert all("attacker1" not in u for u in urls.release_page_urls(doc, state))
     out = rules.outcome(doc, tags, state)
@@ -661,7 +662,7 @@ def test_a_takeover_base_is_not_judged_and_not_pinned():
     doc = _series_doc([("1.0.0", A), ("1.0.1", A), ("1.0.2", B), ("1.0.3", B)])
     tags = [f"v1.0.{i}" for i in range(4)]
     assert rules.pinnable_base(doc, tags, "1.0.3") is None
-    assert rules.judged_now(doc, None, tags) == ["1.0.3"]
+    assert rules.judged_now(doc, None, tags) == []   # Q-13f-18: the takeover judges nothing
     doc["versions"]["1.0.3"]["dependencies"] = {"evil": "1.0.0"}
     out = rules.outcome(doc, tags)
     assert out["verdict"] == "ALERT" and out["good"] is None and out["pin_note"] == "no judged clean version to pin"
@@ -702,3 +703,47 @@ def test_a_check_keeps_an_accepted_repository_in_the_state_it_writes(world, monk
             "accepted_repository": "attacker1/pkg"})
     assert release.dispatch(W)["verdict"] == "IGNORED"
     assert _saved(world)["accepted_repository"] == "attacker1/pkg"
+
+
+# ---------- Q-13f-18: a base that already moved the repository; Q-13f-19: the slug in the hint ----------
+
+@pytest.mark.parametrize("level", ["ALERT", "REVIEW"])
+def test_a_takeover_before_the_first_check_is_never_ignored_never_pinned_and_judges_nothing(
+        monkeypatch, level):
+    monkeypatch.setattr(rules, "TAKEOVER_LEVEL", level)
+    doc = _series_doc([("1.0.0", A), ("1.0.1", A), ("1.0.2", B), ("1.0.3", B)])
+    tags = [f"v1.0.{i}" for i in range(4)]
+    out = rules.outcome(doc, tags)
+    assert out["fired"] == ["repository_takeover"]
+    assert out["verdict"] == level and out["verdict"] != "IGNORED" and out["good"] is None
+    assert out["flags"][0]["evidence"] == [
+        "repository differs between 1.0.1 and 1.0.2, before the first check; "
+        "Pagelog has not judged either one"]
+    assert rules.tag_repo(doc, None) is None
+    assert urls.release_page_urls(doc, None) == ["https://www.npmjs.com/package/pagelog-test-package"]
+    assert rules.judged_now(doc, None, tags) == []
+
+
+def test_a_takeover_level_of_review_never_reaches_the_agent(world, monkeypatch):
+    config.set_value("demo_repo", DEMO)
+    monkeypatch.setattr(rules, "TAKEOVER_LEVEL", "REVIEW")
+    world.record = _series_doc([("1.0.0", A), ("1.0.1", A), ("1.0.2", B), ("1.0.3", B)])
+    world.tags = [f"v1.0.{i}" for i in range(4)]
+    r = release.dispatch(W)
+    assert r["verdict"] == "REVIEW" and r["rule"] == "repository takeover: 1.0.3"
+    assert not world.model_requests and not _tag_calls(world)
+
+
+def test_the_hint_names_the_watch_slug(world, monkeypatch):
+    config.set_value("demo_repo", DEMO)
+    watch = WatchConfig(slug="my-watch", kind="npm", npm_package="pagelog-test-package")
+    world.record = _series_doc([("1.0.0", A), ("1.0.1", A), ("1.0.2", B)])
+    world.tags = [f"v1.0.{i}" for i in range(4)]
+    p = flow._seen_path("my-watch")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"target": "1.0.1", "rules": [], "versions": ["1.0.0", "1.0.1"],
+                             "flagged": [], "judged": ["1.0.0", "1.0.1"]}))
+    world.script = [text("1.0.2 changes the repository.", 1)]
+    r = release.dispatch(watch)
+    assert ("If the project announced this move (check its old repository or release notes): "
+            "pagelog watch accept-repo my-watch attacker1/pkg") in r["package"]["evidence"]

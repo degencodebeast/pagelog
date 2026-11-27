@@ -137,7 +137,7 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
     # The rules decide (`rules.outcome`, also used by the re-check). Seen means: nothing new,
     # nothing gone, and this target with these rules was told at a live check. A failed tag
     # read never counts as seen, so the next check reads the tags again.
-    o = rules.outcome(doc, tags or [], last)
+    o = rules.outcome(doc, tags or [], last, watch.slug)
     flags, fired, bad, flagged = o["flags"], o["fired"], o["bad"], o["flagged"]
     may_mark = not replay and target is not None and not (repo and tags is None)
 
@@ -172,10 +172,11 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
         return _write(package_receipt(o["verdict"], f"no suspect rule fired on {package} {target}"))
     if o["seen"]:  # a card for this release and these rules went out before
         return _write(package_receipt("NO CHANGE", f"{package} {target} was checked before"))
-    if bad is None:  # only SOFT rules (version removed, repository dropped): one plain alert, no agent, no pin
+    if bad is None:  # only SOFT rules (version removed, repository dropped, a takeover at REVIEW level): one plain alert, no agent, no pin
         parts = [f"{label}: {', '.join(rules.clean(f['version'], 50) for f in flags if f['rule'] == rule)}"
                  for rule, label in (("version_removed", "version removed"),
-                                     ("repository_dropped", "repository dropped"))
+                                     ("repository_dropped", "repository dropped"),
+                                     ("repository_takeover", "repository takeover"))
                  if any(f["rule"] == rule for f in flags)]
         r = package_receipt(o["verdict"], "; ".join(parts))
         _tell(r)

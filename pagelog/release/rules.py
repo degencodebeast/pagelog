@@ -24,6 +24,13 @@ from pagelog.core.interfaces import TooManyReleases
 RULES = ("no_matching_tag", "new_dependency", "new_install_script", "trusted_publisher_dropped",
          "repository_changed", "repository_dropped", "version_removed")
 SOFT = ("version_removed", "repository_dropped")   # REVIEW only, never ALERT by themselves
+# Q-13f-18, a builder question (TC71): the level of a first check whose base already moved the
+# repository (`repository_takeover`): "ALERT" or "REVIEW". This is the one place to change it.
+TAKEOVER_LEVEL = "ALERT"
+
+
+def _soft(rule: str) -> bool:
+    return rule in SOFT or (rule == "repository_takeover" and TAKEOVER_LEVEL == "REVIEW")
 # Q-13f-3, default (b): a version flagged only by these rules is not added to `flagged`, so it can
 # be the walk base and the good pin target. Option (a) (it is flagged) is: `DROP_ALONE = ()`.
 DROP_ALONE = ("repository_dropped",)
@@ -196,6 +203,19 @@ def _pool(last: dict[str, Any]) -> list[str]:
     return last["judged"] if "judged" in last else last.get("versions") or []
 
 
+def _takeover(doc: dict[str, Any], v: str) -> list[dict[str, Any]]:
+    """Q-13f-18: on a first check, the base of `v` names another repository than its own
+    predecessor: the move happened before Pagelog looked, and neither version is judged."""
+    b = previous(doc, v)
+    pred = previous(doc, b) if b else None
+    if not (b and pred) or _key(doc["versions"][b]) == _key(doc["versions"][pred]):
+        return []
+    name = doc.get("name") if isinstance(doc.get("name"), str) else ""
+    return [{"rule": "repository_takeover", "package": name, "version": v, "previous": b,
+             "evidence": [f"repository differs between {pred} and {b}, before the first check; "
+                          "Pagelog has not judged either one"]}]
+
+
 def pinnable_base(doc: dict[str, Any], tags: list[str], v: str) -> str | None:
     """Q-13f-12 (c), Q-13f-15: on a first check the base of `v` that may be judged clean and
     pinned: it has a matching tag, `repository_changed` did not fire, and its repository equals
@@ -219,7 +239,10 @@ def judged_now(doc: dict[str, Any], last: dict[str, Any] | None,
     last = _state(last)
     got = set((last or {}).get("judged") or []) | set(new_versions(doc, last))
     v = target(doc)
-    b = pinnable_base(doc, tags or [], v) if v and not isinstance((last or {}).get("versions"), list) else None
+    first_check = bool(v) and not isinstance((last or {}).get("versions"), list)
+    if first_check and _takeover(doc, v):
+        return sorted(got, key=lambda x: semver_key(x) or (0,))   # neither side is judged
+    b = pinnable_base(doc, tags or [], v) if first_check else None
     if b:
         got.add(b)
     return sorted(got | ({v} if v else set()), key=lambda x: semver_key(x) or (0,))
@@ -253,7 +276,7 @@ def flags_for(doc: dict[str, Any], version: str, tags: list[str],
               prev: str | None = None,
               first: dict[str, str] | None = None,
               ref: tuple[str, dict[str, Any], dict[str, str]] | None = None,
-              accepted: str | None = None) -> list[dict[str, Any]]:
+              accepted: str | None = None, watch: str | None = None) -> list[dict[str, Any]]:
     """Flags of `version` against `prev` (default: the release just below it). `first` maps a
     dependency to the flagged release that first added it, for the "still carries" line.
     `ref` is `reference(doc, last)` (default: the base `prev`, with no state). `accepted` is the
@@ -300,7 +323,7 @@ def flags_for(doc: dict[str, Any], version: str, tags: list[str],
             f"repository still {_repo(new)}, first changed in {fv}" if fv != version and far else
             f"repository {_repo(new)} differs from {_repo(other)} at {at}"]
             + ([f"If the project announced this move (check its old repository or release notes): "
-                f"pagelog watch accept-repo {name} {_repo(new)}"] if accepted is not None else []))
+                f"pagelog watch accept-repo {watch or name} {_repo(new)}"] if accepted is not None else []))
     elif repo == "dropped":
         flag("repository_dropped", [f"repository dropped: {prev} named {_repo(old)}, "
                                     f"{version} names none"])
@@ -321,7 +344,7 @@ def _state(last: Any) -> dict[str, Any] | None:
 
 
 def check(doc: dict[str, Any], tags: list[str],
-          last: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+          last: dict[str, Any] | None = None, watch: str | None = None) -> list[dict[str, Any]]:
     """The flags of one check. `last` is the state of the last live check:
     {"target", "versions", "flagged"}; None (or no `versions`, or a malformed state) means no
     state."""
@@ -329,7 +352,7 @@ def check(doc: dict[str, Any], tags: list[str],
     v = target(doc)
     seen = last.get("versions") if isinstance(last, dict) else None
     if not isinstance(seen, list):
-        return flags_for(doc, v, tags) if v else []
+        return (flags_for(doc, v, tags, watch=watch) + _takeover(doc, v)) if v else []
     name = doc.get("name") if isinstance(doc.get("name"), str) else ""
     flagged = set(last.get("flagged") or [])
     gone = [{"rule": "version_removed", "package": name, "version": x, "previous": None,
@@ -353,9 +376,9 @@ def check(doc: dict[str, Any], tags: list[str],
     acc = last.get("accepted_repository")   # read only; a value that is not a string is ignored
     accepted = _key({"repository": acc}) if isinstance(acc, str) and acc.strip() else ""
     if not new:
-        return (flags_for(doc, v, tags, _below(doc, last, v), first, ref, accepted) if v else []) + gone
+        return (flags_for(doc, v, tags, _below(doc, last, v), first, ref, accepted, watch) if v else []) + gone
     b = walk_base(doc, last)
-    return [f for x in new for f in flags_for(doc, x, tags, b, first, ref, accepted)] + gone
+    return [f for x in new for f in flags_for(doc, x, tags, b, first, ref, accepted, watch)] + gone
 
 
 def _below(doc: dict[str, Any], last: dict[str, Any], v: str) -> str | None:
@@ -412,7 +435,8 @@ def tag_repo(doc: dict[str, Any], last: dict[str, Any] | None) -> str | None:
     from pagelog.release import urls
     last = _state(last)
     state = isinstance((last or {}).get("versions"), list)
-    if not state and [f for f in flags_for(doc, v, []) if f["rule"] == "repository_changed"]:
+    if not state and ([f for f in flags_for(doc, v, []) if f["rule"] == "repository_changed"]
+                      or _takeover(doc, v)):
         return None   # a first check where the repository moved: neither side is judged
     if state and "judged" in last and not new_versions(doc, last):
         state = False   # nothing new: the target was judged before; its base is read as ever
@@ -481,14 +505,14 @@ NO_CLEAN_JUDGED = ("no clean judged version to compare with; the watch stays UNK
 
 
 def outcome(doc: dict[str, Any], tags: list[str],
-            last: dict[str, Any] | None = None) -> dict[str, Any]:
+            last: dict[str, Any] | None = None, watch: str | None = None) -> dict[str, Any]:
     """What the rules decide for one check, before the agent and the pin. `dispatch` and the
     re-check both use it. `verdict` is the verdict before the pin step ("ALERT" may still end
     as UNKNOWN "fix not prepared"). `seen`: nothing new, nothing gone, and the same target and
     rules as the pointer (`state_rules`). `stopped`: the UNKNOWN text, or None."""
     last = _state(last)
     try:
-        flags, stopped = check(doc, tags, last), None
+        flags, stopped = check(doc, tags, last, watch), None
     except TooManyReleases as e:
         flags, stopped = [], str(e)
     gone = [f["version"] for f in flags if f["rule"] == "version_removed"]
@@ -501,7 +525,7 @@ def outcome(doc: dict[str, Any], tags: list[str],
             stopped += "; tag rule not run: no judged repository to read tags from"
     fired = sorted({f["rule"] for f in flags})
     suspects = [f["version"] for f in flags if f["rule"] not in ("version_removed",) + DROP_ALONE]
-    full = [f["version"] for f in flags if f["rule"] not in SOFT]   # SOFT rules never give ALERT alone
+    full = [f["version"] for f in flags if not _soft(f["rule"])]   # SOFT rules never give ALERT alone
     bad = max(full, key=semver_key) if full else None
     before = set((last or {}).get("flagged") or [])
     v = target(doc)

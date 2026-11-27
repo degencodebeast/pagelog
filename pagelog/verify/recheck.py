@@ -134,6 +134,21 @@ def _package(copy: bytes, rcpt: Receipt) -> dict[str, Any]:
     return _out("PASS", "copy hash and suspect rules match the receipt", rcpt)
 
 
+def _old_state(out: dict[str, Any], copy: bytes, rcpt: Receipt) -> dict[str, Any]:
+    """Q-13f-20: the last-check state of a receipt written before `judged` is read as no state
+    now, so a receipt that no longer replays is RULES CHANGED, not MISMATCH."""
+    last = (rcpt.get("package") or {}).get("last_seen")
+    if out["result"] != "MISMATCH" or not (isinstance(last, dict) and "judged" not in last):
+        return out
+    try:
+        today = I.release_outcome(copy, rcpt.get("tags") or [], last)["verdict"]
+    except (ValueError, I.TooManyReleases):
+        today = None
+    return _out("RULES CHANGED", f"the saved state of the last check has no `judged` (it was written "
+                f"before it); the rules now read it as no state: {out['reason']}", rcpt,
+                today_result=today, today_rules_version=I.rules_version(), today_labelled=True)
+
+
 def recheck(copy: bytes | None, previous: bytes | None, receipt: Receipt,
             rules_version: str | None = None) -> dict[str, Any]:
     rcpt = R.load(receipt)
@@ -149,7 +164,7 @@ def recheck(copy: bytes | None, previous: bytes | None, receipt: Receipt,
     if bad:
         return _out("MISMATCH", bad, rcpt)
     if rcpt["kind"] == "package":
-        return _package(copy, rcpt)
+        return _old_state(_package(copy, rcpt), copy, rcpt)
     prev_body = None
     if previous is not None and rcpt["previous"] is not None:
         prev_body = _split(previous)[1]
