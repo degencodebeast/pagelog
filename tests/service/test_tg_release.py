@@ -4,6 +4,7 @@ leftover pin branch."""
 import hashlib
 import itertools
 import json
+import re
 
 import httpx
 import pytest
@@ -67,7 +68,7 @@ class GitHub:
             self.sent.append(json.loads(req.content)["text"])
             return httpx.Response(200, json={"ok": True, "result": {
                 "message_id": 900 + len(self.sent), "date": 1795859100}})
-        rest = path.split(f"/gateway/github/conn-github/repos/{REPO}", 1)[1]
+        rest = re.split(f"/gateway/github/conn-github/repos/{REPO}", path, maxsplit=1, flags=re.I)[1]
         if req.method == "GET":
             return self.get(rest)
         if rest == self.kill_at:
@@ -422,3 +423,22 @@ def test_a_pr_not_tried_receipt_has_no_pr_attempt_entry(gh, card):
     assert a["rule"].startswith("PR not tried")
     assert not any(x.get("tool") == "pr_attempt" for x in a["tool_calls"] or [])
     assert not interfaces.release_pr_attempted(card.id)
+
+
+@pytest.mark.parametrize("head,done", [(BRANCH, True), (BRANCH.replace("pagelog-pin", "Pagelog-Pin"), False)])
+def test_the_owner_in_the_422_text_is_compared_without_case(client, gh, job, home, head, done):
+    """Q-13b-19: the repo is "Example-Owner/demo-app" and GitHub names "example-owner:<head>";
+    the branch part must match exactly."""
+    repo = "Example-Owner/demo-app"
+    c = cards.create(PLAN["receipt_id"], {**PLAN, "repo": repo})
+    gh.leave_branch(PIN)
+    gh.pulls_reply = (422, already_open(head, owner="example-owner"))
+    tap(client, c.id)
+    [a] = approve_receipts()
+    if done:
+        assert a["verdict"] is None and a["rule"].startswith(
+            f"PR already open: https://github.com/{repo}/compare/main...{BRANCH};")
+        assert cards.get(c.id).state == "done"
+    else:
+        assert a["verdict"] == "UNKNOWN" and cards.get(c.id).state == "approved"
+    assert not leaked(gh, home)

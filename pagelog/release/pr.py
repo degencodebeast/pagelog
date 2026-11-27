@@ -122,9 +122,14 @@ def _already_open(e: Unknown, repo: str, branch: str) -> bool:
     if not isinstance(reply, dict) or reply.get("message") != "Validation Failed" \
             or not isinstance(reply.get("errors"), list):
         return False
-    want = f"{OPEN_PREFIX}{repo.split('/')[0]}:{branch}"  # GitHub names the head as owner:branch
-    return any(isinstance(x, dict) and x.get("code") == "custom"
-               and x.get("message") in (want, f"{want}.") for x in reply["errors"])
+    def names_head(msg: Any) -> bool:  # GitHub names the head as owner:branch
+        if not isinstance(msg, str) or not msg.startswith(OPEN_PREFIX):
+            return False
+        rest = msg[len(OPEN_PREFIX):]
+        owner, sep, head = rest.removesuffix(".").partition(":")
+        return bool(sep) and owner.casefold() == repo.split("/")[0].casefold() and head == branch
+    return any(isinstance(x, dict) and x.get("code") == "custom" and names_head(x.get("message"))
+               for x in reply["errors"])
 
 
 def _compare_url(repo: str, branch: str) -> str:
