@@ -28,6 +28,17 @@ def _split(data: bytes) -> tuple[str, str]:
     return (m.group(1) if m else ""), body
 
 
+def _section(copy: bytes) -> dict[str, str]:
+    """The optional `section_start` and `section_end` header lines (JSON strings)."""
+    head = copy.decode("utf-8", errors="replace").partition(_SEP)[0]
+    found = {}
+    for key in ("section_start", "section_end"):
+        m = re.search(rf"^{key}: (.*)$", head, re.M)
+        if m:
+            found[key] = json.loads(m.group(1))
+    return found
+
+
 def _out(result: str, reason: str, rcpt: Receipt, **extra: Any) -> dict[str, Any]:
     return {"result": result, "reason": reason, "receipt_id": rcpt.get("id"),
             "recorded_verdict": rcpt.get("verdict"), **extra}
@@ -101,14 +112,15 @@ def recheck(copy: bytes | None, previous: bytes | None, receipt: Receipt,
         prev_body = _split(previous)[1]
         if _sha(prev_body.encode()) != rcpt["previous"].get("body_sha256"):
             return _out("MISMATCH", "previous copy hash differs from the receipt's previous.body_sha256", rcpt)
-    return _replay(body, prev_body, rcpt, rules_version or I.rules_version())
+    return _replay(body, prev_body, rcpt, rules_version or I.rules_version(), _section(copy))
 
 
-def _replay(body: str, prev_body: str | None, rcpt: Receipt, today: str) -> dict[str, Any]:
+def _replay(body: str, prev_body: str | None, rcpt: Receipt, today: str,
+            section: dict[str, str]) -> dict[str, Any]:
     """Cleanup, diff and code rules again, then the verdict on the logged score."""
     saved = rcpt["rules_version"]
     witness = _witness(rcpt)
-    watch = WatchConfig(slug=rcpt["watch"], url=rcpt.get("page") or "")
+    watch = WatchConfig(slug=rcpt["watch"], url=rcpt.get("page") or "", **section)
     if prev_body is None:
         got, diff, rule = "FIRST COPY", None, None
     else:

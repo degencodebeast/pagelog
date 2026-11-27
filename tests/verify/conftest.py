@@ -14,8 +14,11 @@ def sha(b: bytes) -> str:
     return hashlib.sha256(b).hexdigest()
 
 
-def make_copy(body: str, url: str = "https://example.test/pricing") -> bytes:
-    head = f"source: {url}\nfetched_utc: 2026-11-27T05:00:00+00:00\nfetch_status: 200\nbody_sha256: {sha(body.encode())}\n"
+def make_copy(body: str, url: str = "https://example.test/pricing", section_start: str | None = None) -> bytes:
+    head = f"source: {url}\nfetched_utc: 2026-11-27T05:00:00+00:00\nfetch_status: 200\n"
+    if section_start is not None:
+        head += f"section_start: {json.dumps(section_start)}\n"
+    head += f"body_sha256: {sha(body.encode())}\n"
     return ("<!-- pagelog copy\n" + head + SEP + body).encode()
 
 
@@ -46,7 +49,11 @@ def watch_rules(monkeypatch):
     Once it is built, the real functions run."""
     if I.resolve("pagelog.watch", "clean") is not None:
         return
-    monkeypatch.setattr(I, "watch_clean", lambda t, w: "\n".join(x.strip() for x in t.splitlines() if x.strip()))
+    def clean(t, w):
+        if w.section_start and w.section_start in t:
+            t = t[t.index(w.section_start):]
+        return "\n".join(x.strip() for x in t.splitlines() if x.strip())
+    monkeypatch.setattr(I, "watch_clean", clean)
     monkeypatch.setattr(I, "watch_diff", lambda o, n: {
         "removed": [x for x in o.splitlines() if x not in n.splitlines()],
         "added": [x for x in n.splitlines() if x not in o.splitlines()]})

@@ -121,3 +121,18 @@ def test_cli_files_and_stop(trio, tmp_path, capsys):
     assert capsys.readouterr().out.startswith("MISMATCH")
     assert main(["--files", paths[0], paths[2]]) == 2
     assert "needs the previous copy" in capsys.readouterr().err
+
+
+def test_section_start_from_the_copy_header_is_used_in_the_replay():
+    top_old, top_new = "Banner: sale ends Friday\n", "Banner: sale ends Monday\n"
+    prev = make_copy(top_old + "## Plans\nPrice: 5 USD per month\n", section_start="## Plans")
+    copy = make_copy(top_new + "## Plans\nPrice: 7 USD per month\n", section_start="## Plans")
+    r = make_receipt(copy, prev)
+    r["diff"] = {"removed": ["Price: 5 USD per month"], "added": ["Price: 7 USD per month"]}
+    assert recheck(copy, prev, r)["result"] == "PASS"
+    # the same text with no section lines cleans differently, so the saved diff no longer matches
+    plain = make_copy(top_new + "## Plans\nPrice: 7 USD per month\n")
+    prev_plain = make_copy(top_old + "## Plans\nPrice: 5 USD per month\n")
+    r2 = make_receipt(plain, prev_plain)
+    r2["diff"] = r["diff"]
+    assert recheck(plain, prev_plain, r2)["result"] == "MISMATCH"
