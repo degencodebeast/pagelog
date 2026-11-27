@@ -33,7 +33,7 @@ These counts come only from receipts that exist. They are not a rate.
 
 - Pagelog runs on a Fly.io Sprite. Every connector call (Apify for page fetches, Telegram, GitHub, the model, Box for saved copies) goes through the Fly gateway at `https://api.sprites.dev/v1/gateway`. The gateway holds the connector logins. Pagelog sends no API key.
 - The Sprite's DNS policy file allows three hosts: `api.sprites.dev`, `api.osv.dev` and `registry.npmjs.org`. It denies every other domain. [TAKE: host row, only after the bypass test passes]
-- The check runs every 3 hours by default. The schedule is one line in your cron workflow. A job runs at most once every 5 minutes.
+- A cron job outside the Sprite calls `/cron`; we run it every 3 hours. A job runs at most once every 5 minutes.
 - Two spend caps stop paid calls. The code defaults are USD 0.10 a day (`day_cap_usd`) and USD 3.00 a month (`month_cap_usd`). This deployment sets [TAKE: deployed caps from the live config, USD 0.20 a day and USD 4.50 a month]. When the day cap is spent, checks pause until the next day.
 - The release agent has six read tools and no write, merge or Box tool. Its tool call limit is six.
 
@@ -69,7 +69,9 @@ Each new watched repository needs its `/tags` path on the allow list. Until then
 
 ## Keys and logins
 
-The key and login scan reports counts and pattern names only, never a matched value. The live key scan found no key pattern. It counts one login file present in the Sprite base image, which is not Pagelog's. Receipt: [TAKE: receipt link]
+The key and login scan reports counts and pattern names only, never a matched value. The live key scan found no key pattern. Receipt: [TAKE: receipt link]
+
+[TAKE: live key scan counts]
 
 ## Failures and their controls
 
@@ -112,7 +114,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 ## Future work
 
 - Watch more registries, starting with crates.io for Rust. Today Pagelog watches npm only.
-- Follow npm's registry changes feed (`replicate.npmjs.com`) to catch a publish within about a minute. The cost is an always-on listener and one more allowed host. npm hooks were sunset in July 2024.
+- Follow npm's registry changes feed (`replicate.npmjs.com`) to catch a publish sooner. The cost is an always-on listener and one more allowed host. npm hooks were sunset in July 2024.
 - Read a run that is still not final after 4 dataset reads again at the next check. Today that check gives UNKNOWN.
 - Restore a lost saved copy from Box before a new baseline.
 - Put a short hash of the decision state in the alert line.
@@ -134,6 +136,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 | Anyone can re-check its verdicts: a live receipt re-checks PASS at `/verify`. | [TAKE: receipt link] |
 | Pagelog sends no API key on a model call. | test: tests/release/test_agent.py::test_model_calls_go_through_the_gateway_with_no_key |
 | Every connector call goes through `https://api.sprites.dev/v1/gateway`. | file: pagelog/core/gateway.py |
+| The gateway holds the connector logins. | [TAKE: Sprites docs link] |
 | A secret is stored only as its SHA-256; a plain secret is refused. | test: tests/core/test_cli.py::test_secrets_set_rejects_plain_secret |
 | Pagelog opens a pin PR only for an approved card. | test: tests/release/test_open_pr.py::test_approved_card_opens_the_pin_pr |
 | A pending card opens no pin PR. | test: tests/release/test_open_pr.py::test_a_card_that_is_not_approved_opens_nothing[pending] |
@@ -144,8 +147,11 @@ The key and login scan reports counts and pattern names only, never a matched va
 | The PR base branch is `main`, and Pagelog has no merge call. | file: pagelog/release/pr.py |
 | CI runs at Block's elasticgraph ran axios 1.14.1, found by network monitoring. | url: https://github.com/block/elasticgraph/issues/1103 |
 | A CI run at Backstage ran axios 1.14.1, found by network monitoring. | url: https://github.com/backstage/backstage/issues/33693 |
+| In March 2026, axios 1.14.1 on npm was published as malware. | url: https://github.com/advisories/GHSA-fw8c-xr5c-95f9 |
 | The axios 1.14.1 `postinstall` script ran `setup.js`, which downloaded a remote access program. | url: https://securitylabs.datadoghq.com/articles/axios-npm-supply-chain-compromise/ |
+| The axios 1.14.1 `postinstall` script ran `setup.js`, which downloaded a remote access program. | url: https://github.com/advisories/GHSA-fw8c-xr5c-95f9 |
 | The axios payload deleted `setup.js` and left a clean `package.json`. | url: https://securitylabs.datadoghq.com/articles/axios-npm-supply-chain-compromise/ |
+| The axios payload deleted `setup.js` and left a clean `package.json`. | url: https://github.com/advisories/GHSA-fw8c-xr5c-95f9 |
 | The axios 1.14.1 replay fires new dependency, no matching tag and trusted publisher dropped. | test: tests/release/test_rules.py::test_axios_replay_fires_three_rules_with_the_stored_flag_shape |
 | The axios 1.14.1 replay receipt. | [TAKE: receipt link] |
 | `pagelog-test-package-harmless` 1.0.1 was flagged live. | [TAKE: receipt link] |
@@ -160,7 +166,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 | A removed version gives a review, or an alert when Pagelog had flagged it. | test: tests/design/test_claim_rules.py::test_claim_names_every_level_version_removed_can_return |
 | The DNS policy file allows three hosts and denies every other domain. | test: tests/deploy/test_dns_policy.py::test_policy_allows_three_hosts_and_denies_the_rest |
 | The Sprite can reach only those three hosts. | [TAKE: bypass test result] |
-| The check runs every 3 hours by default. | file: deploy/deploy.sh |
+| A cron job outside the Sprite calls `/cron`; we run it every 3 hours. | [TAKE: cron workflow line] |
 | A job runs at most once every 5 minutes. | test: tests/service/test_service_cron.py::test_one_call_per_job_per_5_minutes |
 | The code default caps are USD 0.10 a day and USD 3.00 a month. | file: pagelog/core/interfaces.py |
 | This deployment caps spend at USD 0.20 a day and USD 4.50 a month. | [TAKE: live config line] |
@@ -192,7 +198,8 @@ The key and login scan reports counts and pattern names only, never a matched va
 | A re-check after one edited byte gives MISMATCH. | test: tests/verify/test_recheck.py::test_mismatch_after_one_edited_byte |
 | `/verify` passes on a real loop receipt with no paid call. | test: tests/service/test_service_pages.py::test_verify_pass_on_a_real_loop_receipt_with_no_paid_call |
 | A live receipt re-checks PASS at `/verify`. | [TAKE: receipt link] |
-| The live key scan found no key pattern and counts one login file from the Sprite base image. | [TAKE: receipt link] |
+| The live key scan found no key pattern. | [TAKE: receipt link] |
+| The live key scan counts. | [TAKE: live key scan counts] |
 | A repository move is read back at most 20 stable releases. | file: pagelog/release/rules.py |
 | A page run that is still empty after 4 dataset reads gives UNKNOWN. | test: tests/watch/test_slow_render.py::test_empty_after_4_reads_is_unknown_with_ids |
 | npm hooks were sunset in July 2024. | url: https://github.blog/changelog/2024-07-16-sunset-notice-npm-hooks-api-endpoints/ |
