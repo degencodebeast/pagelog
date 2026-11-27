@@ -25,12 +25,18 @@ RULES = ("no_matching_tag", "new_dependency", "new_install_script", "trusted_pub
          "repository_changed", "repository_dropped", "version_removed")
 SOFT = ("version_removed", "repository_dropped")   # REVIEW only, never ALERT by themselves
 # Q-13f-18, a builder question (TC71): the level of a first check whose base already moved the
-# repository (`repository_takeover`): "ALERT" or "REVIEW". This is the one place to change it.
+# repository (a `repository_changed` flag with the evidence of `_takeover`): "ALERT" or "REVIEW".
+# This is the one place to change it. Only that flag is soft at REVIEW, never a normal one.
 TAKEOVER_LEVEL = "ALERT"
+_TAKEOVER_MARK = ", before the first check; "
 
 
-def _soft(rule: str) -> bool:
-    return rule in SOFT or (rule == "repository_takeover" and TAKEOVER_LEVEL == "REVIEW")
+def _is_takeover(f: dict[str, Any]) -> bool:
+    return f["rule"] == "repository_changed" and _TAKEOVER_MARK in f["evidence"][0]
+
+
+def _soft(f: dict[str, Any]) -> bool:
+    return f["rule"] in SOFT or (TAKEOVER_LEVEL == "REVIEW" and _is_takeover(f))
 # Q-13f-3, default (b): a version flagged only by these rules is not added to `flagged`, so it can
 # be the walk base and the good pin target. Option (a) (it is flagged) is: `DROP_ALONE = ()`.
 DROP_ALONE = ("repository_dropped",)
@@ -211,7 +217,7 @@ def _takeover(doc: dict[str, Any], v: str) -> list[dict[str, Any]]:
     if not (b and pred) or _key(doc["versions"][b]) == _key(doc["versions"][pred]):
         return []
     name = doc.get("name") if isinstance(doc.get("name"), str) else ""
-    return [{"rule": "repository_takeover", "package": name, "version": v, "previous": b,
+    return [{"rule": "repository_changed", "package": name, "version": v, "previous": b,
              "evidence": [f"repository differs between {pred} and {b}, before the first check; "
                           "Pagelog has not judged either one"]}]
 
@@ -525,7 +531,7 @@ def outcome(doc: dict[str, Any], tags: list[str],
             stopped += "; tag rule not run: no judged repository to read tags from"
     fired = sorted({f["rule"] for f in flags})
     suspects = [f["version"] for f in flags if f["rule"] not in ("version_removed",) + DROP_ALONE]
-    full = [f["version"] for f in flags if not _soft(f["rule"])]   # SOFT rules never give ALERT alone
+    full = [f["version"] for f in flags if not _soft(f)]   # SOFT rules never give ALERT alone
     bad = max(full, key=semver_key) if full else None
     before = set((last or {}).get("flagged") or [])
     v = target(doc)
@@ -545,7 +551,7 @@ def outcome(doc: dict[str, Any], tags: list[str],
     pin_note = None
     if not isinstance((last or {}).get("versions"), list) and v:   # Q-13f-11: a first check
         for f in flags:
-            if f["rule"] == "repository_changed":
+            if f["rule"] == "repository_changed" and not _is_takeover(f):
                 f["evidence"] = [f"repository differs between {f['previous']} and {f['version']}; "
                                  "Pagelog has not judged either one"]
         b = previous(doc, v)

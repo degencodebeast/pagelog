@@ -176,7 +176,7 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
         parts = [f"{label}: {', '.join(rules.clean(f['version'], 50) for f in flags if f['rule'] == rule)}"
                  for rule, label in (("version_removed", "version removed"),
                                      ("repository_dropped", "repository dropped"),
-                                     ("repository_takeover", "repository takeover"))
+                                     ("repository_changed", "repository takeover"))
                  if any(f["rule"] == rule for f in flags)]
         r = package_receipt(o["verdict"], "; ".join(parts))
         _tell(r)

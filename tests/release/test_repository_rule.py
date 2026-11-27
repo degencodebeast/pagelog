@@ -480,7 +480,7 @@ def test_c1_then_c2_or_c3_is_unknown_with_no_read_from_an_unjudged_repository(wo
     world.tags = [f"v1.0.{i}" for i in range(6)]
     world.script = [text("1.0.3 changes the repository.", 1)]
     r1 = release.dispatch(W)   # a first check where the repository moved: no pin, so no state
-    assert r1["package"]["rules_fired"] == ["repository_changed", "repository_takeover"]
+    assert r1["package"]["rules_fired"] == ["repository_changed"]
     assert r1["verdict"] != "IGNORED" and r1["package"]["good"] is None   # never ignored, never a pin
     assert "repository differs between 1.0.2 and 1.0.3; Pagelog has not judged either one" in r1["package"]["evidence"]
     o = rules.outcome(world.record, world.tags)
@@ -714,7 +714,7 @@ def test_a_takeover_before_the_first_check_is_never_ignored_never_pinned_and_jud
     doc = _series_doc([("1.0.0", A), ("1.0.1", A), ("1.0.2", B), ("1.0.3", B)])
     tags = [f"v1.0.{i}" for i in range(4)]
     out = rules.outcome(doc, tags)
-    assert out["fired"] == ["repository_takeover"]
+    assert out["fired"] == ["repository_changed"]
     assert out["verdict"] == level and out["verdict"] != "IGNORED" and out["good"] is None
     assert out["flags"][0]["evidence"] == [
         "repository differs between 1.0.1 and 1.0.2, before the first check; "
@@ -747,3 +747,11 @@ def test_the_hint_names_the_watch_slug(world, monkeypatch):
     r = release.dispatch(watch)
     assert ("If the project announced this move (check its old repository or release notes): "
             "pagelog watch accept-repo my-watch attacker1/pkg") in r["package"]["evidence"]
+
+
+@pytest.mark.parametrize("level", ["ALERT", "REVIEW"])
+def test_a_normal_repository_move_stays_full_level_whatever_the_takeover_level(monkeypatch, level):
+    monkeypatch.setattr(rules, "TAKEOVER_LEVEL", level)
+    doc = _series_doc([("1.0.0", A), ("1.0.1", A), ("1.0.2", B)])
+    out = rules.outcome(doc, [f"v1.0.{i}" for i in range(3)])
+    assert out["fired"] == ["repository_changed"] and out["verdict"] == "ALERT" and out["bad"] == "1.0.2"
