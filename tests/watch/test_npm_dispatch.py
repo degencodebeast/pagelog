@@ -64,3 +64,34 @@ def test_budget_exhausted_in_dispatch_stops_the_job(world, monkeypatch):
     monkeypatch.setattr(interfaces, "release_dispatch", broke)
     out = watch.check(None, str(REPLAY))
     assert out == []  # axios comes first and stops the job: demo and zeta never run
+
+
+def _alert_line(slug, stamp):
+    return {"event": "alert", "receipt_id": f"{slug}/{stamp}", "verdict": "ALERT"}
+
+
+def test_g32_dispatch_sends_then_raises_gives_one_alert_and_a_check_failed_line(world, monkeypatch):
+    from pagelog.core import clock, ledger
+
+    def send_then_raise(w, replay=None):
+        interfaces.alert_send({"watch": w.slug})  # the alert goes out through the module
+        ledger.append(_alert_line(w.slug, "20261128T094000Z"))
+        raise RuntimeError("after the send")
+    sends = []
+    monkeypatch.setattr(interfaces, "alert_send", lambda r: sends.append(r) or {})
+    monkeypatch.setattr(interfaces, "release_dispatch", send_then_raise)
+    out = watch.check("axios", str(REPLAY))
+    assert out == [] and len(sends) == 1
+    lines = ledger.read(clock.lagos_day())
+    assert [e for e in lines if e["event"] == "check_failed" and e["watch"] == "axios"]
+
+
+def test_g32_an_earlier_runs_alert_does_not_hide_the_fallback_alert(world, monkeypatch):
+    from pagelog.core import ledger
+
+    ledger.append(_alert_line("axios", "20261127T000000Z"))  # an earlier run
+    def raise_early(w, replay=None):
+        raise RuntimeError("before any send")
+    monkeypatch.setattr(interfaces, "release_dispatch", raise_early)
+    out = watch.check("axios", str(REPLAY))
+    assert [r["verdict"] for r in out] == ["UNKNOWN"] and len(world.alerts) == 1

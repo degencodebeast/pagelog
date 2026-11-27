@@ -119,6 +119,15 @@ def _tell(rcpt: Receipt) -> dict[str, Any] | None:
             "prefix": sent.get("prefix"), "prefix_of": sent.get("prefix_of")}
 
 
+def _sent_since(day: str, mark: int, slug: str) -> bool:
+    """True when an alert or a fix card for `slug` went out after ledger line `mark` (G32).
+    The alert module writes one `alert` or `fix_card` line per send, with `receipt_id`
+    `<watch>/<stamp>`. Only lines after `mark` count: an earlier run's alert hides nothing."""
+    return any(e.get("event") in ("alert", "fix_card")
+               and str(e.get("receipt_id", "")).startswith(slug + "/")
+               for e in ledger.read(day)[mark:])
+
+
 def _scan_once() -> dict[str, Any] | None:
     """One key scan per run (not per watch). Counts and pattern names only. Not built or any
     error: one ledger line and `key_scan: null`; the job goes on."""
@@ -240,6 +249,8 @@ def check(watch_id: str | None = None, replay: str | None = None) -> list[Receip
     out: list[Receipt] = []
     for w in watches:
         _sent.discard(w.slug)
+        day = clock.lagos_day()
+        mark = len(ledger.read(day))
         try:
             if w.kind == "npm":
                 out.append(interfaces.release_dispatch(w, replay))
@@ -249,7 +260,8 @@ def check(watch_id: str | None = None, replay: str | None = None) -> list[Receip
             ledger.append({"event": "check_skipped", "watch": w.slug, "what": str(e)})
             break
         except Exception as e:  # one watch's bug must not stop the others
-            if w.slug in _sent:  # an alert is out: no second one
+            if w.slug in _sent or (w.kind == "npm" and _sent_since(day, mark, w.slug)):
+                # an alert is out: no second one
                 ledger.append({"event": "check_failed", "watch": w.slug, "what": type(e).__name__})
                 continue
             try:
