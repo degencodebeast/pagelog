@@ -135,20 +135,36 @@ def _has_prov(m: dict[str, Any]) -> bool:
     return bool(((m.get("dist") or {}).get("attestations") or {}).get("provenance"))
 
 
-def repository_changed(old: dict[str, Any], new: dict[str, Any]) -> str | None:
-    """Q-13d-D, D1 split by severity: "changed" when both versions name a repository and the
-    two differ (full level); "dropped" when the base names one and the new version none
-    (REVIEW only, see `outcome`); None otherwise. A base with none and a new version with one
-    gives None (Q-13f-1)."""
-    o, n = _repo(old), _repo(new)
-    if not o:
-        return None
+def repository_changed(old: dict[str, Any], new: dict[str, Any],
+                       ref: dict[str, Any] | None = None) -> str | None:
+    """Q-13d-D, D1 split by severity. "dropped": the base `old` names a repository and `new`
+    none (REVIEW only, see `outcome`). "changed": `new` names one that differs from `ref`, the
+    last earlier version that named a repository and has no full-level flag (looking past
+    versions that dropped it). None otherwise; a repository that appears where the reference
+    has none does not fire (Q-13f-1)."""
+    n = _repo(new)
     if not n:
-        return "dropped"
+        return "dropped" if _repo(old) else None
+    r = _repo(ref) if ref else ""
+    if not r:
+        return None
     from pagelog.release import urls
-    if urls.repo_of(old) and urls.repo_of(new):   # GitHub names ignore case
-        o, n = o.lower(), n.lower()
-    return "changed" if n != o else None
+    if urls.repo_of(ref) and urls.repo_of(new):   # GitHub names ignore case
+        r, n = r.lower(), n.lower()
+    return "changed" if n != r else None
+
+
+def _ref(doc: dict[str, Any], version: str, tags: list[str]) -> tuple[str, dict[str, Any]] | None:
+    """The reference for `repository_changed`: the last release below `version` that names a
+    repository and has no full-level flag (the rules run over the releases in order)."""
+    key, ref = semver_key(version), None
+    for c in releases(doc):
+        if semver_key(c) >= key:
+            break
+        if _repo(doc["versions"][c]) and not [f for f in _flags(doc, c, tags, None, None, ref)
+                                              if f["rule"] not in SOFT]:
+            ref = (c, doc["versions"][c])
+    return ref
 
 
 def tag_matches(name: str, version: str, tags: list[str]) -> bool:
@@ -160,6 +176,13 @@ def flags_for(doc: dict[str, Any], version: str, tags: list[str],
               first: dict[str, str] | None = None) -> list[dict[str, Any]]:
     """Flags of `version` against `prev` (default: the release just below it). `first` maps a
     dependency to the flagged release that first added it, for the "still carries" line."""
+    ref = _ref(doc, version, tags) if _repo(doc["versions"][version]) else None
+    return _flags(doc, version, tags, prev, first, ref)
+
+
+def _flags(doc: dict[str, Any], version: str, tags: list[str], prev: str | None,
+           first: dict[str, str] | None,
+           ref: tuple[str, dict[str, Any]] | None) -> list[dict[str, Any]]:
     name = doc.get("name") if isinstance(doc.get("name"), str) else ""
     new = doc["versions"][version]
     prev = prev or previous(doc, version)
@@ -190,9 +213,10 @@ def flags_for(doc: dict[str, Any], version: str, tags: list[str],
     if _has_tp(old) and _has_prov(old) and not _has_tp(new) and not _has_prov(new):
         flag("trusted_publisher_dropped",
              [f"{prev} had a trusted publisher and provenance; {version} has neither"])
-    repo = repository_changed(old, new)
+    repo = repository_changed(old, new, ref[1] if ref else None)
     if repo == "changed":
-        flag("repository_changed", [f"repository {_repo(new)} differs from {_repo(old)} at {prev}"])
+        flag("repository_changed", [f"repository {_repo(new)} differs from {_repo(ref[1])} "
+                                    f"at {ref[0]}"])
     elif repo == "dropped":
         flag("repository_dropped", [f"repository dropped: {prev} named {_repo(old)}, "
                                     f"{version} names none"])

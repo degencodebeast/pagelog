@@ -156,3 +156,57 @@ def test_github_owner_and_repo_ignore_case():
     doc["versions"]["1.0.0"]["repository"] = "git+https://gitlab.com/A/B.git"
     doc["versions"]["1.0.1"]["repository"] = "git+https://gitlab.com/a/b.git"
     assert fired(doc) == ["repository_changed"]
+
+
+# ---------- the reference: the last version that named a repository ----------
+
+A = "github:example-owner/pagelog-test-package"
+B = "github:attacker1/pkg"
+ALLTAGS = [f"v1.0.{i}" for i in range(4)]
+
+
+def _series(*repos):
+    """1.0.0, 1.0.1, ... equal but for `repository` (None = no field)."""
+    doc = rules.load(TESTPKG.read_bytes())
+    base = doc["versions"]["1.0.0"]
+    doc["versions"] = {}
+    for i, r in enumerate(repos):
+        m = {**base, "version": f"1.0.{i}"}
+        m.pop("repository", None)
+        if r:
+            m["repository"] = r
+        doc["versions"][f"1.0.{i}"] = m
+    doc["dist-tags"]["latest"] = f"1.0.{len(repos) - 1}"
+    return doc
+
+
+def _walk(doc, n):
+    """The check run after each release from 1.0.1 on: (verdict, rules) per step."""
+    out, state = [], None
+    for i in range(1, n):
+        part = {**doc, "versions": {k: v for k, v in doc["versions"].items()
+                                    if int(k[-1]) <= i}, "dist-tags": {"latest": f"1.0.{i}"}}
+        o = rules.outcome(part, ALLTAGS, state)
+        out.append((o["verdict"], o["fired"], [f["evidence"] for f in o["flags"]]))
+        state = {"target": f"1.0.{i}", "versions": rules.releases(part), "flagged": o["flagged"]}
+    return out
+
+
+def test_a_none_none_b_reviews_then_nothing_then_changed_against_a():
+    got = _walk(_series(A, None, None, B), 4)
+    assert got[0][:2] == ("REVIEW", ["repository_dropped"])
+    assert got[1][:2] == ("IGNORED", [])
+    assert got[2][:2] == ("ALERT", ["repository_changed"])
+    assert got[2][2] == [["repository attacker1/pkg differs from example-owner/pagelog-test-package at 1.0.0"]]
+
+
+def test_a_none_a_reviews_then_nothing():
+    got = _walk(_series(A, None, A), 3)
+    assert got[0][:2] == ("REVIEW", ["repository_dropped"]) and got[1][:2] == ("IGNORED", [])
+
+
+def test_a_b_b_fires_on_both_b_versions_each_against_a():
+    doc = _series(A, B, B)
+    for v in ("1.0.1", "1.0.2"):
+        f = [f for f in rules.flags_for(doc, v, ALLTAGS) if f["rule"] == "repository_changed"]
+        assert f and f[0]["evidence"][0].endswith("example-owner/pagelog-test-package at 1.0.0")
