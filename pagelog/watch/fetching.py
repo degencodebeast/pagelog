@@ -14,7 +14,10 @@ FINAL = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED-OUT")
 
 # kept for existing callers
 valid_cost = interfaces.valid_cost
-run_cost = interfaces.apify_run_cost
+
+
+def run_cost(run: dict[str, Any]) -> float | None:
+    return interfaces.apify_run_cost(run, MAX_CHARGE_USD)
 
 
 def fetch(watch: WatchConfig) -> dict[str, Any]:
