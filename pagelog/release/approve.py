@@ -88,7 +88,8 @@ def _flagged(watch: str, doc: dict[str, Any]) -> tuple[set[str], set[str], set[s
     return every, other, anyflag
 
 
-def _state_for(watch: str, doc: dict[str, Any], for_accept: bool = False) -> dict[str, Any]:
+def _state_for(watch: str, doc: dict[str, Any], flags: tuple[set[str], set[str], set[str]],
+               for_accept: bool = False) -> dict[str, Any]:
     """The saved state if the rules read it; else a minimal one (not written yet). A flagged
     list in the file is kept, also when the rules cannot read the rest (Q-13g-8). For
     `accept-repo`, a version flagged for a reason other than the repository stays unseen, so
@@ -96,7 +97,7 @@ def _state_for(watch: str, doc: dict[str, Any], for_accept: bool = False) -> dic
     raw = _raw(watch)
     if rules._state(raw):
         return dict(raw)
-    every, other, _ = _flagged(watch, doc)
+    every, other, _ = flags
     state: dict[str, Any] = {
         "target": rules.target(doc), "rules": [],
         "versions": [x for x in rules.releases(doc) if not (for_accept and x in other)],
@@ -120,15 +121,16 @@ def approve(watch: str, version: str) -> dict[str, Any]:
     doc = _doc(watch)
     if version not in rules.releases(doc):
         raise ValueError(f"version {version!r} is not in the registry record; nothing written")
+    flags = _flagged(watch, doc)   # the slow part runs before the lock
     with ledger._locked():   # one lock for the read and the write, as `_mark_seen` (Q-13g-10)
         raw = _raw(watch)
         top = raw.get("target") if rules.semver_key(raw.get("target")) else rules.target(doc)
         if rules.semver_key(version) > rules.semver_key(top):
             raise ValueError(f"version {version!r} is above the last checked version; "
                              f"the highest you can approve is {top}; nothing written")
-        if version in _strings(raw.get("flagged")) or version in _flagged(watch, doc)[2]:
+        if version in _strings(raw.get("flagged")) or version in flags[2]:
             raise ValueError(f"version {version!r} is flagged by Pagelog; nothing written")
-        state = _state_for(watch, doc)
+        state = _state_for(watch, doc, flags)
         if version in state["flagged"]:
             raise ValueError(f"version {version!r} is flagged by Pagelog; nothing written")
         if version in state["judged"]:
@@ -147,8 +149,9 @@ def accept_repo(watch: str, repo: str) -> dict[str, Any]:
     have = rules._key(doc["versions"][v]) if v else ""
     if not want or want != have:
         raise ValueError(f"{repo!r} is not the repository the latest release ({v}) names; nothing written")
+    flags = _flagged(watch, doc)
     with ledger._locked():
-        state = _state_for(watch, doc, for_accept=True)
+        state = _state_for(watch, doc, flags, for_accept=True)
         state["accepted_repository"] = want
         _write(watch, state)
     ledger.append({"event": "watch_accept_repo", "watch": watch, "version": v, "url": repo})

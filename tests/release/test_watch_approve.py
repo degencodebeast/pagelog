@@ -338,3 +338,23 @@ def test_a_check_that_read_before_an_accept_repo_keeps_the_accepted_repository()
     assert _state()["accepted_repository"] == "real/pkg"
     flow._mark_seen("w", "1.0.1", [], ["1.0.0", "1.0.1"], [], ["1.0.1"], "old/one")  # an older value
     assert _state()["accepted_repository"] == "real/pkg"   # the stored value wins
+
+
+def test_the_lock_is_not_held_while_the_rules_run(monkeypatch):
+    """`_flagged` is slow on a long history: approve and accept-repo run it before the lock."""
+    import fcntl
+    _save(_doc(("1.0.0", A), ("1.0.1", A)))
+    held, real = [], approve._flagged
+
+    def spy(watch, doc):
+        with open(home() / "ledger.lock", "w") as fh:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held.append(False)
+            except BlockingIOError:
+                held.append(True)
+        return real(watch, doc)
+    monkeypatch.setattr(approve, "_flagged", spy)
+    approve.approve("w", "1.0.0")
+    approve.accept_repo("w", "real/pkg")
+    assert held == [False, False]
