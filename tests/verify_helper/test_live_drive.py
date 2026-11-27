@@ -123,3 +123,9 @@ def test_long_cron_key_is_masked(monkeypatch):
     key = "k" * 16
     monkeypatch.setenv("PAGELOG_CRON_KEY", key)
     assert V.mask(f"echo {key} done") == "echo <masked> done"
+
+
+def test_mask_hides_a_double_quoted_header_value(monkeypatch):
+    monkeypatch.delenv("PAGELOG_CRON_KEY", raising=False)
+    out = V.mask('curl -H X-Pagelog-Cron: "quoted-secret" url')
+    assert "quoted-secret" not in out and 'X-Pagelog-Cron: "<masked>"' in out

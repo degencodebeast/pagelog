@@ -40,7 +40,7 @@ def mask(text):
     """Hide gateway connection ids and chat ids before any text is saved."""
     text = re.sub(r"(/v1/gateway/[a-z_]+/)[A-Za-z0-9_-]+", r"\1<masked>", text)
     text = re.sub(r'("chat_id"\s*:\s*)("-?\d+"|-?\d+)', r'\1"<masked>"', text)
-    text = re.sub(r"(X-Pagelog-Cron:\s*)[^\s\",]+", r"\1<masked>", text, flags=re.I)
+    text = re.sub(r"(X-Pagelog-Cron:\s*\"?)[^\s\",]+", r"\1<masked>", text, flags=re.I)
     key = os.environ.get("PAGELOG_CRON_KEY")
     if key and len(key) >= 16:  # a short key would also hide common words
         text = text.replace(key, "<masked>")
