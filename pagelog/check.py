@@ -25,6 +25,8 @@ import urllib.error
 import urllib.request
 import uuid
 
+from pagelog.core import interfaces
+
 PAGE = os.environ.get("PAGELOG_URL", "https://fly.io/hacksgiving")
 SLUG = os.environ.get("PAGELOG_SLUG", "hacksgiving")
 ROOT = os.environ.get("PAGELOG_ROOT", "pagelog-evidence")
@@ -177,8 +179,6 @@ RULES_VERSION = "full-loop-17a"
 BUDGET_USD = 0.02
 APIFY_CAP_USD = 0.004          # per run, sent as maxTotalChargeUsd
 SCORER_RESERVE_USD = 0.001     # held back before a scorer call (probe cost 0.0000659)
-# Apify web-fetch list prices, FREE tier.
-APIFY_PRICE = {"actor-start": 0.00005, "apify-actor-start": 0.00005, "fetch": 0.0015}
 SCORER_MODEL = "typesafe/jev-router"
 
 HOME = os.path.expanduser("~/fullloop")
@@ -227,14 +227,8 @@ def decide(score, forced):
 
 
 def apify_cost(run):
-    """USD from charged events x list price; None if an event is not priced."""
-    events = run.get("chargedEventCounts") or {}
-    total = 0.0
-    for name, count in events.items():
-        if name not in APIFY_PRICE:
-            return None
-        total += APIFY_PRICE[name] * count
-    return round(total, 8)
+    """USD from charged events x list price; None if an event is not priced or a count is bad."""
+    return interfaces.apify_run_cost(run)
 
 
 def validate(run, items):
