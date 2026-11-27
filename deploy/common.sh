@@ -15,6 +15,7 @@ NAME_RE='^[a-z0-9][a-z0-9-]*$'
 MODE=""          # dry-run | live
 SPRITE=""
 CHAT_ID_FILE=""
+ONLINE=""        # redeploy --online: networked uv sync, only with no DNS policy on
 STEP=0
 SP=()            # sprite CLI target flags
 WORK=""
@@ -47,6 +48,9 @@ parse_args() {  # $1 = "deploy" or "redeploy", then the script's arguments
       --chat-id-file)
         [ "$kind" = deploy ] || die "--chat-id-file is for deploy.sh only"
         CHAT_ID_FILE="${2:?--chat-id-file needs a path}"; shift 2 ;;
+      --online)
+        [ "$kind" = redeploy ] || die "--online is for redeploy.sh only"
+        ONLINE=1; shift ;;
       -h|--help) usage; exit 0 ;;
       *) usage >&2; die "unknown argument: $1" ;;
     esac
@@ -128,7 +132,9 @@ sync_code() {
   "${cmd[@]}"
 }
 
-uv_sync() {
-  step "uv sync on the Sprite (locked; uv.lock is never changed)"
-  remote "$(in_code 'uv --version; uv sync --locked')"
+uv_sync() {  # uv_sync [--offline]: runtime packages only; uv.lock is never changed (Q-11-7)
+  # --frozen installs from uv.lock as is; --no-dev leaves out pytest and hypothesis.
+  # Later Sprite steps use `uv run --no-sync`, because a plain `uv run` would install the dev group.
+  step "uv sync on the Sprite (frozen, no dev group${1:+, offline: no download})"
+  remote "$(in_code "uv --version; uv sync --frozen --no-dev${1:+ $1}")"
 }

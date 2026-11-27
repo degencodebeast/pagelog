@@ -66,13 +66,13 @@ api GET "$WORK/get.json"
 if [ "$MODE" = live ]; then rules_equal "$WORK/get.json" || die "GET rules differ from dns-policy.json (unknown result)"; fi
 
 step "read the policy inside the Sprite (/.sprite/policy/network.json, read-only)"
-remote_expect "network.json: PASS" "$(in_code 'uv run --locked python deploy/remote_checks.py network-json')"
+remote_expect "network.json: PASS" "$(in_code 'uv run --no-sync python deploy/remote_checks.py network-json')"
 
 step "a host outside the list gives layer dns (prints the resolver code; Q-05a-6)"
-remote_expect "dns: PASS" "$(in_code 'uv run --locked python deploy/remote_checks.py dns')"
+remote_expect "dns: PASS" "$(in_code 'uv run --no-sync python deploy/remote_checks.py dns')"
 
 step "the gateway still works: GET /v1/gateway/list (prints providers and counts only)"
-remote_expect "gateway/list: PASS" "$(in_code 'uv run --locked python deploy/remote_checks.py gateway')"
+remote_expect "gateway/list: PASS" "$(in_code 'uv run --no-sync python deploy/remote_checks.py gateway')"
 
 echo
 echo "set-dns-policy: done ($MODE). Steps: $STEP."

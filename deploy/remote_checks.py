@@ -1,5 +1,5 @@
 """Free checks that deploy.sh and set-dns-policy.sh run on the Sprite with
-`uv run python deploy/remote_checks.py <check>`.
+`uv run --no-sync python deploy/remote_checks.py <check>`.
 
 Prints providers, counts, slugs and yes/no only: never a connection id, URL or the chat id.
 Exit 0 pass, 1 fail, 3 "not built yet".

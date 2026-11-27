@@ -4,15 +4,15 @@ Three scripts for the controller. They need the `sprite` CLI on the laptop; the 
 
 | Script | When | What it does |
 |---|---|---|
-| `deploy.sh` | once, with the builder's yes | Node and npm check, code sync, `uv sync`, connector check, `secrets.toml`, `config.toml`, sleep and wake check, `pagelog watch list` |
-| `redeploy.sh` | after each merge that touches runtime code, with the builder's yes | `uv.lock` check, code sync and `uv sync` only |
+| `deploy.sh` | once, before the DNS policy, with the builder's yes | Node and npm check, code sync, networked `uv sync --frozen --no-dev`, connector check, `secrets.toml`, `config.toml`, sleep and wake check, `pagelog watch list` |
+| `redeploy.sh` | after each merge that touches runtime code, with the builder's yes | lock check, code sync and `uv sync --frozen --no-dev --offline` only |
 | `set-dns-policy.sh` | once, after a redeploy, with the builder's yes | sets `dns-policy.json` as the Sprite's DNS allowlist, reads it back, proves a denied host gives layer `dns` and the gateway still works |
 
 ## Usage
 
 ```
 deploy/deploy.sh   (--dry-run | --live) --sprite <name> --chat-id-file <path>
-deploy/redeploy.sh (--dry-run | --live) --sprite <name>
+deploy/redeploy.sh (--dry-run | --live) --sprite <name> [--online]
 deploy/set-dns-policy.sh (--dry-run | --live) --sprite <name>
 ```
 
@@ -71,4 +71,26 @@ All inputs come from arguments or the environment. Nothing private is in these f
 
 The Sprite checks run the synced code, so redeploy this commit first. To clear the policy, POST `{"rules": []}` (no enforcement); that needs the builder's yes too.
 
-With the policy on, PyPI is denied, so `uv sync` cannot download a new package. `redeploy.sh` compares the Sprite's `uv.lock` with the one in `HEAD` first. When they differ and a policy is on, it stops before the code sync with "lock check: STOP". Then the builder decides how to install the new lock; the list is not widened by a script.
+### How the venv is installed
+
+- `deploy.sh` runs before the policy. It runs a networked `uv sync --frozen --no-dev`: the exact versions in `uv.lock`, without the dev group (`pytest`, `hypothesis`).
+- `redeploy.sh` runs `uv sync --frozen --no-dev --offline` against the persistent venv on the Sprite. It never downloads, so it works with the policy on, as long as no runtime package changed.
+- Every later Sprite step uses `uv run --no-sync`. A plain `uv run` (also `--locked`) installs the dev group first, which needs PyPI.
+
+### Lock check before each redeploy
+
+With the policy on, PyPI is denied. So `redeploy.sh` first reads the Sprite's last deployed `uv.lock` and `/.sprite/policy/network.json`, and compares the runtime packages (the project's dependencies and all they pull in, never the dev group) with `uv.lock` in `HEAD` (`lock_runtime.py`). Nothing is synced before this check.
+
+| Runtime packages | DNS policy | Result |
+|---|---|---|
+| unchanged (a dev-only change counts as unchanged) | on or off | sync and offline `uv sync` |
+| changed | on | STOP: "a short policy lift needs the builder's yes; this script never lifts it" |
+| changed | off | STOP: run `redeploy.sh --online` with the builder's yes |
+
+A runtime change with the policy on needs these steps, each with the builder's yes and a line in the actions log:
+
+1. Lift the policy: POST `{"rules": []}` to the same path (no enforcement).
+2. `deploy/redeploy.sh --live --sprite hack-pagelog --online`. It refuses to run while a policy is on.
+3. `deploy/set-dns-policy.sh --live --sprite hack-pagelog` sets the list again and proves it.
+
+No script lifts the policy or widens the list.
