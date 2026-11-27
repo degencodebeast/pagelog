@@ -8,7 +8,7 @@ import httpx
 import pytest
 from starlette.testclient import TestClient
 
-from pagelog.core import config, gateway, interfaces, receipt, secrets, store
+from pagelog.core import cards, config, gateway, interfaces, receipt, secrets, store
 from pagelog.service import app as service_app
 from pagelog.service import jobs
 
@@ -31,6 +31,25 @@ def _jobs_inline(monkeypatch):
     uvicorn test runs them in threads."""
     monkeypatch.setattr(jobs, "IN_THREAD", False)
     monkeypatch.setattr(jobs, "_STOPPING", jobs.threading.Event())
+
+
+def pr_attempted(card_id):
+    """The rule of `release_pr_attempted` (core ticket 05l, not merged): an approve receipt
+    whose first tool call is the `pr_attempt` entry for this card. Read from the real cache."""
+    watch = store.slug(cards.get(card_id).plan["package"])
+    d = store.cache_dir(watch)
+    for f in sorted(d.glob("*.json")) if d.is_dir() else []:
+        r = json.loads(f.read_text())
+        first = (r.get("tool_calls") or [{}])[0]
+        if r.get("kind") == "approve" and first == {"tool": "pr_attempt", "card_id": card_id}:
+            return True
+    return False
+
+
+@pytest.fixture(autouse=True)
+def _attempted(monkeypatch):
+    """Q-13b-11: removed when ticket 05l adds `interfaces.release_pr_attempted`."""
+    monkeypatch.setattr(interfaces, "release_pr_attempted", pr_attempted, raising=False)
 
 
 @pytest.fixture

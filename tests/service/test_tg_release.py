@@ -198,17 +198,33 @@ def test_job_failed_on_the_real_core(client, card, gh, job):
     assert line["why"] == "approve job failed (exit timeout)"
 
 
-def test_m1_a_stop_after_a_clean_exit_reopens_the_card_today(client, card, ran, monkeypatch):
-    """Review M1 (open, the controller decides): the real `jobs._wait` maps any exit during a
-    service stop to "stopped", even exit 0, so the card reopens. Update the two lines marked
-    "M1" after the decision."""
-    def spawn(args):
+def test_m1_no_reopen_after_a_pr_attempt(client, card, gh, job, monkeypatch):
+    """Q-13b-9. (c) An exit 0 with an UNKNOWN receipt during a service stop stays exit 0 in the
+    real `jobs._wait`, so the card stays approved. (a) A card with a PR attempt never reopens:
+    a later job that exits 1 on open_pr's at-most-once guard leaves it approved."""
+    gh.fail_at = "/pulls"
+
+    def spawn(args):  # the child's work, then a real child that exits 0 while the service stops
+        assert cli.main(args) == 0
         p = jobs.subprocess.Popen([jobs.sys.executable, "-c", "pass"], start_new_session=True)
-        jobs._STOPPING.set()  # the stop comes after the start check, while the child runs
+        jobs._STOPPING.set()  # after the start check, while the child runs
         return p
     monkeypatch.setattr(jobs, "SPAWN", spawn)
-    monkeypatch.setattr(jobs, "WAIT", jobs._wait)  # the real one, not the `ran` fake
+    monkeypatch.setattr(jobs, "WAIT", jobs._wait)  # the real one, not the `job` fake
     tap(client, card.id)
-    assert events("approve_job")[-1]["exit"] == "stopped"
-    assert cards.get(card.id).state == "pending"  # M1
-    assert events("card_reopened")[-1]["why"] == "approve job failed (exit stopped)"  # M1
+    [a] = approve_receipts()
+    assert a["verdict"] == "UNKNOWN" and interfaces.release_pr_attempted(card.id)
+    assert events("approve_job")[-1] == {**events("approve_job")[-1], "status": "done", "exit": 0}
+    assert cards.get(card.id).state == "approved" and events("card_reopened") == []
+
+    # The loop before Q-13b-9: the card was reopened anyway, and the next tap's job hits the guard.
+    jobs._STOPPING.clear()
+    monkeypatch.setattr(jobs, "SPAWN", lambda args: args)
+    monkeypatch.setattr(jobs, "WAIT", cli.main)
+    cards.reopen(card.id, "job failed")
+    tap(client, card.id)
+    assert events("approve_job")[-1]["exit"] == 1  # "already had a PR try; no second try"
+    assert cards.get(card.id).state == "approved" and events("card_reopened") == []
+    [line] = events("card_not_reopened")
+    assert (line["card_id"], line["why"]) == (card.id, "a PR was already attempted")
+    assert gh.pulls == []

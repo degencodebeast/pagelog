@@ -73,7 +73,13 @@ def _answer(query_id: str, text: str | None = None) -> JSONResponse:
 
 
 def _reopen(card_id: str, reason: str, why: str) -> bool:
-    """Put an approved card back to `pending`, with one ledger line either way."""
+    """Put an approved card back to `pending`, with one ledger line either way. Never after a
+    PR attempt for the card (Q-13b-9 (a)): `release.open_pr` refuses a second try, so a reopen
+    would only loop."""
+    if I.release_pr_attempted(card_id):
+        I.ledger_append({"event": "card_not_reopened", "card_id": card_id,
+                         "why": "a PR was already attempted"})
+        return False
     try:
         I.cards_reopen(card_id, reason)
     except (ValueError, KeyError) as refused:  # for example an approved card past 24 hours
