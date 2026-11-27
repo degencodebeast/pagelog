@@ -23,7 +23,8 @@ A flagged release gets a fix card in Telegram. When you approve the card, Pagelo
 
 These counts come only from receipts that exist. They are not a rate.
 
-- axios 1.14.1: flagged, on a replay of the saved npm record. Rules fired: new dependency (`plain-crypto-js`), no matching tag, trusted publisher dropped. "Trusted publisher dropped" fired on this replay only. No live check has fired it. Receipt: [TAKE: receipt link]
+- axios 1.14.1: flagged, on a replay of a labelled record. Rules fired: new dependency (`plain-crypto-js`), no matching tag, trusted publisher dropped. "Trusted publisher dropped" fired on this replay only. No live check has fired it. Receipt: [TAKE: receipt link]
+  - The record is the fixture `tests/fixtures/13a/axios_replay.json`, SHA-256 `2c8571ad61ab783f38d014c292080012c173548bb2742435be95c069a5558458`. Its versions 1.13.5, 1.13.6 and 1.14.0 are real registry entries, with emails removed. The 1.14.1 entry is staged from the incident sources, because 1.14.1 is gone from the registry. It carries no registry metadata, so "trusted publisher dropped" reads that absence. `tests/fixtures/13a/README.md` lists the sources.
 - `pagelog-test-package-harmless` 1.0.1: flagged, live. Receipt: [TAKE: receipt link]
 - `pagelog-test-package-harmless` 1.0.4: not flagged, live. Receipt: [TAKE: receipt link]
 
@@ -33,9 +34,17 @@ These counts come only from receipts that exist. They are not a rate.
 
 - Pagelog runs on a Fly.io Sprite. Every connector call (Apify for page fetches, Telegram, GitHub, the model, Box for saved copies) goes through the Fly gateway at `https://api.sprites.dev/v1/gateway`. The gateway holds the connector logins. Pagelog sends no API key.
 - The Sprite's DNS policy file allows three hosts: `api.sprites.dev`, `api.osv.dev` and `registry.npmjs.org`. It denies every other domain. [TAKE: host row, only after the bypass test passes]
-- A cron job outside the Sprite calls `/cron`; examples/cron-workflow.yml runs it every 3 hours. A job runs at most once every 5 minutes.
+- A cron job outside the Sprite (examples/cron-workflow.yml) calls `/cron` every 3 hours; that request wakes the Sprite and starts the check. A job runs at most once every 5 minutes.
 - Two spend caps stop paid calls. The code defaults are USD 0.10 a day (`day_cap_usd`) and USD 3.00 a month (`month_cap_usd`). This deployment sets [TAKE: deployed caps from the live config, USD 0.20 a day and USD 4.50 a month]. When the day cap is spent, checks pause until the next day.
 - The release agent has six read tools and no write, merge or Box tool. Its tool call limit is six.
+
+## Why Apify
+
+- Page watches fetch each page through the Apify connector (actor `apify~web-fetch`). A watch can set a render wait (`render_wait_ms`) for a page that fills in its prices with JavaScript.
+- The npm record of a watched package is read through Apify too, as the raw registry body. So are a version's manifest and its release page, for the release agent.
+- These Apify reads go through the gateway, so they also pass its allow list.
+- Two hosts are reached directly: `api.osv.dev` for OSV queries, and `registry.npmjs.org` for the npm command that rewrites the lockfile for a pin PR.
+- Example: [TAKE: Azure JS-rendered page result, where a plain fetch would miss the price]
 
 ## Why a Sprite
 
@@ -142,6 +151,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 | A declined card opens no pin PR. | test: tests/release/test_open_pr.py::test_a_card_that_is_not_approved_opens_nothing[declined] |
 | A card that is done opens no second pin PR. | test: tests/release/test_open_pr.py::test_a_card_that_is_not_approved_opens_nothing[done] |
 | The release agent has six read tools and no write, merge or Box tool. | test: tests/release/test_agent.py::test_six_read_tools_and_no_merge_box_or_write_tool |
+| The 1.0.1 take receipt lists the agent's tool calls and cost. | [TAKE: agent receipt with tool calls and cost] |
 | The release agent's tool call limit is six. | test: tests/release/test_agent.py::test_tool_call_limit_is_six |
 | The PR base branch is `main`, and Pagelog has no merge call. | file: pagelog/release/pr.py |
 | CI runs at Block's elasticgraph ran axios 1.14.1, found by network monitoring. | url: https://github.com/block/elasticgraph/issues/1103 |
@@ -166,7 +176,9 @@ The key and login scan reports counts and pattern names only, never a matched va
 | A removed version gives a review, or an alert when Pagelog had flagged it. | test: tests/design/test_claim_rules.py::test_claim_names_every_level_version_removed_can_return |
 | The DNS policy file allows three hosts and denies every other domain. | test: tests/deploy/test_dns_policy.py::test_policy_allows_three_hosts_and_denies_the_rest |
 | The Sprite can reach only those three hosts. | [TAKE: bypass test result] |
-| A cron job outside the Sprite calls `/cron`; examples/cron-workflow.yml runs it every 3 hours. | file: examples/cron-workflow.yml |
+| A cron job outside the Sprite (examples/cron-workflow.yml) calls `/cron` every 3 hours. | file: examples/cron-workflow.yml |
+| A `/cron` call starts the check job. | test: tests/service/test_service_cron.py::test_check_job_runs_under_a_task_hold |
+| The `/cron` request wakes the Sprite. | [TAKE: Sprites docs link for wake on request] |
 | A job runs at most once every 5 minutes. | test: tests/service/test_service_cron.py::test_one_call_per_job_per_5_minutes |
 | The code default caps are USD 0.10 a day and USD 3.00 a month. | file: pagelog/core/interfaces.py |
 | This deployment caps spend at USD 0.20 a day and USD 4.50 a month. | [TAKE: live config line] |
@@ -202,6 +214,15 @@ The key and login scan reports counts and pattern names only, never a matched va
 | The key scan on each check found no key pattern, and files with login-file names exist in the Sprite's base image. | [TAKE: receipt] |
 | A repository move is read back at most 20 stable releases. | file: pagelog/release/rules.py |
 | A page run that is still empty after 4 dataset reads gives UNKNOWN. | test: tests/watch/test_slow_render.py::test_empty_after_4_reads_is_unknown_with_ids |
+| The axios replay record is `tests/fixtures/13a/axios_replay.json`, SHA-256 `2c8571ad61ab783f38d014c292080012c173548bb2742435be95c069a5558458`. | file: tests/fixtures/13a/axios_replay.json |
+| Versions 1.13.5, 1.13.6 and 1.14.0 in the replay record are real registry entries; 1.14.1 is staged from the incident sources, with no registry metadata. | file: tests/fixtures/13a/README.md |
+| Page watches fetch through the Apify actor `apify~web-fetch`, with an optional render wait. | file: pagelog/watch/fetching.py |
+| The npm record is read through Apify as the raw registry body. | file: pagelog/release/flow.py |
+| The release agent reads a version's manifest and its release page through Apify. | file: pagelog/release/agent.py |
+| Apify reads go through the gateway connector. | file: pagelog/release/sources.py |
+| OSV queries go directly to `api.osv.dev`. | file: pagelog/release/sources.py |
+| The npm command for a pin PR uses `registry.npmjs.org` directly. | file: pagelog/release/pin.py |
+| A JavaScript-rendered page (Azure Functions pricing) where a plain fetch would miss the price. | [TAKE: Azure JS-rendered page result] |
 | npm hooks were sunset in July 2024. | url: https://github.blog/changelog/2024-07-16-sunset-notice-npm-hooks-api-endpoints/ |
 
 ## Credits
