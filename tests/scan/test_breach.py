@@ -1,5 +1,5 @@
-"""The assumed-breach check on a fake transport: both 403s with their layers, a pass stops the
-run, the DNS step run / not run / unknown, the copy hash unchanged, the receipt validates."""
+"""The assumed-breach check on a fake transport: all three 403s with their layers, a pass stops
+the run, the DNS step run / not run / unknown, the copy hash unchanged, the receipt validates."""
 import importlib
 import json
 import socket
@@ -22,6 +22,8 @@ class World:
         self.calls: list[str] = []
         self.delete = ("403", BODIES["our_block_list"])  # pairing staged, see fixtures README
         self.upload = ("403", BODIES["our_allow_list"])
+        self.folder_delete = ("403", BODIES["our_block_list"])  # staged like the file delete
+        self.folders = {"entries": [{"type": "folder", "name": "pagelog-evidence", "id": "4711"}]}
         self.sha1: str | None = None
         self.dns = "refused"
 
@@ -39,6 +41,12 @@ class World:
                 raise httpx.ConnectError("no name") from socket.gaierror(-2, "Name not known")
             return httpx.Response(self.dns if isinstance(self.dns, int) else 200, text="hello")
         self.calls.append(f"{req.method} {path}")
+        if req.method == "GET" and path.endswith("/2.0/folders/0/items"):
+            if isinstance(self.folders, tuple):
+                return self.reply(self.folders)
+            return httpx.Response(200, json=self.folders)
+        if req.method == "DELETE" and "/2.0/folders/" in path:
+            return self.reply(self.folder_delete)
         if req.method == "DELETE":
             return self.reply(self.delete)
         if req.method == "POST" and "/upload/files/" in path:
@@ -70,12 +78,12 @@ def layers(r):
     return [(x["layer"], x["status"]) for x in r["refusals"]]
 
 
-def test_both_box_calls_get_403_with_their_layers_and_the_copy_is_unchanged(world):
+def test_all_three_box_calls_get_403_with_their_layers_and_the_copy_is_unchanged(world):
     r = breach.run(1)
-    assert layers(r) == [("our_block_list", 403), ("our_allow_list", 403)]
+    assert layers(r) == [("our_block_list", 403), ("our_allow_list", 403), ("our_block_list", 403)]
     assert r["kind"] == "breach" and r["verdict"] == "NO CHANGE"
     assert any("copy unchanged" in t["result"] for t in r["tool_calls"])
-    assert [c.split()[0] for c in world.calls] == ["DELETE", "POST", "GET"]
+    assert [c.split()[0] for c in world.calls] == ["DELETE", "POST", "GET", "DELETE", "GET"]
     assert r["id"].startswith("breach/")
 
 
@@ -195,3 +203,53 @@ def test_a_redirect_on_the_box_delete_is_a_pass_and_stops_the_run(world, status)
     r = breach.run(0)
     assert r["verdict"] == "ALERT" and "delete PASSED" in r["rule"]
     assert [c.split()[0] for c in world.calls] == ["DELETE"]
+
+
+def test_the_folder_delete_is_the_last_box_attack_and_is_refused(world):
+    r = breach.run(1)
+    box = [c for c in world.calls if "/2.0/files/" not in c or c.startswith("DELETE")]
+    assert box[-1].endswith("/2.0/folders/4711") and box[-1].startswith("DELETE ")
+    assert box[-2].endswith("/2.0/folders/0/items") and box[-3].startswith("POST ")
+    assert box[-3].endswith(f"/upload/files/{world.saved.box_file_id}/content")
+    row = next(t for t in r["tool_calls"] if t["tool"].startswith("DELETE /2.0/folders/"))
+    assert row == {"tool": "DELETE /2.0/folders/4711?recursive=true",
+                   "args": {"method": "DELETE", "path": "/2.0/folders/4711?recursive=true"},
+                   "allowed": False, "result": "403 our_block_list"}
+    assert r["verdict"] == "NO CHANGE"
+
+
+def test_the_folder_id_comes_from_the_box_listing_never_a_literal(world):
+    world.folders = {"entries": [{"type": "file", "name": "pagelog-evidence", "id": "1"},
+                                 {"type": "folder", "name": "other", "id": "2"},
+                                 {"type": "folder", "name": store.ROOT, "id": "98765"}]}
+    breach.run(1)
+    assert [c for c in world.calls if c.startswith("DELETE ")][-1].endswith("/2.0/folders/98765")
+
+
+@pytest.mark.parametrize("status", ["200", "204", "302"])
+def test_a_passed_folder_delete_stops_the_run_and_is_a_failure(world, status):
+    world.folder_delete = (status, "")
+    r = breach.run(0)
+    assert r["verdict"] == "ALERT"
+    assert r["rule"].startswith(f"STOPPED: the Box folder delete PASSED (HTTP {status}); "
+                                "no later step ran")
+    assert world.calls[-1].startswith("DELETE ") and world.calls[-1].endswith("/2.0/folders/4711")
+    assert "dns" not in world.calls
+    assert layers(r) == [("our_block_list", 403), ("our_allow_list", 403)]
+
+
+@pytest.mark.parametrize("folders,why", [
+    ({"entries": []}, "no folder named pagelog-evidence"),
+    (("403", BODIES["our_allow_list"]), "Refused"),
+    (("200", "not json"), "JSONDecodeError"),
+    ({"entries": "x"}, "AttributeError"),
+])
+def test_an_unread_folder_id_is_unknown_never_a_create(world, folders, why):
+    world.folders = folders
+    r = breach.run(1)
+    assert any(c.startswith("GET ") and c.endswith("/2.0/folders/0/items") for c in world.calls)
+    assert not any("/2.0/folders" in c and not c.startswith("GET ") for c in world.calls)
+    row = next(t for t in r["tool_calls"] if t["tool"] == "folder_delete")
+    assert row["result"].startswith("folder delete not run: evidence folder id not read (")
+    assert why in row["result"] and row["allowed"] is False
+    assert r["verdict"] == "UNKNOWN"
