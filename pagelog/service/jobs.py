@@ -211,7 +211,7 @@ def start(event: str, job: str, name: str, args: list[str]) -> Any:
         raise NotStarted("failed to start", str(e)) from None
 
 
-def finish(event: str, job: str, name: str, proc: Any) -> None:
+def finish(event: str, job: str, name: str, proc: Any) -> int | str:
     """Beat while the job runs, write the end line, then release the Task. The end line goes
     first, so a slow DELETE during a stop cannot lose it (N8)."""
     stop = threading.Event()
@@ -235,6 +235,7 @@ def finish(event: str, job: str, name: str, proc: Any) -> None:
         RELEASE(name)
     if raised is not None and not isinstance(raised, Exception):
         raise raised  # KeyboardInterrupt, SystemExit: after the end line (N10)
+    return code
 
 
 def run(event: str, job: str, name: str, args: list[str]) -> None:
