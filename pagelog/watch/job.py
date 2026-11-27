@@ -216,7 +216,7 @@ def _check_one(w: WatchConfig, replay: str | None) -> Receipt:
         score_field = {"value": sc["score"], "reason": sc["reason"] or sc["error"],
                        "requested_model": sc["requested_model"], "routed_model": sc["model"],
                        "provider": sc["provider"], "tokens": sc["usage"], "cost": sc["cost_usd"]}
-        if not sc.get("cost_reported", True):
+        if sc.get("cost_usd") is not None and not sc.get("cost_reported", True):
             score_field["cost_note"] = "cost not reported"
     r = receipt.new(
         "page", w.slug, verdict=v["verdict"], rule=v["rule"], score=score_field, diff=diff,

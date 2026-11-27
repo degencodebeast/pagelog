@@ -20,7 +20,11 @@ def valid_cost(x: Any) -> float | None:
     and a bool (True is not a cost) count as not reported."""
     if isinstance(x, bool) or not isinstance(x, (int, float)):
         return None
-    return float(x) if math.isfinite(x) and x >= 0 else None
+    try:
+        f = float(x)  # a huge int raises OverflowError
+    except (OverflowError, TypeError, ValueError):
+        return None
+    return f + 0.0 if math.isfinite(f) and f >= 0 else None  # + 0.0 turns -0.0 into 0.0
 
 
 def run_cost(run: dict[str, Any]) -> float | None:

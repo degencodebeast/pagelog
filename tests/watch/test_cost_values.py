@@ -80,3 +80,54 @@ def test_cost_values_apify_bad_run_cost_keeps_the_hold(world):
     world.page(BASE)
     r = world.run_check()[0]
     assert r["verdict"] == "FIRST COPY" and r["cost"]["total"] == 0.002
+
+
+def test_cost_values_huge_int_is_not_a_cost():
+    assert fetching.valid_cost(10 ** 400) is None
+
+
+def test_cost_values_negative_zero_is_stored_as_zero():
+    v = fetching.valid_cost(-0.0)
+    assert v == 0.0 and math.copysign(1, v) == 1.0
+
+
+def test_cost_values_huge_scorer_cost_keeps_the_verdict_and_the_hold(world, monkeypatch):
+    from pagelog.watch import scoring
+    monkeypatch.setattr(scoring, "score", REAL_SCORE)
+    _reply(monkeypatch, "1" + "0" * 400, world)
+    world.page(BASE)
+    world.run_check()
+    world.page(BASE.replace("Five judges", "Six judges"))
+    r = world.run_check()[0]
+    assert r["verdict"] == "REVIEW" and "check failed" not in r["rule"]
+    assert r["score"]["cost"] == 0.001 and round(r["cost"]["total"], 8) == 0.00105
+    settles = [e["actual_usd"] for e in world.ledger() if e["event"] == "settle"]
+    assert settles[-1] == 0.001
+
+
+def test_cost_values_huge_apify_count_keeps_the_hold_and_the_receipt_matches(world):
+    world.run = {"data": {"id": "R", "defaultDatasetId": "D", "status": "SUCCEEDED",
+                          "chargedEventCounts": {"apify-actor-start": 10 ** 400}}}
+    world.page(BASE)
+    r = world.run_check()[0]
+    assert r["verdict"] == "FIRST COPY" and r["cost"]["total"] == 0.002
+    assert next(e for e in world.ledger() if e["event"] == "settle")["actual_usd"] == 0.002
+
+
+def test_cost_values_no_note_when_no_scorer_call_ran(world, monkeypatch):
+    from pagelog.watch import scoring
+    monkeypatch.setattr(scoring, "score", REAL_SCORE)
+    world.page(BASE)
+    world.run_check()
+    from pagelog.core import ledger
+    from pagelog.core.interfaces import BudgetExhausted
+    real = ledger.reserve
+
+    def reserve(amount, what):                    # only the scorer hold is refused
+        if what == "scorer call":
+            raise BudgetExhausted("2026-11-28")
+        return real(amount, what)
+    monkeypatch.setattr(ledger, "reserve", reserve)
+    world.page(BASE.replace("Five judges", "Six judges"))
+    r = world.run_check()[0]
+    assert r["score"]["value"] is None and "cost_note" not in r["score"]
