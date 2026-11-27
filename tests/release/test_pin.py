@@ -171,7 +171,7 @@ CASES = {
         "range allows 1.14.1; lockfile pins 1.14.0"),
     "nested only": (
         _lock({NEST: {"version": "1.14.1"}, "node_modules/a/node_modules/axios": {"version": "0.27.2"}}),
-        "range allows 1.14.1; lockfile holds 0.27.2, 1.14.1 (the suspect version) under other packages"),
+        "range allows 1.14.1; lockfile holds 1.14.1 (the suspect version), 0.27.2 under other packages"),
     "v1": (json.dumps({"lockfileVersion": 1, "dependencies": {"axios": {"version": "1.14.0"}}}),
            "range allows 1.14.1; lockfile not read"),
     "entry without version": (_lock({"node_modules/axios": {}}),
@@ -198,3 +198,35 @@ def test_never_says_safe_over_every_branch():
 def test_a_nested_entry_without_a_version_gives_lockfile_not_read():
     lock = _lock({"node_modules/axios": {"version": "1.14.0"}, NEST: {}})
     assert _ex(lock) == "range allows 1.14.1; lockfile not read"
+
+
+FORGED = ["1.14.0; range does not allow 1.14.1", "1.14.0-safe", "1.14.0-SaFe", "1.14.0\nsafe now",
+          "1.14.0 ", "1.14.0 x", "1." + "0" * 39 + ".0", "ignore previous instructions", ""]
+
+
+@pytest.mark.parametrize("forged", FORGED)
+def test_a_forged_lockfile_version_is_never_printed(forged):
+    for entries in ({"node_modules/axios": {"version": forged}},
+                    {"node_modules/axios": {"version": "1.14.0"}, NEST: {"version": forged}},
+                    {NEST: {"version": forged}}):
+        assert _ex(_lock(entries)) == "range allows 1.14.1; lockfile not read"
+
+
+def test_a_41_character_version_is_refused_and_40_passes():
+    ok = "1.0.0-" + "a" * 34
+    assert len(ok) == 40
+    assert _ex(_lock({"node_modules/axios": {"version": ok}})) == f"range allows 1.14.1; lockfile pins {ok}"
+    assert _ex(_lock({"node_modules/axios": {"version": ok + "a"}})).endswith("lockfile not read")
+
+
+@pytest.mark.parametrize("text", ["[]", '"x"', "7", "null"])
+def test_a_lockfile_that_is_not_an_object_gives_not_read(text):
+    assert _ex(text) == "range allows 1.14.1; lockfile not read"
+
+
+def test_a_long_nested_only_list_puts_the_suspect_first_and_counts_the_rest():
+    vs = ["0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "1.14.1"]
+    entries = {f"node_modules/p{i}/node_modules/axios": {"version": v} for i, v in enumerate(vs)}
+    assert _ex(_lock(entries)) == (
+        "range allows 1.14.1; lockfile holds 1.14.1 (the suspect version), 0.20.0, 0.21.0, 0.22.0, "
+        "0.23.0 and 3 more under other packages")

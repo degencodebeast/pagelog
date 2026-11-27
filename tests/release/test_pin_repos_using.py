@@ -22,3 +22,19 @@ def test_repos_using_gives_the_model_the_true_exposure_text(world):
     assert want in str(result) and "safe" not in str(result).lower()
     sent = json.dumps(world.model_requests[-1]["body"])
     assert want in sent
+
+
+import pytest
+from test_pin import FORGED
+
+
+@pytest.mark.parametrize("forged", FORGED)
+def test_repos_using_never_hands_the_model_a_forged_version(world, forged):
+    lock = {"lockfileVersion": 3, "packages": {"node_modules/axios": {"version": forged}}}
+    world.demo = {"package.json": json.dumps({"dependencies": {"axios": "^1.13.5"}}),
+                  "package-lock.json": json.dumps(lock)}
+    world.script = [tool_use("repos_using", {"package": "axios"}, 1), text("done", 2)]
+    out = agent.investigate(FLAGS, CTX)
+    assert "range allows 1.14.1; lockfile not read" in str(out["tool_calls"][0]["result"])
+    sent = json.dumps(world.model_requests[-1]["body"])
+    assert len(forged) < 12 or json.dumps(forged)[1:-1] not in sent

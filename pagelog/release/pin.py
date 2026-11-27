@@ -90,8 +90,21 @@ def _section(pkg: dict[str, Any], package: str) -> str | None:
     return None
 
 
-def _lockfile_part(lock: dict[str, Any], package: str, bad: str) -> tuple[str | None, str]:
+_LOCK_VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
+
+
+def _lock_version(v: Any) -> str | None:
+    """A lockfile version is printed only when it is plain semver, short, and free of "safe"."""
+    if (isinstance(v, str) and len(v) <= 40 and _LOCK_VERSION.fullmatch(v)
+            and rules.semver_key(v) is not None and "safe" not in v.lower()):
+        return v
+    return None
+
+
+def _lockfile_part(lock: Any, package: str, bad: str) -> tuple[str | None, str]:
     """The top-level locked version and the lockfile words (v2 and v3 `packages` map)."""
+    if not isinstance(lock, dict):
+        return None, "lockfile not read"
     pkgs = lock.get("packages")
     if not isinstance(pkgs, dict):
         return None, "lockfile not read" if lock else "no lockfile entry"
@@ -100,8 +113,8 @@ def _lockfile_part(lock: dict[str, Any], package: str, bad: str) -> tuple[str | 
     for key, entry in pkgs.items():
         if key != top_key and not key.endswith(tail):
             continue
-        version = entry.get("version") if isinstance(entry, dict) else None
-        if not isinstance(version, str):
+        version = _lock_version(entry.get("version") if isinstance(entry, dict) else None)
+        if version is None:
             return None, "lockfile not read"
         if key == top_key:
             top = version
@@ -114,7 +127,10 @@ def _lockfile_part(lock: dict[str, Any], package: str, bad: str) -> tuple[str | 
             words += f"; lockfile also holds {mark(bad)} under another package"
         return top, words
     if nested:
-        return None, f"lockfile holds {', '.join(mark(v) for v in sorted(set(nested)))} under other packages"
+        found = sorted(set(nested), key=lambda v: (v != bad, rules.semver_key(v)))
+        shown = ", ".join(mark(v) for v in found[:5])
+        more = f" and {len(found) - 5} more" if len(found) > 5 else ""
+        return None, f"lockfile holds {shown}{more} under other packages"
     return None, "no lockfile entry"
 
 
