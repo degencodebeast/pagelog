@@ -148,8 +148,11 @@ class World:
         return httpx.Response(200, json=[{fmt: content, "fetch": {"httpStatusCode": 200}}])
 
     def github(self, req: httpx.Request, path: str) -> httpx.Response:
-        if path.endswith("/tags"):
-            return httpx.Response(200, json=[{"name": t} for t in self.tags])
+        if path.endswith("/tags"):   # GitHub paging: page from 1, per_page default 30
+            page = int(req.url.params.get("page", "1"))
+            per = int(req.url.params.get("per_page", "30"))
+            return httpx.Response(200, json=[{"name": t} for t in
+                                             self.tags[(page - 1) * per:page * per]])
         repo = f"/repos/{DEMO}"
         if not path.startswith(repo):
             return httpx.Response(403, text="endpoint is not in allowed list")
