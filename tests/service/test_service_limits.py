@@ -2,22 +2,16 @@
 and `POST /check` answers 303, 404, 400 and 429. Time comes from the S3 clock."""
 import pytest
 
-from pagelog.core import receipt
+from pagelog.core import config, receipt
 from pagelog.design.text import PAGE
 
 RID = "breach/20261127T094530Z"
 
 
 @pytest.fixture
-def trusted(monkeypatch):
-    """`trust_fly_client_ip = true` (the Config field comes from ticket 05j)."""
-    from dataclasses import asdict
-    from types import SimpleNamespace
-
-    from pagelog.core import interfaces
-    real = interfaces.config_load
-    monkeypatch.setattr(interfaces, "config_load", lambda: SimpleNamespace(
-        **asdict(real()), trust_fly_client_ip=True))
+def trusted(home):
+    """`pagelog config set trust_fly_client_ip true`."""
+    config.set_value("trust_fly_client_ip", "true")
 
 
 @pytest.fixture
@@ -109,3 +103,7 @@ def test_a_watch_part_that_is_not_a_slug_is_400(client, rid, put):
     assert client.post("/check", data={"id": rid}).status_code == 400
     assert client.get(f"/verify/{rid}").status_code == 400
     assert client.get(f"/verify/{rid}/receipt.json").status_code == 400
+
+
+def test_the_default_config_does_not_trust_the_header(home):
+    assert config.load().trust_fly_client_ip is False

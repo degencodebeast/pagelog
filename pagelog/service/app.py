@@ -65,7 +65,7 @@ class Limits:
     def allow(self, request: Request) -> bool:
         """Every request counts against the shared cap. The per-IP cap applies only when the
         config trusts `Fly-Client-IP` (Q-12-14): any client can send that header."""
-        trust = getattr(I.config_load(), "trust_fly_client_ip", False)  # field from ticket 05j
+        trust = I.config_load().trust_fly_client_ip
         ip = request.headers.get("fly-client-ip", "").strip() if trust else ""
         minute = int(I.clock_now().timestamp() // 60)
         with self.lock:

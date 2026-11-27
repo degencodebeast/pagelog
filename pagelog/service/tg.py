@@ -84,7 +84,7 @@ def _approve(query_id: str, card_id: str) -> JSONResponse:
     except jobs.NotStarted as e:
         why = f"approve job not started ({e.reason}): {e}"[:200]
         try:
-            I.cards_reopen(card_id, e.reason)  # "missed" or "failed to start" (ticket 05j)
+            I.cards_reopen(card_id, e.reason)  # "missed" or "failed to start"
         except (ValueError, KeyError) as refused:  # for example an approved card past 24 hours
             I.ledger_append({"event": "card_not_reopened", "card_id": card_id, "why": why,
                              "refused": str(refused)[:200]})

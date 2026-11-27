@@ -147,29 +147,21 @@ REASONS = {"hold_fails": "missed", "spawn_fails": "failed to start"}
 
 @pytest.fixture
 def reopen(monkeypatch):
-    """A fake `cards_reopen` with the rules of ticket 05j: the reason is "missed" or "failed
-    to start", the card is `approved` and at most 24 hours old, else ValueError; an unknown
-    card raises KeyError. Remove when 05j merges and the real one is used."""
+    """Spy on the real `cards_reopen` (ticket 05j): calls that went through."""
     calls = []
+    real = interfaces.cards_reopen
 
-    def fake(card_id, reason):
-        if reason not in ("missed", "failed to start"):
-            raise ValueError(f"bad reason {reason!r}")
-        card = cards.get(card_id)
-        if card.state != "approved":
-            raise ValueError(f"card is {card.state}, not approved")
-        age = interfaces.clock_now() - cards.datetime.fromisoformat(card.created_utc)
-        if age > cards.MAX_AGE:
-            raise ValueError("card is older than 24 hours")
+    def spy(card_id, reason):
+        card = real(card_id, reason)
         calls.append((card_id, reason))
-        cards._write(cards.Card(**{**cards.asdict(card), "state": "pending"}))
-    monkeypatch.setattr(interfaces, "cards_reopen", fake, raising=False)
+        return card
+    monkeypatch.setattr(interfaces, "cards_reopen", spy)
     return calls
 
 
 @pytest.mark.parametrize("fail", ["hold_fails", "spawn_fails"])
 def test_an_approve_job_that_does_not_start_reopens_the_card(client, card, ran, reopen, fail):
-    """Q-12-13: `cards_reopen` (ticket 05j) moves approved back to pending."""
+    """Q-12-13: the real `cards_reopen` moves approved back to pending."""
     ran[fail] = True
     r = tap(client, f"approve:{card.id}")
     assert r.json()["text"] == "Could not start. Tap Approve again."
