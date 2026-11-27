@@ -1,0 +1,1 @@
+{"rules": [{"action": "allow", "domain": "api.sprites.dev"}, {"action": "allow", "domain": "api.osv.dev"}, {"action": "allow", "domain": "registry.npmjs.org"}, {"action": "deny", "domain": "*"}]}
