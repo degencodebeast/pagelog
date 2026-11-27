@@ -165,9 +165,11 @@ def _without(d: dict[str, Any], sec: str, key: str) -> dict[str, Any]:
 
 
 def diff_check(package: str, good: str, before: dict[str, str], after: dict[str, str],
-               added: list[str]) -> list[str]:
+               added: list[str], dist: dict[str, Any] | None = None) -> list[str]:
     """TC2: allow only the package.json pin line, `packages[""].dependencies.<pkg>`, and the
     lockfile entries of the package and of dependencies the suspect release added.
+    TC92: the package entry's `resolved` and `integrity` must equal `dist.tarball` and
+    `dist.integrity` of `good` in the registry record already read.
     Returns the problems; an empty list passes."""
     bad: list[str] = []
     b_pkg, a_pkg = json.loads(before["package.json"]), json.loads(after["package.json"])
@@ -202,8 +204,18 @@ def diff_check(package: str, good: str, before: dict[str, str], after: dict[str,
         if under(key, list(added)) and key not in ap:
             continue  # a dependency the suspect release added may only go away
         bad.append(f"lockfile entry {key} changed")
-    if (ap.get(f"node_modules/{package}") or {}).get("version") != good:
+    entry = ap.get(f"node_modules/{package}") or {}
+    if entry.get("version") != good:
         bad.append(f"lockfile does not hold {package} {good}")
+    dist = dist or {}
+    tarball, integrity = dist.get("tarball"), dist.get("integrity")
+    if not (isinstance(tarball, str) and tarball and isinstance(integrity, str) and integrity):
+        bad.append(f"registry record has no dist for {package} {good}")
+    else:
+        if entry.get("resolved") != tarball:
+            bad.append(f"lockfile {package} resolved is not {tarball}")
+        if entry.get("integrity") != integrity:
+            bad.append(f"lockfile {package} integrity is not the registry integrity of {good}")
     return bad
 
 
@@ -217,8 +229,9 @@ def changed_lines(before: dict[str, str], after: dict[str, str]) -> list[str]:
 
 
 def prepare(package: str, good: str, added: list[str] | None = None,
-            repo: str | None = None) -> dict[str, Any]:
-    """Read the repo files, run npm once, check the diff. `ok` False means no card."""
+            repo: str | None = None, dist: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Read the repo files, run npm once, check the diff. `ok` False means no card. `dist`:
+    the good version's `dist` from the registry record already read (TC92)."""
     if not urls.package_name_ok(package) or not rules.semver_key(good):
         raise ValueError(f"refusing to pin {package!r} to {good!r}")
     repo = repo or demo_repo()
@@ -228,7 +241,7 @@ def prepare(package: str, good: str, added: list[str] | None = None,
     if missing:
         return {"ok": False, "problems": [f"repo has no {', '.join(missing)}"], "repo": repo}
     after = RUNNER(package, good, dict(before))
-    problems = diff_check(package, good, before, after, list(added or []))
+    problems = diff_check(package, good, before, after, list(added or []), dist=dist)
     return {"ok": not problems, "problems": problems, "repo": repo, "package": package,
             "good": good, "base_sha": got["base_sha"], "base_tree": got["base_tree"],
             "files": after, "diff": changed_lines(before, after),

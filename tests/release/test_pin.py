@@ -1,18 +1,20 @@
 """S7: the npm runner and the TC2 diff check, on a lockfile written by one real npm run."""
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 
-from release_world import s7
+from release_world import REPLAY, s7
 from pagelog.core.interfaces import Unknown
 from pagelog.release import pin
 
 BEFORE, AFTER = s7("before"), s7("after")
+DIST = json.loads(REPLAY.read_text())["versions"]["1.14.0"]["dist"]   # the record already read
 
 
 def test_real_npm_pin_passes_the_diff_check():
-    assert pin.diff_check("axios", "1.14.0", BEFORE, AFTER, []) == []
+    assert pin.diff_check("axios", "1.14.0", BEFORE, AFTER, [], dist=DIST) == []
     diff = [x for x in pin.changed_lines(BEFORE, AFTER) if x[:1] in "+-" and x[:3] not in ("+++", "---")]
     assert diff == ['-    "axios": "^1.13.5"', '+    "axios": "1.14.0"',
                     '-        "axios": "^1.13.5"', '+        "axios": "1.14.0"']
@@ -35,13 +37,13 @@ def test_entries_of_dependencies_the_suspect_added_may_only_go_away():
     entry = {"version": "4.2.1", "hasInstallScript": True}
     with_dep = lambda files: _edit(files, "package-lock.json",
                                    lambda d: d["packages"].update({"node_modules/plain-crypto-js": entry}))
-    assert pin.diff_check("axios", "1.14.0", with_dep(BEFORE), AFTER, ["plain-crypto-js"]) == []
-    assert pin.diff_check("axios", "1.14.0", with_dep(BEFORE), with_dep(AFTER), ["plain-crypto-js"]) == []
-    assert pin.diff_check("axios", "1.14.0", BEFORE, with_dep(AFTER), ["plain-crypto-js"]) == [
+    assert pin.diff_check("axios", "1.14.0", with_dep(BEFORE), AFTER, ["plain-crypto-js"], dist=DIST) == []
+    assert pin.diff_check("axios", "1.14.0", with_dep(BEFORE), with_dep(AFTER), ["plain-crypto-js"], dist=DIST) == []
+    assert pin.diff_check("axios", "1.14.0", BEFORE, with_dep(AFTER), ["plain-crypto-js"], dist=DIST) == [
         "lockfile entry node_modules/plain-crypto-js changed"]
     changed = _edit(with_dep(AFTER), "package-lock.json",
                     lambda d: d["packages"]["node_modules/plain-crypto-js"].update(version="4.2.2"))
-    assert pin.diff_check("axios", "1.14.0", with_dep(BEFORE), changed, ["plain-crypto-js"]) == [
+    assert pin.diff_check("axios", "1.14.0", with_dep(BEFORE), changed, ["plain-crypto-js"], dist=DIST) == [
         "lockfile entry node_modules/plain-crypto-js changed"]
 
 
@@ -268,3 +270,66 @@ def _exposure_dict(rng):
 def test_a_range_that_is_not_a_string_is_not_read(rng):
     got = _exposure_dict(rng)
     assert got["range"] is None and got["exposure"] == "range not read; no lockfile entry"
+
+
+# ---------- TC92: resolved and integrity must match the good version (real npm files) ----------
+
+LOCK_BAD = Path(__file__).parent / "fixtures" / "lock_bad"
+HARMLESS = "pagelog-rehearsal-harmless"
+R_BAD = {n: (LOCK_BAD / "bad" / n).read_text() for n in pin.FILES}
+R_GOOD = {n: (LOCK_BAD / "good" / n).read_text() for n in pin.FILES}
+# dist of 1.0.0 as the registry serves it (npm wrote these two values into the good lock)
+R_DIST = {"tarball": "https://registry.npmjs.org/pagelog-rehearsal-harmless/-/pagelog-rehearsal-harmless-1.0.0.tgz",
+          "integrity": "sha512-hXJhw8PJLes87mB8cVMt5BTsFky0jQeHxCnaDRg58RhTVbnGFwfC6qcyA9he7B+YBZxsCoUaI7hEv8BWiK2GZw=="}
+
+
+def _check(after, dist=R_DIST, added=("ms",)):
+    return pin.diff_check(HARMLESS, "1.0.0", R_BAD, after, list(added), dist=dist)
+
+
+def _entry(**kw):
+    return _edit(R_GOOD, "package-lock.json",
+                 lambda d: d["packages"][f"node_modules/{HARMLESS}"].update(kw))
+
+
+def test_real_bad_to_good_pin_passes_with_version_resolved_and_integrity():
+    """The ms removal passes: ms is a dependency only the bad release (1.0.1) added."""
+    assert _check(R_GOOD) == []
+
+
+def test_ms_removal_is_refused_when_the_bad_release_did_not_add_it():
+    assert _check(R_GOOD, added=()) == ["lockfile entry node_modules/ms changed"]
+
+
+def test_a_wrong_integrity_is_refused():
+    assert _check(_entry(integrity="sha512-" + "A" * 86 + "==")) == [
+        f"lockfile {HARMLESS} integrity is not the registry integrity of 1.0.0"]
+
+
+def test_a_wrong_resolved_is_refused():
+    other = "https://evil.example/pagelog-rehearsal-harmless-1.0.0.tgz"
+    assert _check(_entry(resolved=other)) == [f"lockfile {HARMLESS} resolved is not {R_DIST['tarball']}"]
+
+
+def test_a_missing_resolved_or_integrity_is_refused():
+    def drop(field):
+        return _edit(R_GOOD, "package-lock.json",
+                     lambda d: d["packages"][f"node_modules/{HARMLESS}"].pop(field))
+    assert _check(drop("resolved")) == [f"lockfile {HARMLESS} resolved is not {R_DIST['tarball']}"]
+    assert _check(drop("integrity")) == [
+        f"lockfile {HARMLESS} integrity is not the registry integrity of 1.0.0"]
+
+
+@pytest.mark.parametrize("dist", [None, {}, {"tarball": R_DIST["tarball"]}, {"integrity": R_DIST["integrity"]}])
+def test_a_record_without_dist_is_refused(dist):
+    assert f"registry record has no dist for {HARMLESS} 1.0.0" in _check(R_GOOD, dist=dist)
+
+
+def test_an_unrelated_added_or_changed_entry_is_refused():
+    added = _edit(R_GOOD, "package-lock.json",
+                  lambda d: d["packages"].update({"node_modules/left-pad": {"version": "1.3.0"}}))
+    assert _check(added) == ["lockfile entry node_modules/left-pad changed"]
+    kept_ms = json.loads(R_BAD["package-lock.json"])["packages"]["node_modules/ms"]
+    changed = _edit(R_GOOD, "package-lock.json",
+                    lambda d: d["packages"].update({"node_modules/ms": {**kept_ms, "version": "2.1.2"}}))
+    assert _check(changed) == ["lockfile entry node_modules/ms changed"]
