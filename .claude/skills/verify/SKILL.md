@@ -19,12 +19,13 @@ Live mode makes paid calls and sends a real Telegram message. The builder starts
 
 ## Launch
 
-Pagelog has no server yet. The surface today is the `pagelog` command (`pagelog check <slug> <url>`, `pagelog budget`).
+Pagelog has no server yet. The surface today is the `pagelog` command (`pagelog check --watch <slug>`, `pagelog budget`).
 
 - Default: `uv run pagelog budget` (the first `uv run` installs the package offline into `.venv`). Ready means it prints a JSON line with `spent_usd`.
 - The helper gives the command a throwaway `HOME`, so `~/fullloop` state is not created or touched.
 - A real check runs only on the Sprite, because it needs the gateway. That is live mode.
-- On the Sprite (TC60), start the command only as `.venv/bin/pagelog` or with the prefix `sprite exec -s <sprite> -- uv run --no-sync`, for example as `PAGELOG_LIVE_CMD`. A plain `uv run` syncs and can change the installed packages.
+- On the Sprite (TC60), start the command only as `.venv/bin/pagelog` or with the prefix `sprite exec -s <sprite> -- uv run --no-sync`. A plain `uv run` syncs and can change the installed packages.
+- Home and config: `pagelog.core.home()` (`pagelog/core/__init__.py:13`) is `$PAGELOG_HOME`, else the fixed `/home/sprite/pagelog`. It never reads the working folder. `config.toml`, `secrets.toml`, `cache/`, `cards/` and `ledger.jsonl` sit there. The gateway URL is absolute (`pagelog/core/gateway.py:11`). `scan/breach.py:31` and `design/__init__.py:8` find files relative to the source tree, so start the runner from `/home/sprite/pagelog-src`. The live drive does not rely on the working folder of `sprite exec`: it uses the `cd` form below.
 - When `service/` exists, add its start command and ready line here.
 
 ## Doctor
@@ -46,19 +47,29 @@ Default drive of the page-loop scene (`verify.py scene page-loop`):
 
 1. `uv run pytest -q tests` (offline unit tests).
 2. `uv run pagelog budget` on a fresh HOME: spent 0.0.
-3. Fixture drive of the shipped `check_once` function (not the `pagelog` command path). Faked: the page, Apify, the scorer, the Box save and the Telegram send. Real: the diff, the price and date rule, the verdict, the alert text and the budget. It checks the verdict and alert log lines, not only call counts. Four cases: baseline copy, cosmetic edit (IGNORED, no message), price edit (ALERT, one message with the cost), empty 302 (UNKNOWN, "not a change", no score call, no Box copy). Only the page, Apify and the scorer are fixtures. The verdict code is the shipped code.
+3. Fixture drive of the ticket 15 chain (`pagelog.watch.job`, the code behind `pagelog check --watch`) in a throwaway `HOME`, with the same fakes as `tests/integration/page_loop/page_world.py`. Faked: Apify and Telegram (one mock gateway transport), the scorer, the Box (`MemoryBox`), the clock and the scan. Real: the fetch, clean, diff and verdict rules, the receipt, the alert text, the ledger and the budget. The drive stops with an error if the gateway transport or the Box is not a fake, and it restores every patched value when it ends. Five steps: baseline copy (FIRST COPY); cosmetic markup edit (NO CHANGE, no message, no score call); wording edit with the scorer at 0 (IGNORED, no message, one score call); price edit (ALERT, one message with the changed prices and the cost line); empty page (UNKNOWN, one message with the reason and "Hash: no copy", no new score call). It prints `PASS page-loop (watch.job chain, default mode)`.
+
+`_drive` is internal; run it only through the scene command.
 
 Default drive of the axios-replay scene (`verify.py scene axios-replay`): steps 1 and 2 are the same (unit tests, `pagelog budget`); step 3 runs in a throwaway `HOME`:
 
 3. Fixture drive of the shipped `release.dispatch` on the saved axios record (`replay`), the same path as `tests/release/run_replay.py`. Faked: the transport (Apify, GitHub, OSV, the model), the Box, the clock and the alert module. Real: the suspect rules, the agent loop and budget hook, the pin diff check, the receipt and the ledger. It checks the saved result, not only call counts: the receipt is kind `package` with `replay` true, verdict ALERT and the rule line that names the rules fired; the rules fired and the bad and good versions match the record; the receipt cost total is above 0 and equals the ledger settles; no seen-pointer file is written; no call reaches the Telegram gateway path and the fixture alert module makes one fix card. It prints `PASS axios-replay (default mode)`, or `FAIL axios-replay: <the first failed check>`.
 
-Live drive (builder only): set `PAGELOG_LIVE=1`, `PAGELOG_LIVE_CMD` (the command prefix that runs on the Sprite), `PAGELOG_LIVE_SLUG` and `PAGELOG_LIVE_URL` (the watched page; the slug must already have a baseline copy, or the first check is FIRST COPY and sends no alert) and `PAGELOG_CROP` (`x,y,w,h` of the Telegram chat area, names outside the box). Run `verify.py live page-loop --live --evidence DIR`. Steps:
+Live drive (builder only): it runs the ticket 15 chain, `pagelog check --watch <slug>`. Set these variables. The drive also reads `PAGELOG_EVIDENCE` (or take `--evidence DIR`) and runs the macOS tools `screencapture` and `sips`; it reads nothing else:
+
+- `PAGELOG_LIVE=1`.
+- `PAGELOG_LIVE_CMD`: a prefix that ends in the pagelog runner on the Sprite. The helper only appends `check --watch <slug>`. Example: `sprite exec -s hack-pagelog -- bash -c 'cd /home/sprite/pagelog-src && .venv/bin/pagelog "$@"' _` (the args land after the `_`).
+- `PAGELOG_LIVE_SLUG`: the watch id. It must already have a baseline copy, or the check is FIRST COPY and sends no alert.
+- `PAGELOG_CROP`: `x,y,w,h` of the Telegram chat area, names outside the box.
+- `PAGELOG_CRON_KEY` is only read to mask it, and only when it is 16 characters or longer (a shorter key would also hide common words). The drive never sends it.
+
+Run `verify.py live page-loop --live --evidence DIR`. Steps:
 
 1. Change the watched page (the builder does this).
-2. The helper runs `pagelog check page-loop <url>` through the prefix and saves the log with gateway connection ids and chat ids masked.
-3. It reads `telegram_message_id` from the `alert` log line (the Bot API reply).
+2. The helper runs the prefix plus `check --watch <slug>` and saves the log with gateway connection ids, chat ids and the cron key masked.
+3. It reads the masked stdout (a JSON list of receipts), takes the last receipt whose `watch` is the slug, and reads `verdict`, `alert.message_id`, `cost.total` and `id` from it.
 4. It takes a Telegram Desktop screenshot, crops it to `PAGELOG_CROP`, and deletes the uncropped file.
-5. It prints PASS only when the verdict log line is ALERT, the alert log line has a message id, and the cropped screenshot exists. Any other result is FAIL with a matching exit code. The builder looks at the screenshot to confirm the text matches. The builder starts it.
+5. It prints PASS only when the receipt verdict is ALERT, the receipt `alert.message_id` is set, and the cropped screenshot exists. Any other result is FAIL with a matching exit code. The builder looks at the screenshot to confirm the text matches. The builder starts it.
 
 ## Evidence
 

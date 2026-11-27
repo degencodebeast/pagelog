@@ -80,7 +80,7 @@ remote "set -e; umask 077; mkdir -p $DATA_DIR; f=$DATA_DIR/secrets.toml
 if [ -e \"\$f\" ]; then echo 'secrets.toml exists: kept'; else : > \"\$f\"; echo 'secrets.toml created'; fi
 chmod 600 \"\$f\""
 
-# ---- 6. Watches (spec G8: 4 pages, axios, the test package; every 6 hours is the cron's job)
+# ---- 6. Watches (spec G8: 4 pages, axios, the test package; every 3 hours is the cron's job)
 step "write the G8 watches to config.toml through pagelog config set (URL inputs on stdin, never printed)"
 TEST_PKG="pagelog-test-package-harmless"
 SETS=(

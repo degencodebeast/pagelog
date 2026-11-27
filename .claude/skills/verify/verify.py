@@ -40,6 +40,10 @@ def mask(text):
     """Hide gateway connection ids and chat ids before any text is saved."""
     text = re.sub(r"(/v1/gateway/[a-z_]+/)[A-Za-z0-9_-]+", r"\1<masked>", text)
     text = re.sub(r'("chat_id"\s*:\s*)("-?\d+"|-?\d+)', r'\1"<masked>"', text)
+    text = re.sub(r"(X-Pagelog-Cron:\s*\"?)[^\s\",]+", r"\1<masked>", text, flags=re.I)
+    key = os.environ.get("PAGELOG_CRON_KEY")
+    if key and len(key) >= 16:  # a short key would also hide common words
+        text = text.replace(key, "<masked>")
     return text
 
 
@@ -145,73 +149,71 @@ def budget(_args=None):
         shutil.rmtree(home, ignore_errors=True)
 
 
+def require_offline():
+    """Stop before any real call: the gateway transport and the Box must be the fakes. A run
+    outside pytest has no network guard, so this check is the guard (Q-04b-6)."""
+    from pagelog.core import gateway, store
+    if gateway.TRANSPORT is None or store.BOX is None:
+        raise RuntimeError("offline drive: gateway.TRANSPORT or store.BOX is not a fake; "
+                           "refusing to reach pagelog.watch")
+
+
 def drive_page_loop():
-    """Runs under the project Python. Calls the shipped check_once (not the `pagelog` command).
-    FAKED here: the page, Apify, the scorer, the Box save and the Telegram send.
-    REAL here: the diff, the price and date rule, the verdict, the alert text, the budget."""
-    sys.path.insert(0, ROOT)
-    import hashlib
-    from pagelog import check
+    """Runs under the project Python. Drives the ticket 15 chain (`pagelog.watch.job`, the code
+    behind `pagelog check --watch`) in a throwaway home. FAKED here: Apify and Telegram (one mock
+    gateway transport), the scorer, the Box (MemoryBox), the clock and the scan. REAL here: the
+    fetch, clean, diff and verdict rules, the receipt, the alert text, the ledger and the budget."""
+    added = [ROOT, os.path.join(ROOT, "tests", "integration", "page_loop")]
+    for d in added:
+        sys.path.insert(0, d)
+    patch = None
+    try:
+        from pathlib import Path
+        from pagelog import watch
+        from page_world import PAGE_A, Patch, World
 
-    print("  faked: page, Apify, scorer, Box save, Telegram send. real: check_once rules and text.")
-    base = ("# Pagelog test page\nThis is a test page for the Pagelog demo. The plans and prices "
-            "on it are made up. No real company sells these plans.\n## Plans\n"
-            "* Starter plan: $20 per month\n* Team plan: $45 per month\n"
-            "Prices valid from: 2026-12-01\nFooter: served for a Pagelog test.\n")
+        print("  faked: Apify, Telegram, scorer, Box, clock, scan. real: watch.job chain, rules, alert text.")
+        patch = Patch()
+        return _drive_page_loop(patch, World, PAGE_A, Path(os.environ["HOME"]) / "pagelog-home", watch)
+    finally:
+        if patch:
+            patch.undo()  # the drive may run inside a larger process: leave no fake or env behind
+        for d in added:
+            sys.path.remove(d)
 
-    class FixtureIO:
-        def __init__(self, page, status=200, score=0):
-            self.page, self.status, self.score_value = page, status, score
-            self.sent, self.scored, self.saved = [], 0, 0
 
-        def fetch(self, url):
-            return {"id": "run1", "defaultDatasetId": "ds1", "status": "SUCCEEDED",
-                    "chargedEventCounts": {"apify-actor-start": 1}, "usageTotalUsd": 0.00005}
+def _drive_page_loop(patch, World, PAGE_A, home, watch):
+    world = World(patch, home).install()
+    require_offline()
+    results = []
 
-        def items(self, run):
-            return [{"markdown": self.page, "fetch": {"httpStatusCode": self.status,
-                                                      "loadedUrl": "fixture"}}]
-
-        def save(self, slug, url, run, item, md, status):
-            self.saved += 1
-            h = hashlib.sha256(md.encode()).hexdigest()
-            return {"box_path": f"fixture/{slug}/{self.saved}.md", "box_file_id": "f", "version": 2,
-                    "file_bytes": len(md), "receipt_box_file_id": "r",
-                    "hashes": {"body_sha256": {"value": h}, "file_sha256": {"value": h},
-                               "box_sha1": {"value": "s", "matches_local": True}}}
-
-        def score(self, url, removed, added):
-            self.scored += 1
-            return {"score": self.score_value, "reason": "fixture", "model": "m",
-                    "cost_usd": 0.00005}
-
-        def send(self, text):
-            self.sent.append(text)
-            return 1000 + len(self.sent)
-
-    results, state, spent = [], {"prev": None}, check.Budget(0.0)
-
-    def step(name, io, verdict_want, sent, scored, saved, alert_sent):
-        records = []
-        verdict, state["prev"] = check.check_once(
-            "fixture", "https://example.invalid/p", state["prev"], spent, io,
-            lambda step_name, **f: records.append(dict(f, step=step_name)))
-        log_verdict = next((r["verdict"] for r in records if r["step"] == "verdict"), None)
-        alerts = [r for r in records if r["step"] == "alert"]
-        log_alert_sent = bool(alerts and alerts[-1].get("sent"))
-        got = (verdict, log_verdict, len(io.sent), io.scored, io.saved, log_alert_sent)
-        want = (verdict_want, verdict_want, sent, scored, saved, alert_sent)
+    def step(name, page, at, verdict_want, sent, scored):
+        world.at(at)
+        world.page(page)
+        (r,) = watch.check("demo")
+        got = (r["verdict"], len(world.telegram), len(world.score_calls))
+        want = (verdict_want, sent, scored)
         results.append((name, got == want, f"{got} want {want}"))
-        return io
+        return r
 
-    step("baseline copy", FixtureIO(base), "FIRST COPY", 0, 0, 1, False)
-    step("cosmetic footer edit", FixtureIO(base.replace("Pagelog test.", "a new footer."), score=0),
-         "IGNORED", 0, 1, 1, False)
-    io = step("price edit", FixtureIO(base.replace("$20", "$30"), score=0), "ALERT", 1, 1, 1, True)
-    alert_ok = "Cost of this check: USD" in io.sent[0] and "$20" in io.sent[0]
-    results.append(("alert text shows the change and the cost", alert_ok, io.sent[0].splitlines()[0]))
-    io = step("failed fetch (empty 302)", FixtureIO("", status=302), "UNKNOWN", 1, 0, 0, True)
-    results.append(("UNKNOWN says it is not a change", "not a change" in io.sent[0].lower(), ""))
+    step("baseline copy", PAGE_A, "2026-11-27T08:00:00+00:00", "FIRST COPY", 0, 0)
+    step("cosmetic edit is silent", PAGE_A.replace("Price:", "**Price:**").replace("# Plans\n", "# Plans\n\n\n"),
+         "2026-11-27T09:00:00+00:00", "NO CHANGE", 0, 0)
+    reword = PAGE_A.replace("shared inbox", "team inbox")
+    world.score = 0
+    step("wording edit, scorer says 0: IGNORED and silent", reword, "2026-11-27T09:30:00+00:00",
+         "IGNORED", 0, 1)
+    world.score = 2
+    r = step("price edit", reword.replace("$20", "$30"), "2026-11-27T10:00:00+00:00", "ALERT", 1, 2)
+    text = world.messages()[0]
+    results.append(("alert shows the change and the cost line",
+                    all(t in text for t in ("$20", "$30", "Cost: USD")) and r["alert"]["message_id"],
+                    text.splitlines()[0]))
+    r = step("failed fetch (empty page)", "", "2026-11-27T11:00:00+00:00", "UNKNOWN", 2, 2)
+    last = world.messages()[-1]
+    results.append(("UNKNOWN names the reason, has no copy and made no new score call",
+                    last.startswith("UNKNOWN: demo") and "Reason:" in last and "Hash: no copy" in last
+                    and r["kind"] == "unknown" and len(world.score_calls) == 2, last.splitlines()[0]))
     for name, good, detail in results:
         print(f"  drive [{'ok' if good else 'FAIL'}] {name} {detail}")
     return 0 if all(r[1] for r in results) else 1
@@ -265,6 +267,7 @@ def drive_axios_replay():
     return 0 if all(c[1] for c in checks) else 1
 
 
+ROUTE = {"page-loop": "watch.job chain, "}  # names the code route in the PASS line
 DRIVERS = {}  # scene name -> default-mode driver; a scene without one FAILS
 
 
@@ -305,7 +308,7 @@ def run_default_scene(args, drive, note):
 
 def scene_page_loop(args):
     return run_default_scene(args, "_drive", "telegram screenshot: not taken (default mode); "
-                             "Bot API message id: none (fixture ids)")
+                             "no message went to a real chat")
 
 
 def scene_axios_replay(args):
@@ -331,7 +334,7 @@ def scene(args):
     finally:
         sys.stdout = real
     if code == 0:
-        result = f"PASS {args.name} (default mode)"
+        result = f"PASS {args.name} ({ROUTE.get(args.name, '')}default mode)"
     else:  # name the first step that failed
         bad = next((l.strip() for l in "".join(tee.buf).splitlines()
                     if "[FAIL]" in l or l.startswith("doctor [FAIL")), "see the lines above")
@@ -354,6 +357,30 @@ def cleanup(_args=None):
 
 # ---------- live mode (the builder starts it) ----------
 
+def live_cmd(prefix, slug):
+    """The prefix already ends in the pagelog runner (Q-04b-2); only the check args are added."""
+    return prefix + ["check", "--watch", slug]
+
+
+def live_check(prefix, slug, run=subprocess.run):
+    return run(live_cmd(prefix, slug), capture_output=True, text=True)
+
+
+def last_receipt(stdout, slug):
+    """`check --watch` prints a JSON list of receipts; take the last one of this watch (Q-04b-1).
+    The JSON starts at the last line that begins with `[`: a login banner before it is ignored."""
+    lines = stdout.splitlines(keepends=True)
+    starts = [i for i, l in enumerate(lines) if l.startswith("[")]
+    if not starts:
+        return {}
+    try:
+        recs, _ = json.JSONDecoder().raw_decode("".join(lines[starts[-1]:]))
+    except ValueError:
+        return {}
+    recs = [x for x in recs if isinstance(x, dict) and x.get("watch") == slug]
+    return recs[-1] if recs else {}
+
+
 def live(args):
     if not (args.live and os.environ.get("PAGELOG_LIVE") == "1"):
         print("REFUSED: live mode makes paid calls and sends a real Telegram message.\n"
@@ -364,27 +391,22 @@ def live(args):
         return 1
     ev = evidence_dir(args)
     prefix = shlex.split(os.environ.get("PAGELOG_LIVE_CMD", ""))  # command prefix that runs on the Sprite
-    slug, url = os.environ.get("PAGELOG_LIVE_SLUG"), os.environ.get("PAGELOG_LIVE_URL")
+    slug = os.environ.get("PAGELOG_LIVE_SLUG")
     crop = os.environ.get("PAGELOG_CROP")
-    if not (prefix and slug and url and crop):
-        print("Set PAGELOG_LIVE_CMD (command prefix that runs on the Sprite), PAGELOG_LIVE_SLUG, "
-              "PAGELOG_LIVE_URL and PAGELOG_CROP (x,y,w,h of the chat area, names outside the box).\n"
+    if not (prefix and slug and crop):
+        print("Set PAGELOG_LIVE_CMD (a prefix that ends in the pagelog runner on the Sprite), "
+              "PAGELOG_LIVE_SLUG and PAGELOG_CROP (x,y,w,h of the chat area, names outside the box).\n"
               "The slug must already have a baseline copy, or the first check is FIRST COPY and "
               "sends no alert. Run one check first, change the page, then run this.")
         return 2
-    r = subprocess.run(prefix + ["pagelog", "check", slug, url], capture_output=True, text=True)
+    r = live_check(prefix, slug)
     out = mask(r.stdout + r.stderr)
     with open(os.path.join(ev, "page-loop-live-log.txt"), "w") as fh:
         fh.write(out)
-    recs = []
-    for l in out.splitlines():
-        try:
-            recs.append(json.loads(l))
-        except ValueError:
-            pass
-    verdict = next((x.get("verdict") for x in recs if x.get("step") == "verdict"), None)
-    msg = next((x.get("telegram_message_id") for x in recs
-                if x.get("step") == "alert" and x.get("sent")), None)
+    rec = last_receipt(mask(r.stdout), slug)
+    verdict = rec.get("verdict")
+    msg = (rec.get("alert") or {}).get("message_id")
+    print(f"receipt {rec.get('id')}: cost total {(rec.get('cost') or {}).get('total')}")
     shot, cropped = os.path.join(ev, "telegram-full.png"), os.path.join(ev, "telegram-cropped.png")
     shot_ok = False
     try:
