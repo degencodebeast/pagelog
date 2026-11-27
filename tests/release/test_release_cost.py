@@ -266,3 +266,11 @@ def test_release_cost_a_big_request_with_the_most_input_tokens_it_may_report_sta
     agent.investigate(big, CTX)
     settle = [s for s in holds_and_settles() if s[0].startswith("agent ")]
     assert len(settle) == 1 and settle[0][2] <= 0.01
+
+
+@pytest.mark.parametrize("cache", [{}, {"cache_creation_input_tokens": None, "cache_read_input_tokens": None}])
+def test_release_cost_the_cache_counts_are_optional(cache):
+    run, _ = run_with({"input_tokens": 600, "output_tokens": 50, **cache})
+    assert not run.usage_bad and run.model_calls == 1
+    assert (run.tokens_in, run.tokens_out) == (600, 50)
+    assert run.spent() == 600 * agent.IN_USD + 50 * agent.OUT_USD
