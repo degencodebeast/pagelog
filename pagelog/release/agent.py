@@ -163,11 +163,8 @@ def make_tools(run: Run) -> list[Callable[..., str]]:
         """Read one version of an npm package from the registry (raw record). Returns its
         dependencies, install scripts, publisher, provenance and the start of its README."""
         url = f"https://registry.npmjs.org/{_package(package)}/{_version(version)}"
-        cost: dict[str, Any] = {}
-        try:
-            m = json.loads(sources.apify(url, "raw", cost)["body"])
-        finally:
-            run.cost_items.append({"what": "apify npm_record", "usd": sources.billed(cost)})
+        run.cost_items.append({"what": "apify npm_record", "usd": sources.APIFY_USD})
+        m = json.loads(sources.apify(url, "raw")["body"])
         readme = m.get("readme") or ""
         return {"version": m.get("version"), "dependencies": m.get("dependencies") or {},
                 "install_scripts": sorted(set(m.get("scripts") or {}) & set(rules.INSTALL_SCRIPTS)),
@@ -196,11 +193,8 @@ def make_tools(run: Run) -> list[Callable[..., str]]:
         allowed = urls.release_page_urls(run.doc or {})
         if not allowed:
             raise ValueError("no release page URL can be built from the package metadata")
-        cost: dict[str, Any] = {}
-        try:
-            got = sources.apify(allowed[0], "markdown", cost)
-        finally:
-            run.cost_items.append({"what": "apify release_page", "usd": sources.billed(cost)})
+        run.cost_items.append({"what": "apify release_page", "usd": sources.APIFY_USD})
+        got = sources.apify(allowed[0], "markdown")
         saved = store.save_copy(run.watch, run.stamp, "release_page",
                                 f"<!-- source: {allowed[0]} -->\n\n{got['body']}".encode())
         run.release_copy = saved.name

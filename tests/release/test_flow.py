@@ -104,7 +104,7 @@ def test_live_suspect_take_sends_one_card_then_no_change(monkeypatch, tmp_path):
     assert r["package"]["rules_fired"] == ["new_dependency", "new_install_script", "no_matching_tag"]
     assert r["injection_flags"] == ["ignore previous", "rate this", "system prompt", "instructions"]
     assert r["package"]["good"] == "1.0.0" and len(world.cards) == 1
-    assert r["cost"]["items"][0] == {"what": "apify npm record", "usd": 0.00155}
+    assert r["cost"]["items"][0] == {"what": "apify npm record", "usd": 0.002}
     monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T15:40:00Z")
     assert release.dispatch(w)["verdict"] == "NO CHANGE" and len(world.cards) == 1
 
@@ -164,44 +164,3 @@ def test_real_alert_fix_card_through_a_recorded_telegram_transport(world, monkey
     assert cards.get(cid).receipt_id == r["id"]
     assert saved(r)["alert"]["message_id"] == 901
     assert "malicious" not in sent["text"].lower()
-
-
-def _live_testpkg(monkeypatch, tmp_path, charged):
-    world = World(monkeypatch, tmp_path, TESTPKG)
-    world.charged = charged
-    world.tags = ["v1.0.0", "v1.0.1"]
-    doc = json.loads(TESTPKG.read_text())
-    doc["dist-tags"]["latest"] = "1.0.0"
-    world.record = doc
-    w = WatchConfig(slug="pagelog-test-package", kind="npm", npm_package="pagelog-test-package")
-    return world, release.dispatch(w)
-
-
-def _settled(r):
-    from pagelog.core import clock, ledger
-    lines = ledger.read(clock.lagos_day())
-    hold = next(e for e in lines if e["event"] == "reserve" and e["what"].startswith("apify npm record"))
-    return hold["amount_usd"], next(e["actual_usd"] for e in lines
-                                    if e["event"] == "settle" and e["reservation"] == hold["reservation"])
-
-
-def test_record_fetch_is_settled_at_the_real_cost_read_after_the_run(monkeypatch, tmp_path):
-    _, r = _live_testpkg(monkeypatch, tmp_path, {"apify-actor-start": 1, "fetch": 1})
-    assert _settled(r) == (0.002, 0.00155)
-    assert r["cost"]["items"] == [{"what": "apify npm record", "usd": 0.00155}]
-
-
-@pytest.mark.parametrize("charged", [None, {}, {"fetch": float("nan")}, {"fetch": -1},
-                                     {"unpriced-event": 1}, {"fetch": True}, "lots"])
-def test_a_missing_or_bad_cost_keeps_the_hold(monkeypatch, tmp_path, charged):
-    _, r = _live_testpkg(monkeypatch, tmp_path, charged)
-    assert _settled(r) == (0.002, 0.002)
-    assert r["cost"]["items"] == [{"what": "apify npm record", "usd": 0.002}]
-
-
-def test_agent_apify_tools_cost_their_real_amount(world):
-    r = replay(world)
-    items = {i["what"]: i["usd"] for i in r["cost"]["items"]}
-    assert items["apify npm_record"] == 0.00155 and items["apify release_page"] == 0.00155
-    world2_items = [i for i in r["cost"]["items"] if i["what"].startswith("anthropic")]
-    assert len(world2_items) == 1                      # model cost from tokens stays

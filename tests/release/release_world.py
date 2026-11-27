@@ -69,7 +69,6 @@ class World:
         self.confirmed: list[str] = []
         self.pulls: list[dict[str, Any]] = []
         self.telegram: list[dict[str, Any]] = []
-        self.charged: Any = {"apify-actor-start": 1, "fetch": 1}   # USD 0.00155 at list price
         self._runs: dict[str, tuple[str, str]] = {}
         monkeypatch.setenv("PAGELOG_HOME", str(home))
         monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T09:40:00Z")
@@ -132,10 +131,8 @@ class World:
             body = json.loads(req.content)
             rid = f"run{len(self._runs) + 1}"
             self._runs[rid] = (body["url"], body["formats"][0])
-            data = {"id": rid, "defaultDatasetId": f"ds-{rid}", "status": "SUCCEEDED"}
-            if self.charged is not None:
-                data["chargedEventCounts"] = self.charged
-            return httpx.Response(200, json={"data": data})
+            return httpx.Response(200, json={"data": {"id": rid, "defaultDatasetId": f"ds-{rid}",
+                                                      "status": "SUCCEEDED"}})
         rid = re.search(r"/datasets/ds-(\w+)/items", req.url.path).group(1)
         url, fmt = self._runs[rid]
         m = re.fullmatch(r"https://registry\.npmjs\.org/([^/]+)(?:/(.+))?", url)
