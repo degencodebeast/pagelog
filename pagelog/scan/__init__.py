@@ -102,7 +102,32 @@ def _count(text: str, counts: dict[str, int]) -> bool:
     return hit
 
 
-def _scan_file(p: Path, counts: dict[str, int], seen: set[tuple[int, int]]) -> None:
+def _cache_root(pl_home: Path) -> Path | None:
+    """The resolved cache dir, only when it is a real directory strictly inside the home."""
+    c = pl_home / "cache"
+    try:
+        if c.is_symlink() or not c.is_dir():
+            return None
+        r = c.resolve()
+        r.relative_to(pl_home.resolve())
+        return None if r == pl_home.resolve() else r
+    except (OSError, ValueError):
+        return None
+
+
+def _in_cache(p: Path, cache_root: Path | None) -> bool:
+    if cache_root is None:
+        return False
+    try:
+        p.resolve().relative_to(cache_root)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _scan_file(
+    p: Path, counts: dict[str, int], seen: set[tuple[int, int]], cache_root: Path | None = None
+) -> None:
     try:
         st = os.stat(p)
         if not stat.S_ISREG(st.st_mode):  # a FIFO or device would block or never end
@@ -122,7 +147,13 @@ def _scan_file(p: Path, counts: dict[str, int], seen: set[tuple[int, int]]) -> N
         counts["skipped_binary"] += 1
         return
     counts["files_scanned"] += 1
-    _count(data.decode("utf-8", errors="ignore"), counts)
+    text = data.decode("utf-8", errors="ignore")
+    if st.st_nlink == 1 and _in_cache(p, cache_root):  # a saved third-party page copy: counted apart, never a key held
+        apart = {name: 0 for name in PATTERNS}
+        _count(text, apart)
+        counts["cache_matches"] += sum(apart.values())
+        return
+    _count(text, counts)
 
 
 SKIP_KEYS = ("skipped_unreadable", "skipped_binary", "skipped_large", "skipped_symlink", "skipped_special")
@@ -130,21 +161,23 @@ SKIP_KEYS = ("skipped_unreadable", "skipped_binary", "skipped_large", "skipped_s
 
 def scan_roots(home: Path, pl_home: Path, env: dict[str, str] | None = None) -> ScanResult:
     counts: dict[str, int] = {name: 0 for name in PATTERNS}
-    for k in ("files_scanned", "env_vars_scanned", "env_vars_matched", *SKIP_KEYS):
+    for k in ("files_scanned", "cache_matches", "env_vars_scanned", "env_vars_matched", *SKIP_KEYS):
         counts[k] = 0
     for kind in LOGIN_KINDS:
         counts[f"login:{kind}"] = 0
     seen: set[tuple[int, int]] = set()
-    targets: list[Path] = [pl_home]
+    cache_root = _cache_root(pl_home)
+    targets: list[tuple[Path, Path | None]] = []
     for kind, p in _login_paths(home):
         if p.exists() or p.is_symlink():
             counts[f"login:{kind}"] += 1
-            targets.append(p)
-    for root in targets:
+            targets.append((p, None))  # a login path never counts as cache
+    targets.append((pl_home, cache_root))  # last: the inode dedupe keeps the login classification
+    for root, root_cache in targets:
         if not (root.exists() or root.is_symlink()):
             continue
         for f in _files(root, counts):
-            _scan_file(f, counts, seen)
+            _scan_file(f, counts, seen, root_cache)
     for value in (env or {}).values():  # values are matched, never stored or printed
         counts["env_vars_scanned"] += 1
         if _count(value, counts):
@@ -170,6 +203,7 @@ def main() -> int:
         print(f"no known key pattern found in {n} files; {skipped} skipped")
     else:
         print(f"no known key pattern found in {n} files")
+    print(f"in saved third-party page copies: {c['cache_matches']}, not keys held by Pagelog")
     present = sum(c[f"login:{k}"] > 0 for k in LOGIN_KINDS)
     print(f"scanned: {n} files in the Pagelog home and {present} of {len(LOGIN_KINDS)} login paths, "
           f"and {c['env_vars_scanned']} environment values ({c['env_vars_matched']} matched)")
