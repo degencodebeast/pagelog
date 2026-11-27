@@ -58,7 +58,7 @@ def test_alert_lines_and_order_come_from_design():
         "recheck": recheck("sample-cloud-pricing/20261127T080011Z"),
     }
     assert got == [want[k] for k in text.ALERT_ORDER]
-    assert "Cost: USD 0.0023. Apify 0.0020 for 1 read, OpenRouter score 0.0003" in got
+    assert "Cost: USD 0.0023. Apify 0.0020 for 1 read, OpenRouter score 0.0003." in got
 
 
 def test_unknown_lines_and_order_come_from_design():
@@ -87,7 +87,7 @@ def test_fix_card_lines_and_order_come_from_design():
         "fix": F["fix"].format(good="2.4.0"),
         "refused": F["refused_layers"].format(count=1, layers="our_allow_list"),
         "hash": M["hash"].format(prefix=PREFIX),
-        "cost": "Cost: USD 0.0068. Apify 0.0040 for 2 reads, the Anthropic agent 0.0028",
+        "cost": "Cost: USD 0.0068. Apify 0.0040 for 2 reads, the Anthropic agent 0.0028.",
         "recheck": recheck("sample-dates/20261127T091207Z"),
     }
     assert got == [want[k] for k in text.FIX_CARD_ORDER]

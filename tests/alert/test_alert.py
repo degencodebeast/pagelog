@@ -102,7 +102,7 @@ def test_alert_text_payload_and_receipt_fields(rec, tmp_path):
         'Changed: "$0.40 per million executions" is now "$0.50 per million executions".\n'
         "Why: number rule (price)\n"
         f"Hash: {FILE_SHA[:16]}. The receipt holds the same hash.\n"
-        "Cost: USD 0.0023. Apify 0.0020 for 1 read, OpenRouter score 0.0003\n"
+        "Cost: USD 0.0023. Apify 0.0020 for 1 read, OpenRouter score 0.0003.\n"
         "Re-check: /verify/sample-cloud-pricing/20261127T080011Z")
     # G32: the receipt is written after the send and holds the reply's fields.
     r["alert"] = out
@@ -207,7 +207,7 @@ def test_fix_card_returns_card_sent_and_never_touches_the_receipt(rec, tmp_path)
         "Fix: pin it to 2.4.0, the last good version. Approve opens the PR.\n"
         "Blocked calls: 1, our_allow_list\n"
         f"Hash: {FILE_SHA[:16]}. The receipt holds the same hash.\n"
-        "Cost: USD 0.0068. Apify 0.0040 for 1 read, the Anthropic agent 0.0028\n"
+        "Cost: USD 0.0068. Apify 0.0040 for 1 read, the Anthropic agent 0.0028.\n"
         "Re-check: /verify/sample-dates/20261127T091207Z")
     # The caller (release) writes the returned fields; the receipt then validates.
     r["alert"] = {"message_id": sent.message_id, "date": sent.date,

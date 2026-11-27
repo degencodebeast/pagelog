@@ -46,7 +46,7 @@ def test_price_edit_gives_one_alert_with_cost_on_the_phone(world):
     _to_the_chat(world)
     assert "ALERT" in text and "demo" in text
     assert "$20" in text and "$30" in text
-    assert "Cost: USD 0.0001. Apify 0.00005 for 1 read, OpenRouter score 0.00005" in text
+    assert "Cost: USD 0.0001. Apify 0.00005 for 1 read, OpenRouter score 0.00005." in text
     assert r["alert"]["message_id"] == 101 and r["cost"]["total"] > 0
 
 

@@ -14,6 +14,7 @@ import re
 MESSAGE = {
     "head": "Pagelog {verdict}: {watch} changed.",
     "head_unknown": "Pagelog UNKNOWN: {watch}. Pagelog could not read it, so this is not a change.",
+    "head_no_fix": "Pagelog UNKNOWN: {watch}. Pagelog read the release but could not prepare a fix.",
     "page": "Page: {page}",
     "reason": "Why: {reason}",
     "changed": 'Changed: "{removed}" is now "{added}".{more}',
@@ -23,9 +24,9 @@ MESSAGE = {
     "rule": "Why: {rule}",
     "hash": "Hash: {prefix}. The receipt holds the same hash.",
     "no_hash": "Hash: none, no copy saved.",
-    "cost": "Cost: USD {total}",
-    "cost_items": "Cost: USD {total}. {items}",
-    "cost_unknown": "Cost: unknown",
+    "cost": "Cost: USD {total}.",
+    "cost_items": "Cost: USD {total}. {items}.",
+    "cost_unknown": "Cost: unknown.",
     "recheck": "Re-check: {public_url}/verify/{receipt_id}",
 }
 ALERT_ORDER = ("head", "page", "changed", "rule", "hash", "cost", "recheck")

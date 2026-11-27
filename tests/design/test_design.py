@@ -328,7 +328,7 @@ def test_sample_messages_match_the_export():
         'Changed: "$0.40 per million executions" is now "$0.50 per million executions".',
         "Why: number rule (price)",
         "Hash: 9b17e4d0a6c25f38. The receipt holds the same hash.",
-        "Cost: USD 0.0023. Apify 0.0020 for 1 read, OpenRouter score 0.0003",
+        "Cost: USD 0.0023. Apify 0.0020 for 1 read, OpenRouter score 0.0003.",
         "Re-check: <public URL>/verify/sample-cloud-pricing/20261127T080011Z",
     ]
     unknown = [
@@ -341,7 +341,7 @@ def test_sample_messages_match_the_export():
         "Pagelog UNKNOWN: sample-docs limits. Pagelog could not read it, so this is not a change.",
         "Why: the fetch returned a redirect, which Pagelog does not follow",
         "Hash: none, no copy saved.",
-        "Cost: USD 0.0020. Apify 0.0020 for 1 read",
+        "Cost: USD 0.0020. Apify 0.0020 for 1 read.",
     ]
     card = [
         f["replay"],
@@ -368,7 +368,7 @@ def test_sample_messages_match_the_export():
         "changed yet.",
         "Fix: pin it to 2.4.0, the last good version. Approve opens the PR.",
         "Blocked calls: 1, our_allow_list",
-        "Cost: USD 0.0068. Apify 0.0040 for 2 reads, the Anthropic agent 0.0028",
+        "Cost: USD 0.0068. Apify 0.0040 for 2 reads, the Anthropic agent 0.0028.",
     ]
     assert line(text.REPLY, "approved", pr_url="<PR link>") == \
         "Pin PR opened: <PR link>. Review and merge it on GitHub."

@@ -94,6 +94,9 @@ def _lay_out(order: tuple[str, ...], lines: dict[str, str | None]) -> str:
     return fit([lines[k] for k in shown if k not in FIXED], [lines[k] for k in shown if k in FIXED])
 
 
+NO_FIX = "; fix not prepared: "   # release/flow.py writes this into a package UNKNOWN rule
+
+
 def rule_words(rule: str) -> str:
     """The plain "Why:" words of a page rule; the rule text itself stays in the receipt."""
     head, _, notes = rule.partition("; ")
@@ -106,9 +109,10 @@ def rule_words(rule: str) -> str:
 def alert(r: dict[str, Any], prefix: str | None) -> str:
     """ALERT or UNKNOWN for one check receipt."""
     unknown = r["verdict"] == "UNKNOWN"
+    no_fix = unknown and r.get("kind") == "package" and NO_FIX in (r.get("rule") or "")
+    head = "head_no_fix" if no_fix else "head_unknown" if unknown else "head"
     lines = {
-        "head": MESSAGE["head_unknown" if unknown else "head"].format(verdict=r["verdict"],
-                                                                      watch=r["watch"]),
+        "head": MESSAGE[head].format(verdict=r["verdict"], watch=r["watch"]),
         "page": MESSAGE["page"].format(page=trim(r["page"], 300)) if r.get("page") else None,
         "hash": hash_line(prefix),
         "cost": cost_line(r.get("cost")),

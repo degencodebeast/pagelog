@@ -48,7 +48,7 @@ def test_rehearsal_card_reads_the_approved_text():
         "Blocked calls: 0",
         "Hash: 15c495bed5f94b5c. The receipt holds the same hash.",
         # 0.0014205 rounds to 0.001421 under the one number rule, templates.usd (Q5).
-        "Cost: USD 0.00167. Apify 0.00025 for 5 reads, the Anthropic agent 0.001421",
+        "Cost: USD 0.00167. Apify 0.00025 for 5 reads, the Anthropic agent 0.001421.",
         "Re-check: https://host.test/verify/pagelog-rehearsal-harmless/20261127T231203Z",
     ])
 
@@ -69,7 +69,7 @@ def test_page_alert_reads_the_approved_text():
         "1 more line changed.",
         "Why: a number on a price or date line changed.",
         "Hash: aaaabbbbccccdddd. The receipt holds the same hash.",
-        "Cost: USD 0.000104. Apify 0.00005 for 1 read, OpenRouter score 0.000054",
+        "Cost: USD 0.000104. Apify 0.00005 for 1 read, OpenRouter score 0.000054.",
         "Re-check: https://host.test/verify/demo-pricing/20261127T205321Z",
     ]
 
@@ -82,7 +82,7 @@ def test_unknown_reads_the_approved_text():
         "Page: https://host.test/p",
         "Why: the fetch returned an empty page",
         "Hash: none, no copy saved.",
-        "Cost: unknown",
+        "Cost: unknown.",
         "Re-check: https://host.test/verify/demo/1",
     ]
 
@@ -147,7 +147,7 @@ def test_cost_line_sums_each_vendor_with_a_count():
                       {"what": "apify fetch", "usd": 0.001}, {"what": "box", "usd": 0.0}],
             "total": 0.0022}
     assert templates.cost_line(cost) == \
-        "Cost: USD 0.0022. Apify 0.0020 for 2 reads, OpenRouter score 0.0002, box 0.0000"
+        "Cost: USD 0.0022. Apify 0.0020 for 2 reads, OpenRouter score 0.0002, box 0.0000."
 
 
 def test_no_telegram_text_has_a_dash_parentheses_or_the_word_safe():
@@ -204,3 +204,20 @@ def test_fix_card_hands_the_stop_reason_to_the_template(monkeypatch):
     alert.fix_card({"receipt": rehearsal(), "found": "", "plan": {}, "stop": "cost_cap"})
     alert.fix_card({"receipt": rehearsal(), "found": "", "plan": {}})
     assert seen == ["cost_cap", None]
+
+
+def test_a_package_unknown_with_no_fix_says_pagelog_read_the_release():
+    r = {"id": "axios/1", "watch": "axios", "kind": "package", "verdict": "UNKNOWN",
+         "rule": "suspect rules fired: new_dependency; fix not prepared: no earlier version",
+         "cost": None}
+    assert templates.alert(r, None).splitlines()[:2] == [
+        "Pagelog UNKNOWN: axios. Pagelog read the release but could not prepare a fix.",
+        "Why: suspect rules fired: new_dependency; fix not prepared: no earlier version",
+    ]
+
+
+def test_every_cost_line_ends_with_a_period():
+    assert templates.cost_line(None) == "Cost: unknown."
+    assert templates.cost_line({"items": [], "total": 0}) == "Cost: USD 0.0000."
+    assert templates.cost_line({"items": [{"what": "scorer", "usd": 0.001}], "total": 0.001}) == \
+        "Cost: USD 0.0010. OpenRouter score 0.0010."
