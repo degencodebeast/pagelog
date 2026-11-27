@@ -13,9 +13,19 @@ from pagelog.core.interfaces import WatchConfig
 from pagelog.release import flow, rules
 from pagelog.verify import recheck
 
+
 TAGS = ["v1.0.0", "v1.0.1"]
 W = WatchConfig(slug="pagelog-test-package", kind="npm", npm_package="pagelog-test-package")
 AXIOS_TAGS = ["v1.14.0", "v1.13.6", "v1.13.5", "v0.30.3"]
+
+# Q-13f-3: (a) a lone drop is flagged, (b) it is not. `rules.DROP_ALONE` is the one switch.
+SWITCH = pytest.mark.parametrize("drop_alone", [(), ("repository_dropped",)], ids=["a", "b"])
+
+
+@pytest.fixture
+def switch(request, monkeypatch):
+    monkeypatch.setattr(rules, "DROP_ALONE", request.param)
+    return request.param
 
 
 def pkg():
@@ -36,14 +46,16 @@ def test_a_changed_repository_fires_at_full_level():
     assert rules.outcome(doc, TAGS)["verdict"] == "ALERT"
 
 
-def test_a_dropped_repository_gives_review_and_says_repository_dropped():
+@pytest.mark.parametrize("switch", [(), ("repository_dropped",)], ids=["a", "b"], indirect=True)
+def test_a_dropped_repository_gives_review_and_says_repository_dropped(switch):
     doc = pkg()
     del doc["versions"]["1.0.1"]["repository"]
     flags = rules.flags_for(doc, "1.0.1", TAGS)
     assert [f["rule"] for f in flags] == ["repository_dropped"]
     assert any("repository dropped" in e for e in flags[0]["evidence"])
     out = rules.outcome(doc, TAGS)
-    assert out["verdict"] == "REVIEW" and out["bad"] is None and out["flagged"] == []
+    assert out["verdict"] == "REVIEW" and out["bad"] is None \
+        and out["flagged"] == ([] if switch else ["1.0.1"])
 
 
 def test_no_repository_on_either_side_does_not_fire():
@@ -87,6 +99,7 @@ def test_a_receipt_from_a_drop_rechecks_pass(world):
 
 # ---------- review fixes: text, the dropped version stays unflagged, case ----------
 
+
 def _state(state):
     p = flow._seen_path(W.slug)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -127,26 +140,42 @@ def _with_102(doc, **deps):
 STATE = {"target": "1.0.1", "versions": ["1.0.0", "1.0.1"], "flagged": []}   # after the drop
 
 
-def test_a_dropped_version_is_not_flagged_so_a_copy_of_it_gives_no_second_review():
+def _state_after_drop():
+    return rules.outcome(rules.load(json.dumps(_json_pkg())), TAGS)["flagged"]
+
+
+@pytest.mark.parametrize("switch", [(), ("repository_dropped",)], ids=["a", "b"], indirect=True)
+def test_a_copy_of_a_dropped_version(switch):
+    """(b): the dropped version is not flagged, so its copy gives no second review. (a): it is
+    flagged, the base is 1.0.0, and the copy drops again: one REVIEW per release."""
     first = rules.outcome(rules.load(json.dumps(_json_pkg())), TAGS)
-    assert first["verdict"] == "REVIEW" and first["flagged"] == []
+    assert first["verdict"] == "REVIEW" and first["flagged"] == ([] if switch else ["1.0.1"])
     doc = _with_102(_json_pkg())
-    out = rules.outcome(rules.load(json.dumps(doc)), TAGS + ["v1.0.2"], STATE)
-    assert out["flags"] == [] and out["verdict"] == "IGNORED"
+    state = {"target": "1.0.1", "versions": ["1.0.0", "1.0.1"], "flagged": first["flagged"]}
+    out = rules.outcome(rules.load(json.dumps(doc)), TAGS + ["v1.0.2"], state)
+    assert (out["verdict"], out["fired"]) == (("IGNORED", []) if switch
+                                              else ("REVIEW", ["repository_dropped"]))
 
 
-def test_a_bad_dependency_after_a_drop_gives_alert_against_the_dropped_version():
+@pytest.mark.parametrize("switch", [(), ("repository_dropped",)], ids=["a", "b"], indirect=True)
+def test_a_bad_dependency_after_a_drop_gives_alert(switch):
+    """(b): the base is the dropped 1.0.1 and it is the pin target. (a): the base is 1.0.0 (the
+    drop fires again, with the dependency) and the pin target is 1.0.0."""
     doc = _with_102(_json_pkg(), evil="1.0.0")
-    out = rules.outcome(rules.load(json.dumps(doc)), TAGS + ["v1.0.2"], STATE)
+    state = {"target": "1.0.1", "versions": ["1.0.0", "1.0.1"], "flagged": _state_after_drop()}
+    out = rules.outcome(rules.load(json.dumps(doc)), TAGS + ["v1.0.2"], state)
     assert out["verdict"] == "ALERT" and out["bad"] == "1.0.2"
-    assert [(f["rule"], f["previous"]) for f in out["flags"]] == [("new_dependency", "1.0.1")]
-    assert out["good"] == "1.0.1"   # the dropped version can be the pin target
+    assert out["good"] == ("1.0.1" if switch else "1.0.0")
+    assert [(f["rule"], f["previous"]) for f in out["flags"]] == (
+        [("new_dependency", "1.0.1")] if switch else
+        [("new_dependency", "1.0.0"), ("repository_dropped", "1.0.0")])
 
 
-def test_the_pin_target_may_be_the_dropped_version_with_no_state():
+@pytest.mark.parametrize("switch", [(), ("repository_dropped",)], ids=["a", "b"], indirect=True)
+def test_the_pin_target_with_no_state(switch):
     doc = _with_102(rules.load(json.dumps(_json_pkg())), evil="1.0.0")
     out = rules.outcome(doc, TAGS + ["v1.0.2"])
-    assert out["verdict"] == "ALERT" and out["good"] == "1.0.1"
+    assert out["verdict"] == "ALERT" and out["good"] == ("1.0.1" if switch else "1.0.0")
 
 
 def test_github_owner_and_repo_ignore_case():
@@ -159,6 +188,7 @@ def test_github_owner_and_repo_ignore_case():
 
 
 # ---------- the reference: the last version that named a repository ----------
+
 
 A = "github:example-owner/pagelog-test-package"
 B = "github:attacker1/pkg"
@@ -192,21 +222,36 @@ def _walk(doc, n):
     return out
 
 
-def test_a_none_none_b_reviews_then_nothing_then_changed_against_a():
+@pytest.mark.parametrize("switch", [(), ("repository_dropped",)], ids=["a", "b"], indirect=True)
+def test_a_none_none_b_reviews_then_nothing_then_changed_against_a(switch):
+    """Under (a) the second check compares with 1.0.0 and drops again; (b) gives no fire."""
     got = _walk(_series(A, None, None, B), 4)
     assert got[0][:2] == ("REVIEW", ["repository_dropped"])
-    assert got[1][:2] == ("IGNORED", [])
+    assert got[1][:2] == (("IGNORED", []) if switch else ("REVIEW", ["repository_dropped"]))
     assert got[2][:2] == ("ALERT", ["repository_changed"])
     assert got[2][2] == [["repository attacker1/pkg differs from example-owner/pagelog-test-package at 1.0.0"]]
 
 
-def test_a_none_a_reviews_then_nothing():
+@pytest.mark.parametrize("switch", [(), ("repository_dropped",)], ids=["a", "b"], indirect=True)
+def test_a_none_a_reviews_then_nothing(switch):
     got = _walk(_series(A, None, A), 3)
     assert got[0][:2] == ("REVIEW", ["repository_dropped"]) and got[1][:2] == ("IGNORED", [])
 
 
-def test_a_b_b_fires_on_both_b_versions_each_against_a():
+def test_a_b_b_fires_on_both_b_versions_each_against_a_and_the_repeat_says_still():
     doc = _series(A, B, B)
-    for v in ("1.0.1", "1.0.2"):
-        f = [f for f in rules.flags_for(doc, v, ALLTAGS) if f["rule"] == "repository_changed"]
-        assert f and f[0]["evidence"][0].endswith("example-owner/pagelog-test-package at 1.0.0")
+    ev = {v: [f for f in rules.flags_for(doc, v, ALLTAGS) if f["rule"] == "repository_changed"]
+          for v in ("1.0.1", "1.0.2")}
+    assert ev["1.0.1"][0]["evidence"] == [
+        "repository attacker1/pkg differs from example-owner/pagelog-test-package at 1.0.0"]
+    assert ev["1.0.2"][0]["evidence"] == ["repository still attacker1/pkg, first changed in 1.0.1"]
+
+
+def test_the_same_repository_in_other_spellings_does_not_fire():
+    for old, new in [("git+https://github.com/x/y.git", "github:x/y"),
+                     ({"type": "git", "url": "git@github.com:x/y.git"}, "https://github.com/X/Y"),
+                     ("git+ssh://git@github.com/x/y.git", "x/y"),
+                     ("https://GitLab.com/a/b.git/", "git@gitlab.com:a/b.git"),
+                     ("gitlab:a/b", "git+https://gitlab.com/a/b")]:
+        assert fired(_series(old, new)) == [], (old, new)
+    assert fired(_series("https://gitlab.com/a/b", "https://gitlab.com/A/b")) == ["repository_changed"]

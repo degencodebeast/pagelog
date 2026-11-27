@@ -17,6 +17,7 @@ import json
 import re
 import unicodedata
 from typing import Any
+from urllib.parse import urlsplit
 
 from pagelog.core.interfaces import TooManyReleases
 
@@ -118,13 +119,50 @@ def _install(m: dict[str, Any]) -> dict[str, str]:
     return out
 
 
-def _repo(m: dict[str, Any]) -> str:
-    """The repository a manifest names: `owner/repo` on github.com, else its cleaned text,
-    else "" (no field)."""
+_HOSTS = {"github": "github.com", "gitlab": "gitlab.com", "bitbucket": "bitbucket.org"}
+_SCP = re.compile(r"[^@/\s]+@([^:/\s]+):(.+)", re.ASCII)
+
+
+def _norm(m: dict[str, Any]) -> tuple[str, str] | None:
+    """The repository a manifest names as (host, path), or None (no field). `urls.repo_of`
+    covers GitHub: an object {type,url} or a string; `github:x/y`; bare `x/y`; `git+https`,
+    `https` and `git` URLs; `.git`; a trailing slash. This adds the other forms: `git@host:x/y`,
+    `ssh://`, `http://`, `gitlab:` and `bitbucket:` shorthand, and any other host; the host is
+    lower case, `git+`, userinfo, port and `.git` are cut. Anything else keeps its cleaned text."""
     from pagelog.release import urls
+    gh = urls.repo_of(m)
+    if gh:
+        return "github.com", gh
     raw = m.get("repository")
     raw = raw.get("url") if isinstance(raw, dict) else raw
-    return urls.repo_of(m) or (clean(raw, 120) if isinstance(raw, str) else "")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    u = raw.strip()
+    u = u[4:] if u.startswith("git+") else u
+    host = path = ""
+    if "://" in u:
+        p = urlsplit(u)
+        host, path = (p.hostname or "").lower(), p.path
+    elif _SCP.fullmatch(u):
+        host, path = _SCP.fullmatch(u).group(1).lower(), _SCP.fullmatch(u).group(2)
+    elif u.split(":", 1)[0] in _HOSTS and ":" in u:
+        host, path = _HOSTS[u.split(":", 1)[0]], u.split(":", 1)[1]
+    path = path.strip("/")
+    path = path[:-4] if path.endswith(".git") else path
+    return (host, path) if host and path else ("", clean(raw, 120))
+
+
+def _repo(m: dict[str, Any]) -> str:
+    """The repository a manifest names: `owner/repo` on github.com, `host/path` elsewhere,
+    else its cleaned text, else "" (no field)."""
+    n = _norm(m)
+    return "" if not n else n[1] if n[0] in ("", "github.com") else f"{n[0]}/{n[1]}"
+
+
+def _key(m: dict[str, Any]) -> str:
+    """What two manifests are compared by: `_repo`, lower case on github.com."""
+    n = _norm(m)
+    return _repo(m).lower() if n and n[0] == "github.com" else _repo(m)
 
 
 def _has_tp(m: dict[str, Any]) -> bool:
@@ -145,13 +183,8 @@ def repository_changed(old: dict[str, Any], new: dict[str, Any],
     n = _repo(new)
     if not n:
         return "dropped" if _repo(old) else None
-    r = _repo(ref) if ref else ""
-    if not r:
-        return None
-    from pagelog.release import urls
-    if urls.repo_of(ref) and urls.repo_of(new):   # GitHub names ignore case
-        r, n = r.lower(), n.lower()
-    return "changed" if n != r else None
+    r = _key(ref) if ref else ""
+    return "changed" if r and _key(new) != r else None
 
 
 def _ref(doc: dict[str, Any], version: str, tags: list[str]) -> tuple[str, dict[str, Any]] | None:
@@ -215,8 +248,11 @@ def _flags(doc: dict[str, Any], version: str, tags: list[str], prev: str | None,
              [f"{prev} had a trusted publisher and provenance; {version} has neither"])
     repo = repository_changed(old, new, ref[1] if ref else None)
     if repo == "changed":
-        flag("repository_changed", [f"repository {_repo(new)} differs from {_repo(ref[1])} "
-                                    f"at {ref[0]}"])
+        fv = next(x for x in releases(doc) if semver_key(x) > semver_key(ref[0])
+                  and _key(doc["versions"][x]) == _key(new))   # the first release with this URL
+        flag("repository_changed", [
+            f"repository still {_repo(new)}, first changed in {fv}" if fv != version else
+            f"repository {_repo(new)} differs from {_repo(ref[1])} at {ref[0]}"])
     elif repo == "dropped":
         flag("repository_dropped", [f"repository dropped: {prev} named {_repo(old)}, "
                                     f"{version} names none"])
