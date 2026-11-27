@@ -253,7 +253,7 @@ def check(watch_id: str | None = None, replay: str | None = None) -> list[Receip
         mark = len(ledger.read(day))
         try:
             if w.kind == "npm":
-                out.append(interfaces.release_dispatch(w, replay))
+                out.append(interfaces.release_dispatch(w, replay=replay))
             else:
                 out.append(_check_one(w, replay))
         except BudgetExhausted as e:

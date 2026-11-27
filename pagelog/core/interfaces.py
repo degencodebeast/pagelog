@@ -433,7 +433,7 @@ def watch_verdict(change: dict[str, Any], score: dict[str, Any] | None,
 
 
 @_forward("pagelog.release", "dispatch")
-def release_dispatch(watch: WatchConfig) -> Receipt:
+def release_dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
     """Check one npm watch: tags, suspect rules, then the agent when a rule fires."""
     ...
 
