@@ -1,0 +1,2 @@
+[{"markdown": "# Demo pricing\n\nStarter plan: $20 per month.\n\nFooter: a test page that only the builder edits.\n",
+  "fetch": {"httpStatusCode": 200, "loadedUrl": "https://example.test/demo/pricing"}}]

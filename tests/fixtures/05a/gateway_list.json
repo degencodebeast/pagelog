@@ -1,0 +1,6 @@
+{"connections": [
+  {"provider": "apify", "id": "conn-apify"},
+  {"provider": "box", "id": "conn-box"},
+  {"provider": "openrouter", "id": "conn-openrouter"},
+  {"provider": "custom_api", "id": "conn-telegram"}
+]}

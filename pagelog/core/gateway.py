@@ -1,0 +1,85 @@
+"""Gateway client: one call, no redirect, no retry, refusal layers from the exact body."""
+import json
+from collections import Counter
+from typing import Any, Mapping
+
+import httpx
+
+from pagelog.core.interfaces import Layer, Refusal, Refused, Response, Unknown
+
+BASE = "https://api.sprites.dev/v1/gateway"
+LIST_URL = f"{BASE}/list"
+TRANSPORT: httpx.BaseTransport | None = None  # tests swap in a fake (seam S1)
+_urls: dict[str, str] | None = None
+
+
+def refusal_layer(text: str) -> Layer | None:
+    """Spec 5.2: the layer a 403 body names, or None when the body is not one of the three."""
+    t = text.lower()
+    if "endpoint is blocked by policy" in t:
+        return "our_block_list"
+    if "endpoint is not in allowed list" in t:
+        return "our_allow_list"
+    if "endpoint is not supported by the" in t and "connector" in t:
+        return "connector_list"
+    return None
+
+
+def send(method: str, url: str, body: bytes | None, headers: Mapping[str, str] | None,
+         timeout: float) -> Response:
+    """The one HTTP step. Any transport failure is Unknown; the original error is `__cause__`."""
+    try:
+        with httpx.Client(transport=TRANSPORT, follow_redirects=False, timeout=timeout) as c:
+            r = c.request(method, url, content=body, headers=dict(headers or {}))
+    except httpx.HTTPError as e:
+        raise Unknown(f"{method} {url} -> {type(e).__name__} (no retry)") from e
+    return Response(r.status_code, r.content, dict(r.headers))
+
+
+def classify(method: str, url: str, r: Response) -> Response:
+    """Return r when it is a usable 2xx; otherwise raise Refused or Unknown."""
+    call = f"{method} {url}"
+    text = r.body.decode("utf-8", "replace")
+    if r.status == 403:
+        layer = refusal_layer(text)
+        if layer is None:
+            raise Unknown(f"{call} -> 403 with an unknown body (no retry)")
+        raise Refused(Refusal(layer, 403, text[:500], call))
+    if not 200 <= r.status < 300:
+        raise Unknown(f"{call} -> HTTP {r.status} (no retry)")
+    if not r.body.strip():
+        raise Unknown(f"{call} -> HTTP {r.status} with an empty body (no retry)")
+    return r
+
+
+def call(method: str, url: str, body: bytes | None = None,
+         headers: Mapping[str, str] | None = None, timeout: float = 200) -> Response:
+    return classify(method, url, send(method, url, body, headers, timeout))
+
+
+def call_json(method: str, url: str, payload: Any = None, timeout: float = 200) -> Any:
+    body = json.dumps(payload).encode() if payload is not None else None
+    r = call(method, url, body, {"Content-Type": "application/json"} if body else None, timeout)
+    try:
+        return json.loads(r.body)
+    except ValueError as e:
+        raise Unknown(f"{method} {url} -> body is not JSON (no retry)") from e
+
+
+def urls() -> dict[str, str]:
+    """Provider -> base URL. Asked once per process; exactly one connection per provider."""
+    global _urls
+    if _urls is None:
+        items = call_json("GET", LIST_URL)["connections"]
+        counts = Counter(c["provider"] for c in items)
+        bad = sorted(p for p, n in counts.items() if n != 1)
+        if bad:
+            raise Unknown(f"not exactly one connection for: {', '.join(bad)}")
+        _urls = {c["provider"]: f"{BASE}/{c['provider']}/{c['id']}" for c in items}
+    return dict(_urls)
+
+
+def reset() -> None:
+    """Forget the cached connector list (tests)."""
+    global _urls
+    _urls = None

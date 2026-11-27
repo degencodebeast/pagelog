@@ -227,6 +227,12 @@ def receipt_new(kind: ReceiptKind, watch: str, **fields: Any) -> Receipt:
     ...
 
 
+@_forward("pagelog.core.receipt", "hash_block")
+def receipt_hashes(saved: SavedCopy, body_sha256: str | None) -> dict[str, Any]:
+    """The receipt `hashes` object for a saved copy; each hash names the bytes it covers."""
+    ...
+
+
 @_forward("pagelog.core.receipt", "load")
 def receipt_load(source: bytes | str | dict[str, Any]) -> Receipt:
     """Read receipt v1, v2 or v3 and return the v3 shape. Never rewrites the stored file."""
