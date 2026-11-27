@@ -20,6 +20,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 LOCK = os.path.join(ROOT, "uv.lock")
@@ -381,11 +383,71 @@ def last_receipt(stdout, slug):
     return recs[-1] if recs else {}
 
 
+RECEIPT_ID = re.compile(r"[a-z0-9-]+/\d{8}T\d{6}Z")  # pagelog/service/app.py:39
+PASS_WORD = '<div class="code">PASS</div>'  # pagelog/service/pages.py:226, the result box
+# The config rule, copied because the helper does not import pagelog (pagelog/core/config.py):
+#   24: PUBLIC_URL = re.compile(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)*")
+#   36: if not isinstance(url, str) or (url and (len(url) > 200 or not PUBLIC_URL.fullmatch(url))):
+# Here the path part is dropped: the base is a host only, so no userinfo, ?, #, \ or path.
+BASE_URL = re.compile(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?")
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **kw):
+        return None  # a 3xx comes back as an HTTPError with its status; nothing is followed
+
+
+def http_get(url):
+    """One plain GET with no secret header, cookie or body. It never follows a redirect. An HTTP
+    error or a 3xx is a status, not an exception."""
+    opener = urllib.request.build_opener(NoRedirect)
+    try:
+        with opener.open(urllib.request.Request(url, method="GET"), timeout=20) as r:
+            return r.status, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")
+
+
+def live_pages(args):
+    """Read only and free: GET / and GET /verify/<receipt> through the public URL. No route it
+    calls makes a paid call (pagelog/service/app.py:6)."""
+    ev = evidence_dir(args)
+    base = os.environ.get("PAGELOG_PUBLIC_URL", "")
+    rid = os.environ.get("PAGELOG_LIVE_RECEIPT", "")
+    if not (len(base) <= 200 and BASE_URL.fullmatch(base) and RECEIPT_ID.fullmatch(rid)):
+        print("Set PAGELOG_PUBLIC_URL (the config public_url: https:// and a host, no path) and "
+              "PAGELOG_LIVE_RECEIPT (a receipt id <watch>/<YYYYMMDDTHHMMSSZ> whose re-check is PASS).")
+        return 2
+    log, checks = [], []
+    for name, path, want_pass in (("home", "/", False), ("verify", f"/verify/{rid}", True)):
+        status, body = http_get(base + path)
+        log.append(f"GET {path} -> {status}\n")
+        with open(os.path.join(ev, f"pages-live-{name}.html"), "w") as fh:
+            fh.write(mask(body))
+        if 300 <= status < 400:
+            checks.append((f"redirect {status}", False, path))
+            break
+        checks.append((f"GET {path} is 200", status == 200, str(status)))
+        if want_pass:
+            checks.append((f"GET {path} shows the PASS word", PASS_WORD in body,
+                           "found" if PASS_WORD in body else "missing"))
+    for name, good, detail in checks:
+        log.append(f"  live [{'ok' if good else 'FAIL'}] {name}: {detail}\n")
+    bad = next((n for n, good, _ in checks if not good), None)
+    result = f"PASS pages (live): {rid}" if bad is None else f"FAIL pages (live): {bad}"
+    with open(os.path.join(ev, "pages-live-log.txt"), "w") as fh:
+        fh.write("".join(log) + result + "\n")
+    print("".join(log) + result)
+    return 0 if bad is None else 1
+
+
 def live(args):
     if not (args.live and os.environ.get("PAGELOG_LIVE") == "1"):
         print("REFUSED: live mode makes paid calls and sends a real Telegram message.\n"
               "The builder starts it with `--live` and PAGELOG_LIVE=1. Use default mode instead.")
         return 3
+    if args.name == "pages":
+        return live_pages(args)
     if args.name != "page-loop":
         print(f"FAIL {args.name}: no live driver yet")
         return 1

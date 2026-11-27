@@ -1,6 +1,6 @@
 # One-tap pin PR
 
-Status: not built.
+Status: not driven live yet.
 
 ## Sub-features
 
