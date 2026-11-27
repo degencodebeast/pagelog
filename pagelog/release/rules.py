@@ -1,8 +1,12 @@
-"""The four suspect rules (spec 6, Number rule, package form; TC11). Code only, never the model.
+"""The suspect rules (spec 6, Number rule, package form; TC11; TC66 Q-13a-4). Code only, never
+the model.
 
-A flag compares the target version with the version just below it (semver order, no
-prereleases). The target is `dist-tags.latest`, else the highest version. The flag shape is
-fixed, because `verify` replays these rules on the saved raw bytes and the saved tag list:
+With no state from a last check, a flag compares the target version with the version just
+below it (semver order, no prereleases). The target is `dist-tags.latest`, else the highest
+version. With the state of the last check (`last`), every version published since then is
+compared with the last version that check saw (at most `MAX_WALK`), and a version seen then
+and gone now is flagged. The flag shape is fixed, because `verify` replays these rules on the
+saved raw bytes and the saved tag list:
 
     {"rule": <one of RULES>, "package": <name>, "version": <target>, "previous": <version or
      None>, "evidence": [<short code-built lines>]}
@@ -14,11 +18,16 @@ import re
 import unicodedata
 from typing import Any
 
-RULES = ("no_matching_tag", "new_dependency", "new_install_script", "trusted_publisher_dropped")
+from pagelog.core.interfaces import TooManyReleases
+
+RULES = ("no_matching_tag", "new_dependency", "new_install_script", "trusted_publisher_dropped",
+         "repository_changed", "version_removed")
 INSTALL_SCRIPTS = ("preinstall", "install", "postinstall")
+INSTALL_FLAGS = ("gypfile", "hasInstallScript")   # `true` counts as an install script
+MAX_WALK = 20
 _SEMVER = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?",
                      re.ASCII)
-_MAPS = ("dependencies", "optionalDependencies", "scripts")
+_MAPS = ("dependencies", "optionalDependencies", "peerDependencies", "scripts")
 _OBJECTS = ("_npmUser", "dist")
 # G12: flags only, on package READMEs. No bare "score".
 INJECTION = {"ignore previous": r"ignore\s+(?:all\s+)?previous", "rate this": r"rate\s+this",
@@ -93,7 +102,25 @@ def previous(doc: dict[str, Any], version: str) -> str | None:
 
 
 def _deps(m: dict[str, Any]) -> dict[str, str]:
-    return {**(m.get("optionalDependencies") or {}), **(m.get("dependencies") or {})}
+    return {**(m.get("peerDependencies") or {}), **(m.get("optionalDependencies") or {}),
+            **(m.get("dependencies") or {})}
+
+
+def _install(m: dict[str, Any]) -> dict[str, str]:
+    """Install scripts by name, with their text; `gypfile` and `hasInstallScript` count too."""
+    s = m.get("scripts") or {}
+    out = {k: s[k] for k in INSTALL_SCRIPTS if k in s}
+    out.update({k: "true" for k in INSTALL_FLAGS if m.get(k) is True})
+    return out
+
+
+def _repo(m: dict[str, Any]) -> str:
+    """The repository a manifest names: `owner/repo` on github.com, else its cleaned text,
+    else "" (no field)."""
+    from pagelog.release import urls
+    raw = m.get("repository")
+    raw = raw.get("url") if isinstance(raw, dict) else raw
+    return urls.repo_of(m) or (clean(raw, 120) if isinstance(raw, str) else "")
 
 
 def _has_tp(m: dict[str, Any]) -> bool:
@@ -104,14 +131,24 @@ def _has_prov(m: dict[str, Any]) -> bool:
     return bool(((m.get("dist") or {}).get("attestations") or {}).get("provenance"))
 
 
+def repository_changed(old: dict[str, Any], new: dict[str, Any]) -> bool:
+    """Q-13d-D, default D2: both versions name a repository and the two differ.
+    D1 (a missing field counts as changed) is: `return _repo(new) != _repo(old)`."""
+    return bool(_repo(new) and _repo(old)) and _repo(new) != _repo(old)
+
+
 def tag_matches(name: str, version: str, tags: list[str]) -> bool:
     return bool({version, f"v{version}", f"{name}@{version}"} & set(tags))
 
 
-def flags_for(doc: dict[str, Any], version: str, tags: list[str]) -> list[dict[str, Any]]:
+def flags_for(doc: dict[str, Any], version: str, tags: list[str],
+              prev: str | None = None,
+              first: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """Flags of `version` against `prev` (default: the release just below it). `first` maps a
+    dependency to the flagged release that first added it, for the "still carries" line."""
     name = doc.get("name") if isinstance(doc.get("name"), str) else ""
     new = doc["versions"][version]
-    prev = previous(doc, version)
+    prev = prev or previous(doc, version)
     old = doc["versions"][prev] if prev else None
     out: list[dict[str, Any]] = []
 
@@ -124,40 +161,188 @@ def flags_for(doc: dict[str, Any], version: str, tags: list[str]) -> list[dict[s
         flag("no_matching_tag", [f"no tag {version} or v{version} in the {len(tags)} saved tags"])
     if old is None:
         return out
-    added = added_dependencies(doc, version)
+    added = sorted(set(_deps(new)) - set(_deps(old)))
     if added:
-        flag("new_dependency", [f"{clean(d, 100)}@{clean(_deps(new)[d], 50)} is new since {prev}"
-                                for d in added])
-    new_s, old_s = new.get("scripts") or {}, old.get("scripts") or {}
-    scripts = [s for s in INSTALL_SCRIPTS if s in new_s and s not in old_s]
+        flag("new_dependency", [
+            f"still carries {clean(d, 100)} first added in {first[d]} "
+            f"({clean(d, 100)}@{clean(_deps(new)[d], 50)}, not in {prev})"
+            if (first or {}).get(d, version) != version else
+            f"{clean(d, 100)}@{clean(_deps(new)[d], 50)} is new since {prev}" for d in added])
+    new_i, old_i = _install(new), _install(old)
+    scripts = [s for s in new_i if new_i[s] != old_i.get(s)]
     if scripts:
-        flag("new_install_script", [f"{s} script is new since {prev}" for s in scripts])
+        flag("new_install_script", [f"{s} script {'is new' if s not in old_i else 'changed'} "
+                                    f"since {prev}" for s in scripts])
     if _has_tp(old) and _has_prov(old) and not _has_tp(new) and not _has_prov(new):
         flag("trusted_publisher_dropped",
              [f"{prev} had a trusted publisher and provenance; {version} has neither"])
+    if repository_changed(old, new):
+        flag("repository_changed", [f"repository {_repo(new) or 'none'} differs from "
+                                    f"{_repo(old) or 'none'} at {prev}"])
     return out
 
 
-def added_dependencies(doc: dict[str, Any], version: str) -> list[str]:
-    prev = previous(doc, version)
-    if prev is None:
-        return []
-    return sorted(set(_deps(doc["versions"][version])) - set(_deps(doc["versions"][prev])))
-
-
-def suspect(record: bytes, tags: list[str]) -> list[dict[str, Any]]:
-    doc = load(record)
+def check(doc: dict[str, Any], tags: list[str],
+          last: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """The flags of one check. `last` is the state of the last live check:
+    {"target", "versions", "flagged"}; None (or no `versions`) means no state."""
     v = target(doc)
-    return flags_for(doc, v, tags) if v else []
+    seen = last.get("versions") if isinstance(last, dict) else None
+    if not isinstance(seen, list):
+        return flags_for(doc, v, tags) if v else []
+    name = doc.get("name") if isinstance(doc.get("name"), str) else ""
+    flagged = set(last.get("flagged") or [])
+    gone = [{"rule": "version_removed", "package": name, "version": x, "previous": None,
+             "evidence": [f"{clean(x, 50)} was in the registry at the last check and is gone now"
+                          + (" (it was flagged)" if x in flagged else "")]}
+            for x in sorted((x for x in seen if isinstance(x, str) and x not in doc["versions"]),
+                            key=lambda x: semver_key(x) or (0,))]
+    new = new_versions(doc, last)
+    if len(new) > MAX_WALK:
+        raise TooManyReleases(len(new), MAX_WALK)
+    if no_clean_base(doc, last):   # never a flagged base, never the release below as a fallback
+        return gone
+    first: dict[str, str] = {}
+    for fv in sorted((x for x in flagged if x in doc["versions"]), key=semver_key):
+        for d in _deps(doc["versions"][fv]):
+            first.setdefault(d, fv)
+    if not new:
+        return (flags_for(doc, v, tags, _below(doc, last, v), first) if v else []) + gone
+    b = walk_base(doc, last)
+    return [f for x in new for f in flags_for(doc, x, tags, b, first)] + gone
 
 
-def good_version(doc: dict[str, Any], bad: str, tags: list[str]) -> str | None:
-    """TC2: the newest release below `bad` that has no suspect flag of its own."""
+def _below(doc: dict[str, Any], last: dict[str, Any], v: str) -> str | None:
+    """With state and nothing new: the release just below `v`, or, when that one is flagged,
+    the last unflagged version seen below it (None when there is none)."""
+    p = previous(doc, v)
+    if p is None or p not in set(last.get("flagged") or []):
+        return p
+    return walk_base(doc, {**last, "target": p})
+
+
+def no_clean_base(doc: dict[str, Any], last: dict[str, Any] | None) -> bool:
+    """With state: the check needs an earlier version to compare with, and every candidate
+    is flagged. The check then gives UNKNOWN "no clean earlier version to compare"."""
+    if not isinstance((last or {}).get("versions"), list):
+        return False
+    if new_versions(doc, last):
+        return walk_base(doc, last) is None
+    v = target(doc)
+    return v is not None and previous(doc, v) is not None and _below(doc, last, v) is None
+
+
+def walk_base(doc: dict[str, Any], last: dict[str, Any]) -> str | None:
+    """Q-13d-3, default (b): the last unflagged version seen (not above the last target) that
+    is still in the registry; None means each new version is compared with the one below it.
+    (a) "the last target, even if flagged" is:
+    `return last.get("target") if last.get("target") in doc["versions"] else None`."""
+    flagged, top = set(last.get("flagged") or []), semver_key(last.get("target"))
+    ok = [x for x in last.get("versions") or [] if x in doc["versions"] and x not in flagged
+          and semver_key(x) and (top is None or semver_key(x) <= top)]
+    return max(ok, key=semver_key) if ok else None
+
+
+def new_versions(doc: dict[str, Any], last: dict[str, Any] | None) -> list[str]:
+    """Versions published since the last check, lowest first; [] with no state."""
+    seen = last.get("versions") if isinstance(last, dict) else None
+    return [x for x in releases(doc) if x not in seen] if isinstance(seen, list) else []
+
+
+def base(doc: dict[str, Any], last: dict[str, Any] | None) -> str | None:
+    """The version the check compares with (the tag rule reads its repository)."""
+    v = target(doc)
+    if not isinstance((last or {}).get("versions"), list):
+        return previous(doc, v) if v else None
+    if new_versions(doc, last):
+        return walk_base(doc, last)
+    return _below(doc, last, v) if v else None
+
+
+def suspect(record: bytes, tags: list[str],
+            last: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    return check(load(record), tags, last)
+
+
+def _carried(doc: dict[str, Any], flags: list[dict[str, Any]]) -> tuple[set, set]:
+    """Dependencies and install scripts (name, text) that the flagged releases added."""
+    deps: set = set()
+    scripts: set = set()
+    for f in flags:
+        v, p = f["version"], f["previous"]
+        if p is None or v not in doc["versions"] or p not in doc["versions"]:
+            continue
+        new, old = doc["versions"][v], doc["versions"][p]
+        deps |= set(_deps(new)) - set(_deps(old))
+        scripts |= set(_install(new).items()) - set(_install(old).items())
+    return deps, scripts
+
+
+def added_by(doc: dict[str, Any], flags: list[dict[str, Any]]) -> list[str]:
+    return sorted(_carried(doc, flags)[0])
+
+
+def good_version(doc: dict[str, Any], bad: str, tags: list[str],
+                 flags: list[dict[str, Any]] | None = None,
+                 exclude: set[str] | None = None) -> str | None:
+    """TC2: the newest release below `bad` that has no suspect flag of its own, is not in
+    `exclude` (versions flagged by this check or an earlier one), and carries no dependency or
+    install script that a flagged release added (`flags`, default: `bad`'s)."""
     key = semver_key(bad)
+    deps, scripts = _carried(doc, flags if flags is not None else flags_for(doc, bad, tags))
     for v in reversed(releases(doc)):
-        if semver_key(v)[3] == 1 and semver_key(v) < key and not flags_for(doc, v, tags):
+        m = doc["versions"][v]
+        if semver_key(v)[3] == 1 and semver_key(v) < key and v not in (exclude or set()) \
+                and not flags_for(doc, v, tags) \
+                and not set(_deps(m)) & deps and not set(_install(m).items()) & scripts:
             return v
     return None
+
+
+NO_CLEAN = "no clean earlier version to compare"
+
+
+def outcome(doc: dict[str, Any], tags: list[str],
+            last: dict[str, Any] | None = None) -> dict[str, Any]:
+    """What the rules decide for one check, before the agent and the pin. `dispatch` and the
+    re-check both use it. `verdict` is the verdict before the pin step ("ALERT" may still end
+    as UNKNOWN "fix not prepared"). `seen`: nothing new, nothing gone, and the same target and
+    rules as the pointer (`state_rules`). `stopped`: the UNKNOWN text, or None."""
+    try:
+        flags, stopped = check(doc, tags, last), None
+    except TooManyReleases as e:
+        flags, stopped = [], str(e)
+    gone = [f["version"] for f in flags if f["rule"] == "version_removed"]
+    if stopped is None and no_clean_base(doc, last):
+        stopped = NO_CLEAN + (f"; version removed: {', '.join(clean(v, 50) for v in gone)}"
+                              if gone else "")
+    fired = sorted({f["rule"] for f in flags})
+    suspects = [f["version"] for f in flags if f["rule"] != "version_removed"]
+    bad = max(suspects, key=semver_key) if suspects else None
+    before = set((last or {}).get("flagged") or [])
+    flagged = sorted(before | set(suspects), key=lambda x: semver_key(x) or (0,))
+    seen = bool(last) and not new_versions(doc, last) and not gone \
+        and last.get("target") == target(doc) and last.get("rules") == fired
+    if stopped:
+        verdict = "UNKNOWN"
+    elif not flags or seen:
+        verdict = "NO CHANGE" if seen else "IGNORED"
+    elif bad is None:
+        verdict = "ALERT" if set(gone) & before else "REVIEW"
+    else:
+        verdict = "ALERT"
+    good = good_version(doc, bad, tags, flags, set(flagged)) if verdict == "ALERT" and bad \
+        else None
+    return {"flags": flags, "fired": fired, "stopped": stopped, "seen": seen, "bad": bad,
+            "flagged": flagged, "verdict": verdict, "good": good}
+
+
+def state_rules(doc: dict[str, Any], tags: list[str], flagged: list[str]) -> list[str]:
+    """The rules the pointer keeps: what the next check with nothing new and nothing gone
+    gives, so a check with a walk and one without share one key (one card per target)."""
+    v = target(doc)
+    state = {"target": v, "versions": releases(doc), "flagged": flagged}
+    return sorted({f["rule"] for f in check(doc, tags, state)}) if v else []
 
 
 def notes(doc: dict[str, Any], tags: list[str] | None) -> list[str]:

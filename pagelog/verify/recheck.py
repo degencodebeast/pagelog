@@ -102,14 +102,35 @@ def _copy_hash_check(copy: bytes, rcpt: Receipt) -> tuple[str | None, str]:
 
 def _package(copy: bytes, rcpt: Receipt) -> dict[str, Any]:
     try:
-        flags = I.release_suspect(copy, rcpt.get("tags") or [])
+        flags = I.release_suspect(copy, rcpt.get("tags") or [],
+                                  (rcpt.get("package") or {}).get("last_seen"))
     except NotImplementedError:
         return _out("RECORD ONLY", "suspect rules not built yet: the copy hash was checked, "
                     "the rules were not replayed", rcpt, recorded_not_rerun=True)
+    except I.TooManyReleases as e:  # a true "too many releases" receipt stops the same way
+        if str(e) == rcpt.get("rule"):
+            return _out("PASS", f"copy hash matches; the rules stop as the receipt says: {e}", rcpt)
+        return _out("MISMATCH", f"suspect rules stopped: {str(e)[:200]}", rcpt)
+    except ValueError as e:
+        return _out("MISMATCH", f"suspect rules stopped: {str(e)[:200]}", rcpt)
     fired = sorted({f["rule"] for f in flags})
-    saved = sorted((rcpt.get("package") or {}).get("rules_fired") or [])
+    pkg = rcpt.get("package") or {}
+    saved = sorted(pkg.get("rules_fired") or [])
     if fired != saved:
         return _out("MISMATCH", f"suspect rules fired {fired}, the receipt says {saved}", rcpt)
+    if "last_seen" in pkg:  # a 13d receipt: the verdict and the pin target re-check too
+        want = I.release_outcome(copy, rcpt.get("tags") or [], pkg["last_seen"])
+        got = rcpt.get("verdict")
+        # Q-13d-16: only a recomputed ALERT may end as UNKNOWN, and only with the fix step
+        # named as the reason ("<rules>; fix not prepared: <problems>", from dispatch) and no
+        # fix card sent (Q-13d-17: a card goes out only after the fix is prepared).
+        if got != want["verdict"] and not (want["verdict"] == "ALERT" and got == "UNKNOWN"
+                                           and "; fix not prepared: " in (rcpt.get("rule") or "")
+                                           and pkg.get("card_id") is None):
+            return _out("MISMATCH", f"verdict {got}, the rules give {want['verdict']}", rcpt)
+        if pkg.get("good") != want["good"]:
+            return _out("MISMATCH", f"good pin target {pkg.get('good')}, the rules give "
+                        f"{want['good']}", rcpt)
     return _out("PASS", "copy hash and suspect rules match the receipt", rcpt)
 
 

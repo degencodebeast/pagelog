@@ -32,7 +32,8 @@ def _seen_path(watch: str) -> Path:
 
 
 def _seen(watch: str) -> dict[str, Any] | None:
-    """The last live result told for this watch: {"target", "rules"}."""
+    """The last live result told for this watch: {"target", "rules", "versions", "flagged"}.
+    A pointer from before ticket 13d has no `versions`: the rules then run with no walk."""
     try:
         got = json.loads(_seen_path(watch).read_text())
     except (FileNotFoundError, ValueError):
@@ -40,11 +41,13 @@ def _seen(watch: str) -> dict[str, Any] | None:
     return got if isinstance(got, dict) else None
 
 
-def _mark_seen(watch: str, version: str, fired: list[str]) -> None:
+def _mark_seen(watch: str, version: str, fired: list[str], versions: list[str],
+               flagged: list[str]) -> None:
     p = _seen_path(watch)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"target": version, "rules": fired}))
+    tmp.write_text(json.dumps({"target": version, "rules": fired, "versions": versions,
+                               "flagged": flagged}))
     tmp.replace(p)
 
 
@@ -116,8 +119,9 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
 
     # 1b. the tag list (TC11): a code step, not the agent. The repository comes from the
     # previous version's manifest: the release under check is the attacker's input.
+    last = None if replay else _seen(watch.slug)
     target = rules.target(doc)
-    prev = rules.previous(doc, target) if target else None
+    prev = rules.base(doc, last)
     repo, tags = (urls.repo_of(doc["versions"][prev]) if prev else None), None
     if repo:
         try:
@@ -128,18 +132,24 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
             pass
 
     # 2. suspect rules
-    flags = rules.suspect(record, tags or [])
-    fired = sorted({f["rule"] for f in flags})
-    # Seen means: this target with these rules was told at a live check. A failed tag read
-    # never counts as seen, so the next check reads the tags again.
-    seen = not replay and _seen(watch.slug) == {"target": target, "rules": fired}
+    # The rules decide (`rules.outcome`, also used by the re-check). Seen means: nothing new,
+    # nothing gone, and this target with these rules was told at a live check. A failed tag
+    # read never counts as seen, so the next check reads the tags again.
+    o = rules.outcome(doc, tags or [], last)
+    flags, fired, bad, flagged = o["flags"], o["fired"], o["bad"], o["flagged"]
     may_mark = not replay and target is not None and not (repo and tags is None)
+
+    def mark() -> None:
+        if may_mark:
+            _mark_seen(watch.slug, target, rules.state_rules(doc, tags or [], flagged),
+                       rules.releases(doc), flagged)
     evidence = [e for f in flags for e in f["evidence"]] + rules.notes(doc, tags)
     readme = doc.get("readme") or ((doc["versions"].get(target) or {}).get("readme") or "")
     readme = readme if isinstance(readme, str) else ""
-    pkg: dict[str, Any] = {"name": package, "good": None, "bad": target if flags else None,
+    pkg: dict[str, Any] = {"name": package, "good": None, "bad": bad,
                            "rules_fired": fired, "evidence": evidence,
-                           "card_id": None, "stopped_early": False, "exposure": None}
+                           "card_id": None, "stopped_early": False, "exposure": None,
+                           "last_seen": last}
     fields: dict[str, Any] = dict(
         copy_filename=saved.name, hashes=receipt.hash_block(saved, None), box_path=saved.box_path,
         box_file_id=saved.box_file_id, file_bytes=len(record), tags=tags,
@@ -149,17 +159,27 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
         return receipt.new("package", watch.slug, verdict=verdict, rule=rule, cost=_cost(items),
                            refusals=refusals, package=pkg, **fields)
 
+    if o["stopped"]:  # never marked: nothing goes unchecked, and it is never NO CHANGE
+        r = package_receipt("UNKNOWN", o["stopped"])
+        _tell(r)
+        return _write(r)
     if not flags:
-        if may_mark:
-            _mark_seen(watch.slug, target, fired)
-        return _write(package_receipt("NO CHANGE" if seen else "IGNORED",
-                                      f"no suspect rule fired on {package} {target}"))
-    if seen:  # a card for this release and these rules went out before
+        mark()
+        return _write(package_receipt(o["verdict"], f"no suspect rule fired on {package} {target}"))
+    if o["seen"]:  # a card for this release and these rules went out before
         return _write(package_receipt("NO CHANGE", f"{package} {target} was checked before"))
+    if bad is None:  # only "version removed": one plain alert, no agent, no pin
+        gone = [f["version"] for f in flags]
+        r = package_receipt(o["verdict"], "version removed: "
+                            f"{', '.join(rules.clean(v, 50) for v in gone)}")
+        _tell(r)
+        if r["alert"]:
+            mark()
+        return _write(r)
 
     # 3. the agent
     inv = agent.investigate(flags, {"watch": watch.slug, "stamp": stamp, "doc": doc,
-                                    "replay": bool(replay)})
+                                    "last": last, "replay": bool(replay)})
     items += inv["cost_items"]
     refusals += inv["refusals"]
     pkg["stopped_early"] = inv["stopped_early"]
@@ -170,9 +190,9 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
     rule = f"{label}suspect rules fired: {', '.join(pkg['rules_fired'])}"
 
     # 4. the pin
-    good = rules.good_version(doc, target, tags or [])
+    good = o["good"]
     pkg["good"] = good
-    added = rules.added_dependencies(doc, target)
+    added = rules.added_by(doc, flags)
     try:
         if good is None:
             raise ValueError("no earlier version without a suspect flag")
@@ -202,6 +222,5 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
         r["alert"] = {"message_id": sent.message_id, "date": sent.date,
                       "prefix": saved.file_sha256[:16], "prefix_of": "file_sha256"}
         r["package"]["card_id"] = sent.card.id
-        if may_mark:  # only a sent card marks the release seen; a failure tries again
-            _mark_seen(watch.slug, target, fired)
+        mark()  # only a sent card marks the release seen; a failure tries again
     return _write(r)

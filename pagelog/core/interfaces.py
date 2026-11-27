@@ -78,6 +78,15 @@ class BudgetExhausted(Exception):
         self.resumes_on = resumes_on
 
 
+class TooManyReleases(ValueError):
+    """More releases since the last check than the walk takes: the check gives UNKNOWN.
+    str(error) is the receipt's rule text."""
+
+    def __init__(self, count: int, cap: int):
+        super().__init__(f"too many releases: {count} since the last check (at most {cap})")
+        self.count, self.cap = count, cap
+
+
 @dataclass(frozen=True)
 class SavedCopy:
     name: str            # <UTC>.copy.md, <UTC>.copy.json or <UTC>.release-page.md
@@ -458,7 +467,16 @@ def release_npm_record(package: str, cost: dict[str, Any] | None = None) -> byte
 
 
 @_forward("pagelog.release", "suspect")
-def release_suspect(record: bytes, tags: list[str]) -> list[dict[str, Any]]:
+def release_suspect(record: bytes, tags: list[str],
+                    last: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """`last`: the state of the last live check the receipt used (`package.last_seen`)."""
+    ...
+
+
+@_forward("pagelog.release", "outcome")
+def release_outcome(record: bytes, tags: list[str],
+                    last: dict[str, Any] | None = None) -> dict[str, Any]:
+    """What the rules decide for one check: "verdict" (before the pin step), "bad", "good"."""
     ...
 
 

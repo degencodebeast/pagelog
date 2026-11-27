@@ -10,8 +10,8 @@ import re
 from typing import Any
 from urllib.parse import urlsplit
 
-_OWNER = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
-_REPO = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}")
+from pagelog.core import interfaces as I
+
 _NPM_NAME = re.compile(r"(?:@[a-z0-9~][a-z0-9-._~]*/)?[a-z0-9~][a-z0-9-._~]*")  # no leading "-": it would be an npm option
 _SHORT = re.compile(r"(?:github:)?([^/:@\s]+)/([^/:@\s]+)")
 
@@ -19,9 +19,10 @@ _SHORT = re.compile(r"(?:github:)?([^/:@\s]+)/([^/:@\s]+)")
 def _pair(owner: str, repo: str) -> str | None:
     if repo.endswith(".git"):
         repo = repo[:-4]
-    if not (_OWNER.fullmatch(owner) and _REPO.fullmatch(repo)) or ".." in repo:
+    try:
+        return I.config_check_repo(f"{owner}/{repo}")
+    except ValueError:
         return None
-    return f"{owner}/{repo}"
 
 
 def repo_of(doc: dict[str, Any]) -> str | None:
@@ -53,14 +54,14 @@ def package_name_ok(name: str) -> bool:
     return isinstance(name, str) and len(name) <= 214 and bool(_NPM_NAME.fullmatch(name))
 
 
-def release_page_urls(doc: dict[str, Any]) -> list[str]:
-    """The allowed list for `release_page`, best first. The repository comes from the previous
-    version's manifest, as for the tag rule: the release under check is the attacker's input."""
+def release_page_urls(doc: dict[str, Any], last: dict[str, Any] | None = None) -> list[str]:
+    """The allowed list for `release_page`, best first. The repository comes from the manifest
+    of the version the check compares with (`rules.base`), as for the tag rule: the release
+    under check is the attacker's input. With no clean base there is no repository URL."""
     from pagelog.release import rules
     out = []
     versions = doc.get("versions") if isinstance(doc.get("versions"), dict) else {}
-    target = rules.target(doc) if versions else None
-    prev = rules.previous(doc, target) if target else None
+    prev = rules.base(doc, last) if versions else None
     repo = repo_of(versions[prev]) if prev else None
     if repo:
         out.append(f"https://github.com/{repo}/releases")
