@@ -4,8 +4,8 @@ Three scripts for the controller. They need the `sprite` CLI on the laptop; the 
 
 | Script | When | What it does |
 |---|---|---|
-| `deploy.sh` | once, before the DNS policy, with the builder's yes | Node and npm check, code sync, networked `uv sync --frozen --no-dev`, connector check, `secrets.toml`, `config.toml`, sleep and wake check, `pagelog watch list` |
-| `redeploy.sh` | after each merge that touches runtime code, with the builder's yes | lock check, code sync and `uv sync --frozen --no-dev --offline` only |
+| `deploy.sh` | once, before the DNS policy, with the builder's yes | Node and npm check, code sync, networked `uv sync --locked --no-dev`, connector check, `secrets.toml`, `config.toml`, sleep and wake check, `pagelog watch list` |
+| `redeploy.sh` | after each merge that touches runtime code, with the builder's yes | lock check, code sync and `uv sync --locked --no-dev --offline` only |
 | `set-dns-policy.sh` | once, after a redeploy, with the builder's yes | sets `dns-policy.json` as the Sprite's DNS allowlist, reads it back, proves a denied host gives layer `dns` and the gateway still works |
 
 ## Usage
@@ -75,20 +75,22 @@ The Sprite checks run the synced code, so redeploy this commit first.
 
 Each step needs the builder's yes and a line in the actions log first. Stop at the first failure.
 
-0. Prove the offline install before the policy. Run `deploy/redeploy.sh --live --sprite hack-pagelog` (offline `uv sync`), then force a rebuild of the project from the Sprite's uv cache: `sprite exec -s hack-pagelog -- bash -lc 'cd /home/sprite/pagelog-src && uv sync --frozen --no-dev --offline --reinstall-package pagelog'`. Both must succeed (this covers the `uv_build` build backend). Else stop: the policy is not set.
+0. Prove the offline install before the policy. Run `deploy/redeploy.sh --live --sprite hack-pagelog` (offline `uv sync`), then force a rebuild of the project from the Sprite's uv cache: `sprite exec -s hack-pagelog -- bash -lc 'cd /home/sprite/pagelog-src && uv sync --locked --no-dev --offline --reinstall-package pagelog'`. Both must succeed (this covers the `uv_build` build backend). Else stop: the policy is not set. If the redeploy stops with "no installed-lock marker" (a Sprite deployed before the marker existed), run `redeploy.sh --live --sprite hack-pagelog --online` once first, then the offline redeploy.
 1. `deploy/set-dns-policy.sh --live --sprite hack-pagelog`, with its output saved as the ticket evidence.
 
 On the Sprite every process starts Pagelog as `.venv/bin/pagelog` or `uv run --no-sync`, never a plain `uv run`. To clear the policy, POST `{"rules": []}` (no enforcement); that needs the builder's yes too.
 
 ### How the venv is installed
 
-- `deploy.sh` runs before the policy. It runs a networked `uv sync --frozen --no-dev`: the exact versions in `uv.lock`, without the dev group (`pytest`, `hypothesis`).
-- `redeploy.sh` runs `uv sync --frozen --no-dev --offline` against the persistent venv on the Sprite. It never downloads, so it works with the policy on, as long as no runtime package changed.
+- `deploy.sh` runs before the policy. It runs a networked `uv sync --locked --no-dev`: the exact versions in `uv.lock`, without the dev group (`pytest`, `hypothesis`). `--locked` (not `--frozen`) also stops when `uv.lock` does not match `pyproject.toml`; it works offline too.
+- `redeploy.sh` runs `uv sync --locked --no-dev --offline` against the persistent venv on the Sprite. It never downloads, so it works with the policy on, as long as no runtime package changed.
+- After a good sync, both write the installed-lock marker `/home/sprite/pagelog-src.installed-uv.lock` (a copy of the `uv.lock` just installed, beside the code folder, so the code sync never touches it). A failed sync leaves the old marker.
+- If the code sync worked but `uv sync` failed, the script stops: the new code is on the Sprite with the old venv. Do not start or restart the service then. Fix the cause and redeploy; the lock check sees the change, because the marker is still the old one.
 - Every later Sprite step uses `uv run --no-sync`. A plain `uv run` (also `--locked`) installs the dev group first, which needs PyPI.
 
 ### Lock check before each redeploy
 
-With the policy on, PyPI is denied. So `redeploy.sh` first reads the Sprite's last deployed `uv.lock` and `/.sprite/policy/network.json`, and compares the runtime packages (the project's dependencies and all they pull in, never the dev group) with `uv.lock` in `HEAD` (`lock_runtime.py`). Nothing is synced before this check.
+With the policy on, PyPI is denied. So `redeploy.sh` first reads the installed-lock marker and `/.sprite/policy/network.json` from the Sprite, and compares the runtime packages (the project's dependencies and all they pull in, never the dev group) with `uv.lock` in `HEAD` (`lock_runtime.py`). Nothing is synced before this check.
 
 | Runtime packages | DNS policy | Result |
 |---|---|---|

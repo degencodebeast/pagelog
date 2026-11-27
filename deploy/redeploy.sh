@@ -32,11 +32,11 @@ fetch() {  # fetch <remote path> <local file>: copy a small Sprite file to the l
 }
 
 lock_check() {  # Q-11-7: offline `uv sync` cannot download, so no runtime package may change
-  step "lock check: runtime packages in uv.lock against the last deployed uv.lock"
+  step "lock check: runtime packages in uv.lock against the lock the last good uv sync installed"
   git -C "$REPO" show HEAD:uv.lock > "$WORK/new.lock"
-  fetch "$CODE_DIR/uv.lock" "$WORK/deployed.lock"
+  fetch "$(installed_lock)" "$WORK/deployed.lock"
   fetch /.sprite/policy/network.json "$WORK/network.json"
-  echo "  \$ python3 -I deploy/lock_runtime.py <deployed uv.lock> <HEAD uv.lock> <network.json>"
+  echo "  \$ python3 -I deploy/lock_runtime.py <installed-lock marker> <HEAD uv.lock> <network.json>"
   if [ "$MODE" != live ]; then echo "    (pass only if the output starts with: lock check: ok)"; return 0; fi
   local msg rc=0
   msg="$(python3 -I "$DEPLOY_DIR/lock_runtime.py" "$WORK/deployed.lock" "$WORK/new.lock" "$WORK/network.json")" || rc=$?

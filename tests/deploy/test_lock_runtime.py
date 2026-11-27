@@ -100,8 +100,8 @@ path = m.group(1)
 if path.endswith("network.json") and os.environ.get("FAKE_NO_MARKERS"):
     print("bash: warning: some login noise")
     sys.exit(0)
-files = {"uv.lock": os.environ["FAKE_LOCK"], "network.json": os.environ.get("FAKE_POLICY", "")}
-src = files[os.path.basename(path)]
+src = os.environ.get("FAKE_POLICY", "") if path.endswith("network.json") else os.environ["FAKE_LOCK"]
+assert path.endswith(".installed-uv.lock") or path.endswith("network.json"), path
 if src and os.path.exists(src):
     print("BEGIN"); print(base64.b64encode(open(src, "rb").read()).decode()); print("END")
 else:

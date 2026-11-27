@@ -1,9 +1,10 @@
 """Decide whether a redeploy can install offline: compare the runtime part of two uv.lock files.
 
-`redeploy.sh` runs `uv sync --frozen --no-dev --offline` against the persistent venv on the
-Sprite. That works only when no runtime (non-dev) package changed since the last deploy.
+`redeploy.sh` runs `uv sync --locked --no-dev --offline` against the persistent venv on the
+Sprite. That works only when no runtime (non-dev) package changed since the last good sync.
+The deployed side is the installed-lock marker that only a good `uv sync` writes.
 
-    python3 -I deploy/lock_runtime.py <deployed uv.lock> <new uv.lock> <network.json or "-">
+    python3 -I deploy/lock_runtime.py <installed-lock marker> <new uv.lock> <network.json or "-">
     python3 -I deploy/lock_runtime.py policy-on <network.json>    (exit 0 on, 1 off, 2 unknown)
 
 Prints one line that starts with "lock check: ok" or "lock check: STOP". Exit 0 or 1.
@@ -71,7 +72,8 @@ def check(deployed: str | None, new: str, network_json: str | None) -> tuple[int
     if policy_state(network_json) == "unknown":
         return 1, "lock check: STOP: DNS policy state unknown (network.json is empty or not a rules object); no sync"
     if deployed is None:
-        return 1, "lock check: STOP: no deployed uv.lock on the Sprite; run deploy.sh first"
+        return 1, ("lock check: STOP: no installed-lock marker on the Sprite, so the installed packages are "
+                   "not known. With no DNS policy on, run redeploy.sh --online (builder's yes), or deploy.sh.")
     if runtime(deployed) == runtime(new):
         return 0, "lock check: ok (no runtime package changed; offline uv sync can install it)"
     if policy_on(network_json):

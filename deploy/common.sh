@@ -10,6 +10,9 @@ TARGET="hack-pagelog"   # the only Sprite these scripts deploy to; another targe
 # so a code sync can never touch config.toml, secrets.toml, cache/, ledger.jsonl or cards/.
 DATA_DIR="/home/sprite/pagelog"
 CODE_DIR="${PAGELOG_REMOTE_CODE_DIR:-/home/sprite/pagelog-src}"
+# The lock that the last good `uv sync` installed (N2). Beside the code folder, so the
+# code sync (rsync --delete) never touches it; written only after a good sync.
+installed_lock() { printf '%s.installed-uv.lock' "$CODE_DIR"; }
 NAME_RE='^[a-z0-9][a-z0-9-]*$'
 
 MODE=""          # dry-run | live
@@ -133,8 +136,16 @@ sync_code() {
 }
 
 uv_sync() {  # uv_sync [--offline]: runtime packages only; uv.lock is never changed (Q-11-7)
-  # --frozen installs from uv.lock as is; --no-dev leaves out pytest and hypothesis.
+  # --locked fails when uv.lock does not match pyproject.toml; --no-dev leaves out pytest and hypothesis.
   # Later Sprite steps use `uv run --no-sync`, because a plain `uv run` would install the dev group.
-  step "uv sync on the Sprite (frozen, no dev group${1:+, offline: no download})"
-  remote "$(in_code "uv --version; uv sync --frozen --no-dev${1:+ $1}")"
+  # Only a good sync writes the installed-lock marker, so a failed sync keeps the old one (N2).
+  step "uv sync on the Sprite (locked, no dev group${1:+, offline: no download}), then the installed-lock marker"
+  local cmd out
+  cmd="$(in_code "uv --version; uv sync --locked --no-dev${1:+ $1}; cp uv.lock $(printf %q "$(installed_lock)"); echo 'uv sync: PASS'")"
+  show sprite exec "${SP[@]}" -- bash -lc "$cmd"
+  echo "    (pass only if the output holds: uv sync: PASS)"
+  [ "$MODE" = live ] || return 0
+  out="$(sprite exec "${SP[@]}" -- bash -lc "$cmd" 2>&1)" || true
+  echo "$out"
+  grep -qxF 'uv sync: PASS' <<<"$out" || die "uv sync failed after the code sync: the new code is on the Sprite but the venv is the old one. Do not start or restart the service; the installed-lock marker is unchanged, so the next redeploy sees the change. Fix the cause, then redeploy (builder's yes)."
 }
