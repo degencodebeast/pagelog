@@ -473,6 +473,13 @@ def release_suspect(record: bytes, tags: list[str],
     ...
 
 
+@_forward("pagelog.release", "outcome")
+def release_outcome(record: bytes, tags: list[str],
+                    last: dict[str, Any] | None = None) -> dict[str, Any]:
+    """What the rules decide for one check: "verdict" (before the pin step), "bad", "good"."""
+    ...
+
+
 @_forward("pagelog.release", "investigate")
 def release_investigate(flags: list[dict[str, Any]],
                         context: dict[str, Any] | None = None) -> dict[str, Any]:

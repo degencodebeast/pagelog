@@ -114,9 +114,19 @@ def _package(copy: bytes, rcpt: Receipt) -> dict[str, Any]:
     except ValueError as e:
         return _out("MISMATCH", f"suspect rules stopped: {str(e)[:200]}", rcpt)
     fired = sorted({f["rule"] for f in flags})
-    saved = sorted((rcpt.get("package") or {}).get("rules_fired") or [])
+    pkg = rcpt.get("package") or {}
+    saved = sorted(pkg.get("rules_fired") or [])
     if fired != saved:
         return _out("MISMATCH", f"suspect rules fired {fired}, the receipt says {saved}", rcpt)
+    if "last_seen" in pkg:  # a 13d receipt: the verdict and the pin target re-check too
+        want = I.release_outcome(copy, rcpt.get("tags") or [], pkg["last_seen"])
+        got = rcpt.get("verdict")
+        if got != want["verdict"] and not (want["verdict"] == "ALERT" and got == "UNKNOWN"
+                                           and "fix not prepared" in (rcpt.get("rule") or "")):
+            return _out("MISMATCH", f"verdict {got}, the rules give {want['verdict']}", rcpt)
+        if pkg.get("good") != want["good"]:
+            return _out("MISMATCH", f"good pin target {pkg.get('good')}, the rules give "
+                        f"{want['good']}", rcpt)
     return _out("PASS", "copy hash and suspect rules match the receipt", rcpt)
 
 

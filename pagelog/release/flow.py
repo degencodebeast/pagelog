@@ -132,30 +132,20 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
             pass
 
     # 2. suspect rules
-    try:
-        flags, stopped = rules.check(doc, tags or [], last), None
-    except rules.TooManyReleases as e:
-        flags, stopped = [], str(e)
-    if stopped is None and rules.no_clean_base(doc, last):
-        stopped = "no clean earlier version to compare"
-    fired = sorted({f["rule"] for f in flags})
-    # Seen means: this target with these rules was told at a live check. A failed tag read
-    # never counts as seen, so the next check reads the tags again.
-    seen = bool(last) and {k: last.get(k) for k in ("target", "rules")} == \
-        {"target": target, "rules": fired}
+    # The rules decide (`rules.outcome`, also used by the re-check). Seen means: nothing new,
+    # nothing gone, and this target with these rules was told at a live check. A failed tag
+    # read never counts as seen, so the next check reads the tags again.
+    o = rules.outcome(doc, tags or [], last)
+    flags, fired, bad, flagged = o["flags"], o["fired"], o["bad"], o["flagged"]
     may_mark = not replay and target is not None and not (repo and tags is None)
-    flagged = sorted(set((last or {}).get("flagged") or [])
-                     | {f["version"] for f in flags if f["rule"] != "version_removed"},
-                     key=lambda x: rules.semver_key(x) or (0,))
 
     def mark() -> None:
         if may_mark:
-            _mark_seen(watch.slug, target, fired, rules.releases(doc), flagged)
+            _mark_seen(watch.slug, target, rules.state_rules(doc, tags or [], flagged),
+                       rules.releases(doc), flagged)
     evidence = [e for f in flags for e in f["evidence"]] + rules.notes(doc, tags)
     readme = doc.get("readme") or ((doc["versions"].get(target) or {}).get("readme") or "")
     readme = readme if isinstance(readme, str) else ""
-    suspects = [f["version"] for f in flags if f["rule"] != "version_removed"]
-    bad = max(suspects, key=rules.semver_key) if suspects else None
     pkg: dict[str, Any] = {"name": package, "good": None, "bad": bad,
                            "rules_fired": fired, "evidence": evidence,
                            "card_id": None, "stopped_early": False, "exposure": None,
@@ -169,20 +159,18 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
         return receipt.new("package", watch.slug, verdict=verdict, rule=rule, cost=_cost(items),
                            refusals=refusals, package=pkg, **fields)
 
-    if stopped:  # never marked: nothing goes unchecked, and it is never NO CHANGE
-        r = package_receipt("UNKNOWN", stopped)
+    if o["stopped"]:  # never marked: nothing goes unchecked, and it is never NO CHANGE
+        r = package_receipt("UNKNOWN", o["stopped"])
         _tell(r)
         return _write(r)
     if not flags:
         mark()
-        return _write(package_receipt("NO CHANGE" if seen else "IGNORED",
-                                      f"no suspect rule fired on {package} {target}"))
-    if seen:  # a card for this release and these rules went out before
+        return _write(package_receipt(o["verdict"], f"no suspect rule fired on {package} {target}"))
+    if o["seen"]:  # a card for this release and these rules went out before
         return _write(package_receipt("NO CHANGE", f"{package} {target} was checked before"))
     if bad is None:  # only "version removed": one plain alert, no agent, no pin
         gone = [f["version"] for f in flags]
-        r = package_receipt("ALERT" if set(gone) & set(flagged) else "REVIEW",
-                            "version removed: "
+        r = package_receipt(o["verdict"], "version removed: "
                             f"{', '.join(rules.clean(v, 50) for v in gone)}")
         _tell(r)
         if r["alert"]:
@@ -191,7 +179,7 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
 
     # 3. the agent
     inv = agent.investigate(flags, {"watch": watch.slug, "stamp": stamp, "doc": doc,
-                                    "replay": bool(replay)})
+                                    "last": last, "replay": bool(replay)})
     items += inv["cost_items"]
     refusals += inv["refusals"]
     pkg["stopped_early"] = inv["stopped_early"]
@@ -202,7 +190,7 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
     rule = f"{label}suspect rules fired: {', '.join(pkg['rules_fired'])}"
 
     # 4. the pin
-    good = rules.good_version(doc, bad, tags or [], flags)
+    good = o["good"]
     pkg["good"] = good
     added = rules.added_by(doc, flags)
     try:

@@ -54,14 +54,14 @@ def package_name_ok(name: str) -> bool:
     return isinstance(name, str) and len(name) <= 214 and bool(_NPM_NAME.fullmatch(name))
 
 
-def release_page_urls(doc: dict[str, Any]) -> list[str]:
-    """The allowed list for `release_page`, best first. The repository comes from the previous
-    version's manifest, as for the tag rule: the release under check is the attacker's input."""
+def release_page_urls(doc: dict[str, Any], last: dict[str, Any] | None = None) -> list[str]:
+    """The allowed list for `release_page`, best first. The repository comes from the manifest
+    of the version the check compares with (`rules.base`), as for the tag rule: the release
+    under check is the attacker's input. With no clean base there is no repository URL."""
     from pagelog.release import rules
     out = []
     versions = doc.get("versions") if isinstance(doc.get("versions"), dict) else {}
-    target = rules.target(doc) if versions else None
-    prev = rules.previous(doc, target) if target else None
+    prev = rules.base(doc, last) if versions else None
     repo = repo_of(versions[prev]) if prev else None
     if repo:
         out.append(f"https://github.com/{repo}/releases")

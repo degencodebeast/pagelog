@@ -283,17 +283,66 @@ def added_by(doc: dict[str, Any], flags: list[dict[str, Any]]) -> list[str]:
 
 
 def good_version(doc: dict[str, Any], bad: str, tags: list[str],
-                 flags: list[dict[str, Any]] | None = None) -> str | None:
-    """TC2: the newest release below `bad` that has no suspect flag of its own and carries no
-    dependency or install script that a flagged release added (`flags`, default: `bad`'s)."""
+                 flags: list[dict[str, Any]] | None = None,
+                 exclude: set[str] | None = None) -> str | None:
+    """TC2: the newest release below `bad` that has no suspect flag of its own, is not in
+    `exclude` (versions flagged by this check or an earlier one), and carries no dependency or
+    install script that a flagged release added (`flags`, default: `bad`'s)."""
     key = semver_key(bad)
     deps, scripts = _carried(doc, flags if flags is not None else flags_for(doc, bad, tags))
     for v in reversed(releases(doc)):
         m = doc["versions"][v]
-        if semver_key(v)[3] == 1 and semver_key(v) < key and not flags_for(doc, v, tags) \
+        if semver_key(v)[3] == 1 and semver_key(v) < key and v not in (exclude or set()) \
+                and not flags_for(doc, v, tags) \
                 and not set(_deps(m)) & deps and not set(_install(m).items()) & scripts:
             return v
     return None
+
+
+NO_CLEAN = "no clean earlier version to compare"
+
+
+def outcome(doc: dict[str, Any], tags: list[str],
+            last: dict[str, Any] | None = None) -> dict[str, Any]:
+    """What the rules decide for one check, before the agent and the pin. `dispatch` and the
+    re-check both use it. `verdict` is the verdict before the pin step ("ALERT" may still end
+    as UNKNOWN "fix not prepared"). `seen`: nothing new, nothing gone, and the same target and
+    rules as the pointer (`state_rules`). `stopped`: the UNKNOWN text, or None."""
+    try:
+        flags, stopped = check(doc, tags, last), None
+    except TooManyReleases as e:
+        flags, stopped = [], str(e)
+    gone = [f["version"] for f in flags if f["rule"] == "version_removed"]
+    if stopped is None and no_clean_base(doc, last):
+        stopped = NO_CLEAN + (f"; version removed: {', '.join(clean(v, 50) for v in gone)}"
+                              if gone else "")
+    fired = sorted({f["rule"] for f in flags})
+    suspects = [f["version"] for f in flags if f["rule"] != "version_removed"]
+    bad = max(suspects, key=semver_key) if suspects else None
+    before = set((last or {}).get("flagged") or [])
+    flagged = sorted(before | set(suspects), key=lambda x: semver_key(x) or (0,))
+    seen = bool(last) and not new_versions(doc, last) and not gone \
+        and last.get("target") == target(doc) and last.get("rules") == fired
+    if stopped:
+        verdict = "UNKNOWN"
+    elif not flags or seen:
+        verdict = "NO CHANGE" if seen else "IGNORED"
+    elif bad is None:
+        verdict = "ALERT" if set(gone) & before else "REVIEW"
+    else:
+        verdict = "ALERT"
+    good = good_version(doc, bad, tags, flags, set(flagged)) if verdict == "ALERT" and bad \
+        else None
+    return {"flags": flags, "fired": fired, "stopped": stopped, "seen": seen, "bad": bad,
+            "flagged": flagged, "verdict": verdict, "good": good}
+
+
+def state_rules(doc: dict[str, Any], tags: list[str], flagged: list[str]) -> list[str]:
+    """The rules the pointer keeps: what the next check with nothing new and nothing gone
+    gives, so a check with a walk and one without share one key (one card per target)."""
+    v = target(doc)
+    state = {"target": v, "versions": releases(doc), "flagged": flagged}
+    return sorted({f["rule"] for f in check(doc, tags, state)}) if v else []
 
 
 def notes(doc: dict[str, Any], tags: list[str] | None) -> list[str]:

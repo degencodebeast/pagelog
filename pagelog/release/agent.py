@@ -63,6 +63,7 @@ class Run:
     watch: str
     stamp: str
     doc: dict[str, Any] | None = None
+    last: dict[str, Any] | None = None      # the last-check state, for the release page base
     replay: bool = False
     cap_usd: float = CAP_USD
     calls: list[dict[str, Any]] = field(default_factory=list)       # the hook log
@@ -248,7 +249,7 @@ def make_tools(run: Run) -> list[Callable[..., str]]:
         if run.release_page is not None:   # Q-05a-7: one try per check stamp, never a retry
             return {"note": "already tried in this check", "lines": run.release_page}
         run.release_page = ["the first try in this check gave no page"]
-        allowed = urls.release_page_urls(run.doc or {})
+        allowed = urls.release_page_urls(run.doc or {}, run.last)
         if not allowed:
             raise ValueError("no release page URL can be built from the package metadata")
         cap = run_cap()
@@ -356,13 +357,13 @@ class _NotRun(Exception):
 
 
 def investigate(flags: list[dict[str, Any]], context: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Run the agent on fired flags. `context` (from dispatch): watch, stamp, doc, replay."""
+    """Run the agent on fired flags. `context` (from dispatch): watch, stamp, doc, last, replay."""
     if not flags:
         raise ValueError("investigate needs at least one fired flag")
     ctx = context or {}
     pkg, ver = flags[0]["package"], flags[0]["version"]
     run = Run(package=pkg, version=ver, watch=ctx.get("watch") or store.slug(pkg),
-              stamp=ctx.get("stamp") or clock.stamp(), doc=ctx.get("doc"),
+              stamp=ctx.get("stamp") or clock.stamp(), doc=ctx.get("doc"), last=ctx.get("last"),
               replay=bool(ctx.get("replay")), cap_usd=ctx.get("cap_usd", CAP_USD))
     result: dict[str, Any] = {"ran": False, "found": "", "status": None, "cross_check": None}
     try:
