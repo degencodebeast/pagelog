@@ -1,0 +1,170 @@
+"""The pin PR (spec 6, Fix card and PR): plan text built by code, and `open_pr` through the
+GitHub git data API. A refusal or an unknown result writes its own `approve` receipt; the check
+receipt is never edited; nothing is retried. There is no merge call.
+"""
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from typing import Any
+
+from pagelog.core import clock, ledger, receipt, store
+from pagelog.core import interfaces as I
+from pagelog.core.interfaces import GatewayError, Receipt, Refused
+from pagelog.release import rules, sources
+from pagelog.release.agent import claim_safe, refusal_dict
+
+REPLAY_LABEL = "Replay of a saved record"
+MAX_AGE_S = 24 * 3600
+BODY_EVIDENCE = 20             # evidence lines in the PR body; the rest is a count
+ATTEMPT = "pr_attempt"         # first tool_calls entry of an approve receipt that called GitHub
+
+
+def md(text: Any, cap: int = 200) -> str:
+    """Record or advisory text for one PR body line: one line, no control characters, capped,
+    and `@` replaced by a full-width sign so it cannot mention anyone (G12)."""
+    return rules.clean(text, cap).replace("@", "\uff20")
+_BRANCH = re.compile(r"pagelog-[a-z0-9][A-Za-z0-9.-]{0,180}")
+
+
+def branch(package: str, good: str, stamp: str) -> str:
+    name = f"pagelog-pin-{store.slug(package)}-{good}-{stamp}"
+    if not _BRANCH.fullmatch(name):
+        raise ValueError(f"bad branch name {name!r}")
+    return name
+
+
+def title(package: str, good: str, bad: str) -> str:
+    return f"Pin {package} to {good} (suspect release {bad})"
+
+
+def quote(advisory: dict[str, Any]) -> str:
+    """The only place the word "malicious" may appear: inside a quoted, cited advisory."""
+    summary = md(advisory.get("summary") or "").replace('"', "'")
+    return f'> "{summary}" (advisory {md(advisory.get("id"), 60)}, {md(advisory.get("url"), 120)})'
+
+
+def body(r: Receipt, advisories: list[dict[str, Any]]) -> str:
+    """Built by code from receipt fields only."""
+    pkg = r["package"]
+    file_hash = ((r.get("hashes") or {}).get("file_sha256") or {}).get("value")
+    lines = [REPLAY_LABEL, ""] if r.get("replay") else []
+    lines += [claim_safe(x).replace("@", "\uff20") for x in [
+        f"Pagelog suspect rules fired on {pkg['name']} {pkg['bad']}: {', '.join(pkg['rules_fired'])}.",
+        "", "Evidence (code rules):", *[f"- {rules.clean(e)}" for e in pkg["evidence"][:BODY_EVIDENCE]],
+        *([f"- and {len(pkg['evidence']) - BODY_EVIDENCE} more lines in the receipt"]
+          if len(pkg["evidence"]) > BODY_EVIDENCE else []), "",
+        f"This PR pins {pkg['name']} to {pkg['good']}, the newest version with no suspect flag.",
+        f"Your repo before the pin: {pkg.get('exposure') or 'not checked'}.", "",
+        f"Receipt: {r['id']}", f"Saved record: {r.get('copy_filename')}",
+        f"Record SHA-256: {file_hash}", f"Rules version: {r.get('rules_version')}",
+        f"Refused calls in the agent run: {len(r.get('refusals') or [])}",
+        f"Check cost: USD {r['cost']['total']}"]]
+    if advisories:
+        lines += ["", "Advisories (quoted from OSV):", *[quote(a) for a in advisories]]
+    return "\n".join(lines)
+
+
+def plan(r: Receipt, pin_plan: dict[str, Any], advisories: list[dict[str, Any]]) -> dict[str, Any]:
+    pkg = r["package"]
+    return {"receipt_id": r["id"], "repo": pin_plan["repo"], "package": pkg["name"],
+            "good": pkg["good"], "bad": pkg["bad"], "replay": bool(r.get("replay")),
+            "base_sha": pin_plan["base_sha"], "base_tree": pin_plan["base_tree"],
+            "files": pin_plan["files"], "diff": pin_plan["diff"],
+            "branch": branch(pkg["name"], pkg["good"], r["stamp"]),
+            "title": title(pkg["name"], pkg["good"], pkg["bad"]), "body": body(r, advisories)}
+
+
+def _open(p: dict[str, Any], log: list[dict[str, Any]]) -> str:
+    repo = sources.check_repo(p["repo"])
+    if not _BRANCH.fullmatch(p["branch"]):
+        raise ValueError(f"branch {p['branch']!r} does not start with pagelog-")
+
+    def post(path: str, payload: dict[str, Any]) -> Any:
+        log.append({"tool": "github", "call": f"POST {path}"})
+        return sources.github(f"/repos/{repo}{path}", payload)
+
+    tree = [{"path": name, "mode": "100644", "type": "blob",
+             "sha": post("/git/blobs", {"content": text, "encoding": "utf-8"})["sha"]}
+            for name, text in sorted(p["files"].items())]
+    t = post("/git/trees", {"base_tree": p["base_tree"], "tree": tree})["sha"]
+    c = post("/git/commits", {"message": p["title"], "tree": t, "parents": [p["base_sha"]]})["sha"]
+    post("/git/refs", {"ref": f"refs/heads/{p['branch']}", "sha": c})
+    approved = f"Approved: {clock.now().isoformat(timespec='seconds')}"
+    pr = post("/pulls", {"title": p["title"], "head": p["branch"], "base": "main",
+                         "body": f"{p['body']}\n\n{approved}"})
+    return pr["html_url"]
+
+
+def _attempted(watch: str, card_id: str) -> str | None:
+    """The id of an approve receipt that already called GitHub for this card, or None."""
+    d = store.cache_dir(watch)
+    for f in sorted(d.glob("*.json")) if d.is_dir() else []:
+        if f.name.endswith(".copy.json"):
+            continue
+        try:
+            r = receipt.load(f.read_bytes())
+        except ValueError:
+            continue
+        first = (r.get("tool_calls") or [{}])[0]
+        if r.get("kind") == "approve" and first.get("tool") == ATTEMPT \
+                and first.get("card_id") == card_id:
+            return r["id"]
+    return None
+
+
+def _too_old(created_utc: str) -> bool:
+    return (clock.now() - datetime.fromisoformat(created_utc)).total_seconds() > MAX_AGE_S
+
+
+def open_pr(card_id: str) -> Receipt:
+    """Open the pin PR for an approved card, at most once per card. Every refusal before a call
+    writes a "PR not tried" receipt; a card that already had a try raises ValueError and
+    writes nothing."""
+    card = I.cards_get(card_id)
+    p = card.plan
+    watch = store.slug(p["package"])
+    replay = p.get("replay", False)
+    done = _attempted(watch, card_id)
+    if done:
+        raise ValueError(f"card {card_id} already had a PR try ({done}); no second try")
+    why = None
+    if card.state != "approved":
+        why = f"card is {card.state}, not approved"
+    elif _too_old(card.created_utc):
+        why = "card is older than 24 hours"
+    if why:
+        r = receipt.new("approve", watch, replay=replay,
+                        rule=f"PR not tried: {why}; card {card_id}; check receipt {card.receipt_id}")
+        receipt.write(r)
+        return r
+    log: list[dict[str, Any]] = [{"tool": ATTEMPT, "card_id": card_id}]
+    refusals: list[dict[str, Any]] = []
+    try:
+        url = _open(p, log)
+    except Refused as e:
+        refusals.append(refusal_dict(e.refusal))
+        why = f"PR not opened: refused at {e.refusal.layer} (no retry)"
+    except (GatewayError, KeyError, TypeError, ValueError) as e:
+        why = f"PR not opened: {str(e)[:200] or type(e).__name__} (no retry)"
+    else:
+        r = receipt.new("approve", watch, rule=f"PR opened: {url}; card {card_id}; "
+                        f"check receipt {card.receipt_id}", tool_calls=log, replay=replay)
+        receipt.write(r)
+        try:
+            I.cards_decide(card_id, "done")
+        except ValueError as e:
+            ledger.append({"event": "card_not_done", "card_id": card_id, "what": str(e)})
+        try:
+            I.alert_confirm_pr(url)
+        except (NotImplementedError, GatewayError):
+            pass
+        return r
+    r = receipt.new("approve", watch, verdict="UNKNOWN", refusals=refusals, tool_calls=log,
+                    rule=f"{why}; card {card_id}; check receipt {card.receipt_id}", replay=replay)
+    try:
+        I.alert_send(r)
+    except (NotImplementedError, GatewayError, ValueError):
+        pass
+    receipt.write(r)
+    return r

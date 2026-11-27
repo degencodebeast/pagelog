@@ -1,0 +1,111 @@
+"""S7: the npm runner and the TC2 diff check, on a lockfile written by one real npm run."""
+import json
+import subprocess
+
+import pytest
+
+from release_world import s7
+from pagelog.core.interfaces import Unknown
+from pagelog.release import pin
+
+BEFORE, AFTER = s7("before"), s7("after")
+
+
+def test_real_npm_pin_passes_the_diff_check():
+    assert pin.diff_check("axios", "1.14.0", BEFORE, AFTER, []) == []
+    diff = [x for x in pin.changed_lines(BEFORE, AFTER) if x[:1] in "+-" and x[:3] not in ("+++", "---")]
+    assert diff == ['-    "axios": "^1.13.5"', '+    "axios": "1.14.0"',
+                    '-        "axios": "^1.13.5"', '+        "axios": "1.14.0"']
+
+
+def _edit(files, name, fn):
+    d = json.loads(files[name])
+    fn(d)
+    return {**files, name: json.dumps(d, indent=2) + "\n"}
+
+
+def test_a_changed_other_lockfile_entry_is_refused():
+    after = _edit(AFTER, "package-lock.json",
+                  lambda d: d["packages"]["node_modules/mime-db"].update(version="9.9.9"))
+    assert "lockfile entry node_modules/mime-db changed" in pin.diff_check("axios", "1.14.0", BEFORE, after, [])
+
+
+def test_entries_of_dependencies_the_suspect_added_may_only_go_away():
+    """TC2: a flagged release's new dependency may be removed or kept, never added."""
+    entry = {"version": "4.2.1", "hasInstallScript": True}
+    with_dep = lambda files: _edit(files, "package-lock.json",
+                                   lambda d: d["packages"].update({"node_modules/plain-crypto-js": entry}))
+    assert pin.diff_check("axios", "1.14.0", with_dep(BEFORE), AFTER, ["plain-crypto-js"]) == []
+    assert pin.diff_check("axios", "1.14.0", with_dep(BEFORE), with_dep(AFTER), ["plain-crypto-js"]) == []
+    assert pin.diff_check("axios", "1.14.0", BEFORE, with_dep(AFTER), ["plain-crypto-js"]) == [
+        "lockfile entry node_modules/plain-crypto-js changed"]
+    changed = _edit(with_dep(AFTER), "package-lock.json",
+                    lambda d: d["packages"]["node_modules/plain-crypto-js"].update(version="4.2.2"))
+    assert pin.diff_check("axios", "1.14.0", with_dep(BEFORE), changed, ["plain-crypto-js"]) == [
+        "lockfile entry node_modules/plain-crypto-js changed"]
+
+
+def test_package_json_changes_outside_the_pin_are_refused():
+    after = {**AFTER, "package.json": AFTER["package.json"].replace('"private": true', '"private": false')}
+    problems = pin.diff_check("axios", "1.14.0", BEFORE, after, [])
+    assert "package.json changed outside the pin" in problems
+
+
+def test_a_range_instead_of_an_exact_pin_is_refused():
+    after = {**AFTER, "package.json": AFTER["package.json"].replace('"1.14.0"', '"^1.14.0"')}
+    assert any("exactly 1.14.0" in p for p in pin.diff_check("axios", "1.14.0", BEFORE, after, []))
+
+
+def test_root_entry_changes_outside_the_pin_are_refused():
+    after = _edit(AFTER, "package-lock.json",
+                  lambda d: d["packages"][""]["dependencies"].update({"left-pad": "1.0.0"}))
+    assert 'lockfile packages[""] changed outside the pin' in pin.diff_check("axios", "1.14.0", BEFORE, after, [])
+
+
+def test_exposure_range_exposed_lockfile_safe():
+    assert pin.exposure("axios", "1.14.1", BEFORE) == {
+        "range": "^1.13.5", "locked": "1.14.0", "exposure": "range exposed, lockfile safe"}
+    assert pin.exposure("axios", "2.0.0", BEFORE)["exposure"] == "range not exposed, lockfile safe"
+    assert pin.exposure("axios", "1.14.0", BEFORE)["exposure"] == \
+        "range exposed, lockfile has the suspect version"
+    assert pin.exposure("left-pad", "1.0.0", BEFORE)["exposure"] == "package not used"
+
+
+@pytest.mark.parametrize("rng,v,want", [
+    ("^1.13.5", "1.14.1", True), ("^1.13.5", "2.0.0", False), ("^1.13.5", "1.13.4", False),
+    ("^0.30.3", "0.30.4", True), ("^0.30.3", "0.31.0", False), ("~1.2.3", "1.2.9", True),
+    ("~1.2.3", "1.3.0", False), ("1.0.0", "1.0.0", True), ("^1.0.0", "1.0.1-beta.1", False),
+    (">=1.0.0 <2", "1.5.0", None), ("latest", "1.0.0", None)])
+def test_satisfies(rng, v, want):
+    assert pin.satisfies(rng, v) is want
+
+
+def test_real_runner_command_has_every_flag_and_no_token(monkeypatch):
+    seen = {}
+
+    def fake_run(cmd, cwd, env, capture_output, text, timeout):
+        seen.update(cmd=cmd, env=env)
+        for n, t in AFTER.items():
+            open(f"{cwd}/{n}", "w").write(t)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setenv("NPM_TOKEN", "never-passed")
+    assert pin.npm_install("axios", "1.14.0", BEFORE) == AFTER
+    assert seen["cmd"][:3] == ["npm", "install", "axios@1.14.0"]
+    for flag in ("--save-exact", "--package-lock-only", "--ignore-scripts", "--no-audit",
+                 "--no-fund", "--fetch-retries=0", "--registry=https://registry.npmjs.org/"):
+        assert flag in seen["cmd"]
+    assert set(seen["env"]) == {"PATH", "HOME", "npm_config_userconfig", "npm_config_cache"}
+
+
+def test_npm_failure_is_unknown(monkeypatch):
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **k: subprocess.CompletedProcess(cmd, 1, "", "E404"))
+    with pytest.raises(Unknown, match="exited 1"):
+        pin.npm_install("axios", "1.14.0", BEFORE)
+
+
+@pytest.mark.parametrize("pkg,good", [("--foo", "1.0.0"), ("axios", "latest"), ("axios", "1.0.0; rm")])
+def test_prepare_refuses_odd_arguments(world, pkg, good):
+    with pytest.raises(ValueError):
+        pin.prepare(pkg, good)
+    assert not any(c.startswith("npm install") for c in world.calls)
