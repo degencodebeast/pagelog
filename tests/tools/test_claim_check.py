@@ -95,3 +95,8 @@ def test_one_missing_row_fails_the_whole_run(tmp_path):
 def test_no_claims_heading_is_missing(tmp_path):
     code, out = run(tmp_path, ["| It works. | test: test_sample.py::test_ok |"], heading="## Other")
     assert (code, out) == (1, "MISSING  no ## Claims table\n")
+
+
+def test_claims_heading_with_zero_rows_is_missing(tmp_path):
+    code, out = run(tmp_path, [])
+    assert (code, out) == (1, "MISSING  no ## Claims table\n")
