@@ -61,8 +61,8 @@ class Unknown(GatewayError):
     """3xx, empty body, timeout, odd status: UNKNOWN in the receipt, no retry.
     `status` is the HTTP status of the reply when there was one, else None."""
 
-    def __init__(self, *args: Any, status: int | None = None):
-        super().__init__(*args)
+    def __init__(self, message: str, *, status: int | None = None):
+        super().__init__(message)
         self.status = status
 
 

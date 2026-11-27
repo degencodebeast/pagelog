@@ -77,7 +77,7 @@ def call_json(method: str, url: str, payload: Any = None, timeout: float = 200) 
     try:
         return json.loads(r.body)
     except ValueError as e:
-        raise Unknown(mask(f"{method} {url} -> body is not JSON (no retry)")) from e
+        raise Unknown(mask(f"{method} {url} -> body is not JSON (no retry)"), status=r.status) from e
 
 
 def urls() -> dict[str, str]:
