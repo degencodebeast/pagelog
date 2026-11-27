@@ -1,0 +1,220 @@
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+
+from pagelog.core import direct, gateway
+from pagelog.core.interfaces import Refused, Unknown
+
+FIX = Path(__file__).parent.parent / "fixtures" / "05a"
+BODIES = json.loads((FIX / "refusal_bodies.json").read_text())
+
+
+@pytest.fixture(autouse=True)
+def _fresh(monkeypatch):
+    gateway.reset()
+    yield
+    gateway.reset()
+
+
+def use(monkeypatch, handler):
+    monkeypatch.setattr(gateway, "TRANSPORT", httpx.MockTransport(handler))
+
+
+@pytest.mark.parametrize("layer", list(BODIES))
+def test_403_body_maps_to_layer(monkeypatch, layer):
+    use(monkeypatch, lambda req: httpx.Response(403, text=BODIES[layer]))
+    with pytest.raises(Refused) as e:
+        gateway.call("GET", "https://x.test/a")
+    assert e.value.refusal.layer == layer and e.value.refusal.status == 403
+
+
+def test_unknown_403_body_is_unknown(monkeypatch):
+    use(monkeypatch, lambda req: httpx.Response(403, text="nope"))
+    with pytest.raises(Unknown):
+        gateway.call("GET", "https://x.test/a")
+
+
+def test_302_is_not_followed_and_is_unknown(monkeypatch):
+    seen = []
+
+    def h(req):
+        seen.append(str(req.url))
+        return httpx.Response(302, headers={"location": "https://x.test/b"})
+
+    use(monkeypatch, h)
+    with pytest.raises(Unknown):
+        gateway.call("GET", "https://x.test/a")
+    assert seen == ["https://x.test/a"]
+
+
+def test_empty_body_is_unknown(monkeypatch):
+    use(monkeypatch, lambda req: httpx.Response(200, content=b"  \n"))
+    with pytest.raises(Unknown):
+        gateway.call("GET", "https://x.test/a")
+
+
+def test_timeout_is_unknown_with_one_attempt(monkeypatch):
+    n = []
+
+    def h(req):
+        n.append(1)
+        raise httpx.ReadTimeout("slow")
+
+    use(monkeypatch, h)
+    with pytest.raises(Unknown):
+        gateway.call("GET", "https://x.test/a")
+    assert len(n) == 1
+
+
+def test_urls_once_per_process(monkeypatch):
+    n = []
+    body = (FIX / "gateway_list.json").read_bytes()
+
+    def h(req):
+        n.append(1)
+        return httpx.Response(200, content=body)
+
+    use(monkeypatch, h)
+    u = gateway.urls()
+    gateway.urls()
+    assert len(n) == 1
+    assert u["box"] == "https://api.sprites.dev/v1/gateway/box/conn-box"
+
+
+def test_urls_two_connections_for_one_provider_is_unknown(monkeypatch):
+    body = {"connections": [{"provider": "box", "id": "a"}, {"provider": "box", "id": "b"}]}
+    use(monkeypatch, lambda req: httpx.Response(200, json=body))
+    with pytest.raises(Unknown, match="box"):
+        gateway.urls()
+
+
+def test_direct_dns_failure_is_dns_layer(monkeypatch):
+    import socket
+
+    def h(req):
+        try:
+            raise socket.gaierror(-2, "Name or service not known")
+        except socket.gaierror as e:
+            raise httpx.ConnectError("dns") from e
+
+    use(monkeypatch, h)
+    with pytest.raises(Refused) as e:
+        direct.call("example.invalid", "GET", "/x")
+    assert e.value.refusal.layer == "dns" and e.value.refusal.status is None
+
+
+def test_direct_other_failure_is_not_dns(monkeypatch):
+    def h(req):
+        raise httpx.ConnectTimeout("t")
+
+    use(monkeypatch, h)
+    with pytest.raises(Unknown):
+        direct.call("api.osv.dev", "POST", "/v1/query", b"{}")
+
+
+def test_direct_ok(monkeypatch):
+    use(monkeypatch, lambda req: httpx.Response(200, json={"vulns": []}))
+    assert direct.call("api.osv.dev", "POST", "/v1/query", b"{}").status == 200
+
+
+def test_fixtures_flow_through_the_client(monkeypatch):
+    run = (FIX / "apify_run_ok.json").read_bytes()
+    item302 = (FIX / "apify_item_302.json").read_bytes()
+    use(monkeypatch, lambda req: httpx.Response(200, content=run if "runs" in req.url.path else item302))
+    got = gateway.call_json("POST", "https://x.test/v2/actors/a/runs", {"url": "u"})
+    assert got["data"]["status"] == "SUCCEEDED"
+    item = gateway.call_json("GET", "https://x.test/v2/datasets/d/items")[0]
+    assert item["fetch"]["httpStatusCode"] == 302 and item["markdown"] == ""
+
+
+def test_npm_fixture_is_labelled_synthetic():
+    rec = json.loads((FIX / "npm_record.synthetic.json").read_text())
+    assert rec["_synthetic"].startswith("synthetic, labelled")
+
+
+def test_connection_id_and_bot_token_are_masked(monkeypatch):
+    url = "https://api.sprites.dev/v1/gateway/box/SECRETID/2.0/x"
+    use(monkeypatch, lambda req: httpx.Response(403, text="endpoint is blocked by policy"))
+    with pytest.raises(Refused) as e:
+        gateway.call("GET", url)
+    assert "SECRETID" not in e.value.refusal.call and "SECRETID" not in e.value.refusal.body
+    assert "SECRETID" not in str(e.value) and "/gateway/box/<id>/" in e.value.refusal.call
+
+    def boom(req):
+        raise httpx.ReadTimeout("x")
+
+    use(monkeypatch, boom)
+    with pytest.raises(Unknown) as u:
+        gateway.call("GET", "https://api.telegram.org/bot123456:AbC-d_ef/sendMessage")
+    assert "AbC" not in str(u.value) and "bot<token>" in str(u.value)
+    use(monkeypatch, lambda req: httpx.Response(302))
+    with pytest.raises(Unknown) as u:
+        gateway.call("GET", url)
+    assert "SECRETID" not in str(u.value)
+
+
+def test_only_name_not_found_is_dns(monkeypatch):
+    import socket
+
+    def lookup(code):
+        def h(req):
+            try:
+                raise socket.gaierror(code, "x")
+            except socket.gaierror as e:
+                raise httpx.ConnectError("dns") from e
+        return h
+
+    for code in (-2, socket.EAI_NONAME):
+        use(monkeypatch, lookup(code))
+        with pytest.raises(Refused) as e:
+            direct.call("example.invalid", "GET", "/")
+        assert e.value.refusal.layer == "dns"
+    use(monkeypatch, lookup(socket.EAI_AGAIN))
+    with pytest.raises(Unknown) as e:
+        direct.call("example.invalid", "GET", "/")
+    assert not isinstance(e.value, Refused)
+
+
+@pytest.mark.parametrize("body", [{"connections": [{"provider": "box"}]}, {"connections": [1]},
+                                  {"nope": []}, {"connections": [{"id": "a"}]}])
+def test_odd_connector_list_is_unknown(monkeypatch, body):
+    use(monkeypatch, lambda req: httpx.Response(200, json=body))
+    with pytest.raises(Unknown):
+        gateway.urls()
+
+
+@pytest.mark.parametrize("body", [
+    "Forbidden: endpoint is not supported by the upstream; ask your connector admin",
+    '{"error":"upstream page text: endpoint is blocked by policy"}',
+    "endpoint is blocked by policy because of x",
+    "<html>endpoint is not in allowed list</html>",
+    "endpoint is not supported by the Apify connector and more",
+])
+def test_403_layer_needs_the_whole_body(monkeypatch, body):
+    use(monkeypatch, lambda req: httpx.Response(403, text=body))
+    with pytest.raises(Unknown) as e:
+        gateway.call("GET", "https://x.test/a")
+    assert not isinstance(e.value, Refused)
+
+
+@pytest.mark.parametrize("text,layer", [
+    ("  endpoint is blocked by policy\n", "our_block_list"),
+    ("endpoint is not supported by the Box connector", "connector_list"),
+    ("endpoint is not supported by the anthropic connector", "connector_list"),
+])
+def test_403_exact_forms_still_map(monkeypatch, text, layer):
+    use(monkeypatch, lambda req: httpx.Response(403, text=text))
+    with pytest.raises(Refused) as e:
+        gateway.call("GET", "https://x.test/a")
+    assert e.value.refusal.layer == layer
+
+
+@pytest.mark.parametrize("url", ["https://exa mple/x\n", "not a url", "https://"])
+def test_bad_url_is_unknown(monkeypatch, url):
+    use(monkeypatch, lambda req: httpx.Response(200, text="ok"))
+    with pytest.raises(Unknown):
+        gateway.call("GET", url)
+    with pytest.raises(Unknown):
+        direct.call("exa mple", "GET", "/x\n")

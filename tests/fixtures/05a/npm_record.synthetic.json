@@ -1,0 +1,13 @@
+{
+  "_synthetic": "synthetic, labelled: hand-written to the shape of a registry record, not a real registry body",
+  "name": "pagelog-test-package",
+  "dist-tags": {"latest": "1.0.1"},
+  "time": {"1.0.0": "2026-11-27T10:00:00.000Z", "1.0.1": "2026-11-28T09:30:00.000Z"},
+  "versions": {
+    "1.0.0": {"name": "pagelog-test-package", "version": "1.0.0", "dependencies": {}},
+    "1.0.1": {"name": "pagelog-test-package", "version": "1.0.1",
+              "dependencies": {"left-pad-test": "^1.0.0"},
+              "scripts": {"postinstall": "echo harmless"}}
+  },
+  "readme": "Pagelog test package, harmless."
+}
