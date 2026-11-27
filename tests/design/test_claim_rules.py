@@ -18,7 +18,7 @@ PHRASES = {
     "version_removed": "a removed version",
 }
 # REVIEW only rules: SOFT in the 13f rules, `version_removed` alone before.
-REVIEW_ONLY = set(getattr(rules, "SOFT", ("version_removed",))) | {"version_removed"}
+REVIEW_ONLY = set(getattr(rules, "SOFT", ("version_removed",)))
 
 
 @pytest.mark.parametrize("name", rules.RULES)
