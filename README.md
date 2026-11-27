@@ -1,0 +1,164 @@
+# Pagelog
+
+Pagelog never holds your keys, and it only opens a pin PR that you approve.
+
+Video: [TAKE: video length] ([TAKE: video link])
+
+Pagelog catches what a build does not show.
+
+Pagelog watches web pages and npm packages from a Fly.io Sprite. When a page changes a price or a date, or a new npm release looks like a takeover, it sends a Telegram alert. Each alert carries a receipt that anyone can re-check for free at `/verify`.
+
+## Why a build is not enough
+
+In March 2026, axios 1.14.1 on npm carried a `postinstall` script that downloaded a remote access program. CI runs at Block's elasticgraph and at Backstage ran that version. Network monitoring found them, not the build. The payload then deleted its own `setup.js` and put back a clean `package.json`, so the installed package showed no trace of the script. Sources are in the claims table.
+
+## What it watches
+
+- Web pages. Each check saves a dated copy of the page and compares it with the last copy. Code rules and a small model score decide if a change matters, for example a price or a date.
+- npm packages. Each check reads the package record from the npm registry and the tag list of its GitHub repository. Code rules flag a release that adds a dependency, adds or changes an install script, drops its trusted publisher, has no matching git tag, or changes its repository. A dropped repository field asks for a review, never an alert alone. A removed version asks for a review, or an alert when Pagelog had flagged that version.
+
+A flagged release gets a fix card in Telegram. When you approve the card, Pagelog opens a PR on your repository that pins the last good version. Pagelog has no merge call. You merge the PR yourself.
+
+## Results so far
+
+These counts come only from receipts that exist. They are not a rate.
+
+- axios 1.14.1: flagged, on a replay of the saved npm record. Rules fired: new dependency (`plain-crypto-js`), no matching tag, trusted publisher dropped. "Trusted publisher dropped" fired on this replay only. No live check has fired it. Receipt: [TAKE: receipt link]
+- `pagelog-test-package-harmless` 1.0.1: flagged, live. Receipt: [TAKE: receipt link]
+- `pagelog-test-package-harmless` 1.0.4: not flagged, live. Receipt: [TAKE: receipt link]
+
+[TAKE: more live results from the takes, each with its receipt link]
+
+## How it runs
+
+- Pagelog runs on a Fly.io Sprite. Every connector call (Apify for page fetches, Telegram, GitHub, the model, Box for saved copies) goes through the Fly gateway at `https://api.sprites.dev/v1/gateway`. The gateway holds the connector logins. Pagelog sends no API key.
+- The Sprite's DNS policy file allows three hosts: `api.sprites.dev`, `api.osv.dev` and `registry.npmjs.org`. It denies every other domain. [TAKE: host row, only after the bypass test passes]
+- The check runs every 3 hours by default. The schedule is one line in your cron workflow. A job runs at most once every 5 minutes.
+- Two spend caps stop paid calls. The code defaults are USD 0.10 a day (`day_cap_usd`) and USD 3.00 a month (`month_cap_usd`). This deployment sets [TAKE: deployed caps from the live config, USD 0.20 a day and USD 4.50 a month]. When the day cap is spent, checks pause until the next day.
+- The release agent has six read tools and no write, merge or Box tool. Its tool call limit is six.
+
+## Connector rights
+
+Read rights: the tag list of each watched repository, and tree and blob reads on the demo repo. Write rights: branch, commit and pull request on the demo repo only; main is blocked.
+
+These are the GitHub paths that the code calls.
+
+| Path | Repository | Read or write |
+|---|---|---|
+| `GET /repos/<owner>/<repo>/tags?per_page=100&page=<n>` | each watched repository | read |
+| `GET /repos/<demo repo>/git/ref/heads/main` | demo repo | read |
+| `GET /repos/<demo repo>/git/commits/<sha>` | demo repo | read |
+| `GET /repos/<demo repo>/git/trees/<sha>` | demo repo | read |
+| `GET /repos/<demo repo>/git/blobs/<sha>` | demo repo | read |
+| `POST /repos/<demo repo>/git/blobs` | demo repo | write |
+| `POST /repos/<demo repo>/git/trees` | demo repo | write |
+| `POST /repos/<demo repo>/git/commits` | demo repo | write |
+| `POST /repos/<demo repo>/git/refs` (a `pagelog-pin-...` branch) | demo repo | write |
+| `POST /repos/<demo repo>/pulls` (base `main`) | demo repo | write |
+
+Each new watched repository needs its `/tags` path on the allow list. Until then, its receipt says "no tag list was read".
+
+[TAKE: allow and block list export from the gateway, with each exact path]
+
+## Keys and logins
+
+The key and login scan reports counts and pattern names only, never a matched value. The live key scan found no key pattern. It counts one login file present in the Sprite base image, which is not Pagelog's. Receipt: [TAKE: receipt link]
+
+## Failures and their controls
+
+| Failure | Control |
+|---|---|
+| Paid calls run up a bill | A day cap and a month cap. A call that would pass a cap does not start. |
+| A call goes to a path it should not reach | The gateway allow and block lists. A refusal is recorded with its layer, and Pagelog never retries it. |
+| An attacker's version becomes the reference for later checks | Only a judged-clean version becomes the reference. A takeover base is never judged and never pinned. |
+| An alert is wrong, or a receipt is edited later | The receipt comes first, and the alert carries its hash prefix. Anyone can re-check it at `/verify` for free; the re-check never calls the model. |
+
+## Setup
+
+1. Create a Sprite and connect the gateway connectors: Apify, Telegram, GitHub, the model and Box. [TAKE: exact setup steps from the take]
+2. Deploy the code with `deploy/deploy.sh --live --sprite <name> --chat-id-file <path>`. Run it with `--dry-run` first to see every step. `deploy/README.md` lists each input.
+3. Add a watch: `pagelog watch add <slug> --url <url>` for a page, or `pagelog watch add <slug> --kind npm --npm-package <name>` for a package.
+4. Set the repository for pin PRs: `pagelog config set demo_repo <owner/name>`.
+5. Set the DNS policy with `deploy/set-dns-policy.sh --live --sprite <name>`.
+6. Run one check by hand: `pagelog check --watch <slug>`.
+7. Re-check a receipt: `pagelog verify --from <receipt url>`.
+
+## Limits
+
+- Pagelog watches npm only.
+- A re-check proves that the copy matches the receipt and its hash prefix. It cannot see Telegram, so you compare the prefix with the alert on your phone. Telegram's server time is the outside witness.
+- A receipt re-written with a consistent score and verdict still passes, because the verdict replays on the logged score. The outside witness is the Telegram message, not the receipt.
+- The re-check proves that the verdict follows from the receipt's own state, not that the state is true. An editor who also rewrites `last_seen` can reach PASS or RULES CHANGED.
+- A package receipt's seen state (`last_seen`) is not anchored outside the receipt. An edit of all its decision fields together can re-check PASS.
+- A lockfile protects only installs that use it (`npm ci`).
+- The pin PR changes only the top-level lockfile entry. A nested copy of the suspect version stays, and the card says so.
+- A package listed only in `peerDependencies` shows as "not a direct dependency".
+- A repository move more than 20 stable releases back is missed.
+- A takeover that is complete before the first check, with matching repositories and tags, is not seen.
+- A real repository transfer to a new owner keeps alerting on each later release.
+- After a failed approve job, the card reopens with no Telegram message.
+- A resumed approve whose PR already existed sends no Telegram reply.
+- After an interrupted approve and a closed PR, a later tap can open a second PR for the same card. Only one is open at a time.
+- A person with push rights can make Pagelog adopt a PR whose tree is exactly our pin.
+- The state lock has no timeout. A check process that hangs while it holds the lock blocks other checks and spend writes until it is killed. A crash releases the lock.
+
+## Future work
+
+- Watch more registries, starting with crates.io for Rust. Today Pagelog watches npm only.
+- Follow npm's registry changes feed (`replicate.npmjs.com`) to catch a publish within about a minute. The cost is an always-on listener and one more allowed host. npm hooks were sunset in July 2024.
+- Read a run that is not final again at the next check.
+- Restore a lost saved copy from Box before a new baseline.
+- Put a short hash of the decision state in the alert line.
+- A 30-day split, so a repository move long ago gets a review level.
+- A Decline on the card, to accept a new repository as the reference.
+
+## Claims
+
+| Claim | Source |
+|---|---|
+| Pagelog sends no API key on a model call. | test: tests/release/test_agent.py::test_model_calls_go_through_the_gateway_with_no_key |
+| Every connector call goes through `https://api.sprites.dev/v1/gateway`. | file: pagelog/core/gateway.py |
+| A secret is stored only as its SHA-256; a plain secret is refused. | test: tests/core/test_cli.py::test_secrets_set_rejects_plain_secret |
+| Pagelog opens a pin PR only for an approved card. | test: tests/release/test_open_pr.py::test_approved_card_opens_the_pin_pr |
+| The release agent has six read tools and no write, merge or Box tool. | test: tests/release/test_agent.py::test_six_read_tools_and_no_merge_box_or_write_tool |
+| The release agent's tool call limit is six. | test: tests/release/test_agent.py::test_tool_call_limit_is_six |
+| The PR base branch is `main`, and Pagelog has no merge call. | file: pagelog/release/pr.py |
+| CI runs at Block's elasticgraph ran axios 1.14.1, found by network monitoring. | url: https://github.com/block/elasticgraph/issues/1103 |
+| A CI run at Backstage ran axios 1.14.1, found by network monitoring. | url: https://github.com/backstage/backstage/issues/33693 |
+| The axios 1.14.1 `postinstall` script ran `setup.js`, which downloaded a remote access program. | url: https://securitylabs.datadoghq.com/articles/axios-npm-supply-chain-compromise/ |
+| The axios payload deleted `setup.js` and left a clean `package.json`. | url: https://securitylabs.datadoghq.com/articles/axios-npm-supply-chain-compromise/ |
+| The axios 1.14.1 replay fires new dependency, no matching tag and trusted publisher dropped. | test: tests/release/test_rules.py::test_axios_replay_fires_three_rules_with_the_stored_flag_shape |
+| The axios 1.14.1 replay receipt. | [TAKE: receipt link] |
+| `pagelog-test-package-harmless` 1.0.1 was flagged live. | [TAKE: receipt link] |
+| `pagelog-test-package-harmless` 1.0.4 was not flagged live. | [TAKE: receipt link] |
+| A clean release sends no alert. | test: tests/release/test_clean_release_silent.py::test_clean_release_stays_silent |
+| Code rules flag a release that adds a dependency, adds or changes an install script, drops its trusted publisher, has no matching git tag, or changes its repository. | file: pagelog/design/text.py |
+| A dropped repository field gives a review, never an alert alone. | test: tests/design/test_claim_rules.py::test_claim_names_the_level_repository_dropped_returns[drop_alone0] |
+| A removed version gives a review, or an alert when Pagelog had flagged it. | test: tests/design/test_claim_rules.py::test_claim_names_every_level_version_removed_can_return |
+| The DNS policy file allows three hosts and denies every other domain. | test: tests/deploy/test_dns_policy.py::test_policy_allows_three_hosts_and_denies_the_rest |
+| The Sprite can reach only those three hosts. | [TAKE: bypass test result] |
+| The check runs every 3 hours by default. | file: deploy/deploy.sh |
+| A job runs at most once every 5 minutes. | test: tests/service/test_service_cron.py::test_one_call_per_job_per_5_minutes |
+| The code default caps are USD 0.10 a day and USD 3.00 a month. | file: pagelog/core/interfaces.py |
+| This deployment caps spend at USD 0.20 a day and USD 4.50 a month. | [TAKE: live config line] |
+| A spent day cap stops checks until the next day. | test: tests/core/test_ledger.py::test_reserve_stops_at_day_cap_with_resume_date |
+| A spent month cap stops checks until the next month. | test: tests/core/test_ledger.py::test_month_cap_message_names_first_of_next_month |
+| A gateway refusal is recorded with its layer. | test: tests/core/test_gateway.py::test_403_body_maps_to_layer[our_allow_list] |
+| A refused PR call writes its own receipt and is never retried. | test: tests/release/test_open_pr.py::test_a_403_writes_its_own_approve_receipt_and_never_retries |
+| Pagelog reads the tag list at `/repos/<owner>/<repo>/tags`, 100 tags a page. | file: pagelog/release/sources.py |
+| Pagelog reads the demo repo through git ref, commit, tree and blob reads. | file: pagelog/release/sources.py |
+| Pagelog writes a blob, a tree, a commit, a branch and a pull request on the demo repo. | file: pagelog/release/pr.py |
+| The gateway blocks writes to `main`. | [TAKE: block list export] |
+| Only a judged-clean version becomes the reference. | test: tests/release/test_repository_rule.py::test_a_clean_first_check_is_judged_and_the_next_check_uses_it_as_the_reference |
+| A takeover base is never judged and never pinned. | test: tests/release/test_repository_rule.py::test_a_takeover_base_is_not_judged_and_not_pinned |
+| The alert carries the hash prefix and the Re-check link, even with long text. | test: tests/alert/test_alert.py::test_long_free_text_never_cuts_hash_or_recheck |
+| A saved copy is written to Box and checked before the Sprite cache gets it. | file: pagelog/core/store.py |
+| A re-check never calls the model. | test: tests/verify/test_recheck.py::test_never_calls_the_model |
+| The key and login scan never prints a matched value. | test: tests/scan/test_scan.py::test_no_value_leaks |
+| The live key scan found no key pattern and counts one login file from the Sprite base image. | [TAKE: receipt link] |
+| A repository move is read back at most 20 stable releases. | file: pagelog/release/rules.py |
+| npm hooks were sunset in July 2024. | url: https://github.blog/changelog/2024-07-16-sunset-notice-npm-hooks-api-endpoints |
+
+## Credits
+
+The fonts are Bricolage Grotesque, Public Sans and JetBrains Mono, under the SIL Open Font License 1.1. The font files come from Fontsource. See `pagelog/design/static/fonts/README.md`.
