@@ -153,7 +153,7 @@ def test_counts_survive_the_length_cut(rec):  # noqa: F811
     diff = {"removed": ["a" * 300], "added": ["b" * 300]}
     for i in range(14):
         receipt.write(receipt.new(
-            "page", f"watch-{i:02d}", stamp=f"202611270800{i:02d}Z", verdict="REVIEW",
+            "page", f"watch-{i:02d}", stamp=f"20261127T0800{i:02d}Z", verdict="REVIEW",
             page="https://sample.test/p", rule="number rule (price)", diff=diff,
             hashes={"file_sha256": {"algo": "sha256", "of": "file", "value": "0" * 64}},
             copy_filename="c.md", cost={"items": [], "total": 0.0}))
