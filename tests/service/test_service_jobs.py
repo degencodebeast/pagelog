@@ -82,3 +82,42 @@ def test_hold_refused_raises(tasks_api):
 def test_child_job_is_the_venv_pagelog_never_uv():
     assert jobs.PAGELOG == str(Path(sys.executable).with_name("pagelog"))
     assert "uv" not in Path(jobs.PAGELOG).name
+
+
+def _boom(args):
+    raise RuntimeError("runner broke")
+
+
+@pytest.mark.parametrize("runner,status,exit_", [
+    (lambda args: 0, "done", 0),
+    (lambda args: 3, "failed", 3),
+    (lambda args: "timeout", "failed", "timeout"),
+    (_boom, "failed", "error: RuntimeError")])
+def test_the_task_is_deleted_after_success_failure_and_timeout(
+        tasks_api, monkeypatch, home, runner, status, exit_):
+    from pagelog.core import interfaces
+    seen, _ = tasks_api
+    monkeypatch.setattr(jobs, "RUN", runner)
+    jobs.run("slot", "check", "pagelog-check-z", ["check", "--all"])
+    assert seen[-1][:2] == ("DELETE", "/v1/tasks/pagelog-check-z")
+    line = [x for x in interfaces.ledger_read("2026-11-27") if x["event"] == "slot"][-1]
+    assert (line["status"], line["exit"]) == (status, exit_)
+
+
+def test_a_failed_create_is_missed_and_runs_no_job(tasks_api, monkeypatch, home):
+    from pagelog.core import interfaces
+    seen, status = tasks_api
+    status["post"] = 409
+    ran = []
+    monkeypatch.setattr(jobs, "RUN", lambda args: ran.append(args) or 0)
+    jobs.run("slot", "check", "pagelog-check-z", ["check", "--all"])
+    assert ran == [] and [m for m, _, _ in seen] == ["POST"]
+    assert [x["status"] for x in interfaces.ledger_read("2026-11-27")] == ["missed"]
+
+
+def test_the_child_is_killed_at_its_time_limit(monkeypatch):
+    monkeypatch.setattr(jobs, "PAGELOG", sys.executable)
+    monkeypatch.setattr(jobs, "TIMEOUT_S", 0.3)
+    t = time.monotonic()
+    assert jobs._child(["-c", "import time; time.sleep(30)"]) == "timeout"
+    assert time.monotonic() - t < 10

@@ -5,6 +5,21 @@ then the card. Every tap is answered with the webhook-reply method `answerCallba
 200 body, so this route makes no outbound call and never sends a chat message.
 Approve moves the card to `approved` and starts the approve job; Decline moves it to
 `declined`. A repeat tap gets "already decided: <state>" and nothing else (TC52).
+
+Source, Telegram Bot API (core.telegram.org/bots/api):
+- "Making requests when getting updates": "If you're using webhooks, you can perform a request
+  to the Bot API while sending an answer to the webhook. Use either application/json or ...
+  response content type for passing parameters. Specify the method to be invoked in the method
+  parameter of the request. It's not possible to know that such a request was successful or
+  get its result."
+- answerCallbackQuery (core.telegram.org/bots/api/methods/answercallbackquery):
+  "callback_query_id | String | Yes | Unique identifier for the query to be answered";
+  "text | String | Optional | Text of the notification. If not specified, nothing will be shown
+  to the user, 0-200 characters."
+- setWebhook (core.telegram.org/bots/api/methods/setwebhook): "secret_token ... A secret token to
+  be sent in a header "X-Telegram-Bot-Api-Secret-Token" in every webhook request". Also: "In case
+  of an unsuccessful request (a request with response HTTP status code different from `2XY`), we
+  will repeat the request", so every well-formed update with the right secret gets a 200 here.
 """
 from __future__ import annotations
 

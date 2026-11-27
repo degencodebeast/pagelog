@@ -3,7 +3,22 @@
 One Task per job, held with the heartbeat pattern from the Sprites docs ("Keeping Sprites
 running"): a 5-minute expiry, refreshed every 60 seconds while the job runs, deleted at the end.
 If the service dies, the Task expires on its own within minutes. If the hold cannot be made,
-the job does not run: one ledger line with status `missed`, no paid call.
+the job does not run: one ledger line with status `missed`, no paid call. A job that exits
+with code 0 gives `done`; a non-zero exit, a crash of the runner or the time limit gives
+`failed`. The Task is deleted in every case.
+
+Source, Fly.io Sprites docs, "Keeping Sprites running" (docs.fly.io/sprites/keeping-sprites-running):
+- "All Tasks API calls go to the management socket at `/.sprite/api.sock`. Plain HTTP, JSON
+  body, virtual host `sprite`."
+- "POST /v1/tasks { "name": "my-task", "expire": "1h" }": "`expire` is seconds (integer) or a
+  duration string (`"30m"`, `"1h"`). Maximum is 1 hour ... Returns 201 on success, 409 if the
+  name is taken."
+- "PUT /v1/tasks/:name { "expire": "1h" }": "Either form creates the task or refreshes its
+  expiry. Returns 200."
+- "curl --unix-socket /.sprite/api.sock -X DELETE http://sprite/v1/tasks/agent" releases it.
+- Heartbeat: "a short expiry, refreshed on a shorter interval, deleted on exit. If the process
+  crashes without cleaning up, the task expires on its own"; "A 5-minute expiry refreshed
+  every minute is a reasonable default".
 """
 from __future__ import annotations
 
@@ -21,7 +36,7 @@ from pagelog.core import interfaces as I
 SOCK = "/.sprite/api.sock"
 EXPIRE = "5m"
 BEAT_S = 60
-TIMEOUT_S = 30 * 60  # no job runs longer
+TIMEOUT_S = 30 * 60  # the child is killed after this; below the docs' 1 hour task maximum
 PAGELOG = str(Path(sys.executable).with_name("pagelog"))  # <venv>/bin/pagelog (TC60)
 
 
@@ -92,10 +107,14 @@ def run(event: str, job: str, name: str, args: list[str]) -> None:
     stop = threading.Event()
     beating = threading.Thread(target=BEAT, args=(name, stop), daemon=True)
     beating.start()
+    code: int | str = "error"
     try:
         code = RUN(args)
+    except Exception as e:  # the runner itself failed: the slot is failed, the Task still goes
+        code = f"error: {type(e).__name__}"
     finally:
         stop.set()
         beating.join(15)  # a PUT in flight must not re-create the Task after the DELETE
         RELEASE(name)
-    I.ledger_append({"event": event, "job": job, "status": "done", "exit": code})
+    I.ledger_append({"event": event, "job": job, "status": "done" if code == 0 else "failed",
+                     "exit": code})
