@@ -133,9 +133,11 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
 
     # 2. suspect rules
     try:
-        flags, too_many = rules.check(doc, tags or [], last), None
+        flags, stopped = rules.check(doc, tags or [], last), None
     except rules.TooManyReleases as e:
-        flags, too_many = [], str(e)
+        flags, stopped = [], str(e)
+    if stopped is None and rules.no_clean_base(doc, last):
+        stopped = "no clean earlier version to compare"
     fired = sorted({f["rule"] for f in flags})
     # Seen means: this target with these rules was told at a live check. A failed tag read
     # never counts as seen, so the next check reads the tags again.
@@ -167,8 +169,8 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
         return receipt.new("package", watch.slug, verdict=verdict, rule=rule, cost=_cost(items),
                            refusals=refusals, package=pkg, **fields)
 
-    if too_many:  # never marked: no release since the last check goes unchecked
-        r = package_receipt("UNKNOWN", too_many)
+    if stopped:  # never marked: nothing goes unchecked, and it is never NO CHANGE
+        r = package_receipt("UNKNOWN", stopped)
         _tell(r)
         return _write(r)
     if not flags:

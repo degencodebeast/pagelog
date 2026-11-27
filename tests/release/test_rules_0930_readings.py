@@ -65,7 +65,7 @@ def test_walk_base_is_the_last_unflagged_version_so_a_repeated_dependency_fires(
     assert rules.walk_base(doc, last) == "1.0.0"
     dep = [f for f in rules.check(doc, [], last) if f["rule"] == "new_dependency"]
     assert [(f["version"], f["previous"], f["evidence"]) for f in dep] == [
-        ("1.0.2", "1.0.0", ["ms@2.1.3 is new since 1.0.0"])]
+        ("1.0.2", "1.0.0", ["still carries ms first added in 1.0.1 (ms@2.1.3, not in 1.0.0)"])]
 
 
 def _many(n):
@@ -375,3 +375,66 @@ def test_a_plain_value_error_with_the_same_text_rechecks_as_mismatch(demo, monke
         raise ValueError(r["rule"])
     monkeypatch.setattr(interfaces, "release_suspect", plain)
     assert _recheck(r)["result"] == "MISMATCH"
+
+
+# ---------- TC51 additions under (b): no clean base; "still carries" ----------
+
+def _state(watch, state):
+    p = flow._seen_path(watch)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(state))
+    return p
+
+
+TESTPKG_W = WatchConfig(slug="pagelog-test-package", kind="npm", npm_package="pagelog-test-package")
+
+
+@pytest.mark.parametrize("state, add_new", [
+    ({"target": "1.0.1", "rules": [], "versions": ["1.0.1"], "flagged": ["1.0.1"]}, True),
+    ({"target": "1.0.1", "rules": ["new_dependency"], "versions": ["1.0.0", "1.0.1"],
+      "flagged": ["1.0.0", "1.0.1"]}, False),
+])
+def test_no_clean_earlier_version_gives_unknown_never_no_change(demo, state, add_new):
+    world = demo
+    doc = pkg()
+    if add_new:   # the watch state starts after the flagged 1.0.1; 1.0.2 is new
+        doc["versions"]["1.0.2"] = {**doc["versions"]["1.0.0"], "version": "1.0.2"}
+        doc["dist-tags"]["latest"] = "1.0.2"
+    world.record = json.loads(json.dumps(doc))
+    assert rules.no_clean_base(doc, state) and rules.check(doc, [], state) == []
+    p = _state(TESTPKG_W.slug, state)
+    r = release.dispatch(TESTPKG_W)
+    assert r["verdict"] == "UNKNOWN" and r["rule"] == "no clean earlier version to compare"
+    assert world.alerts[-1]["id"] == r["id"] and not world.cards and not world.model_requests
+    assert json.loads(p.read_text()) == state and _recheck(r)["result"] == "PASS"
+
+
+def test_no_state_first_check_is_unchanged_by_the_clean_base_rule():
+    assert not rules.no_clean_base(pkg(), None)
+    assert rules.check(pkg(), ["v1.0.0"], None) == rules.flags_for(pkg(), "1.0.1", ["v1.0.0"])
+
+
+def test_a_kept_addition_fires_again_and_says_still_carries(demo):
+    from release_world import text
+    world = demo
+    doc = pkg()   # 1.0.1 was flagged for `ms`; 1.0.2 keeps it
+    doc["versions"]["1.0.2"] = {**doc["versions"]["1.0.1"], "version": "1.0.2"}
+    doc["dist-tags"]["latest"] = "1.0.2"
+    world.record = json.loads(json.dumps(doc))
+    world.tags = ["v1.0.0", "v1.0.1", "v1.0.2"]
+    world.demo = {"package.json": json.dumps({"name": "d", "dependencies": {
+        "pagelog-test-package": "^1.0.0"}}, indent=2) + "\n",
+        "package-lock.json": json.dumps({"name": "d", "lockfileVersion": 3, "packages": {
+            "": {"name": "d", "dependencies": {"pagelog-test-package": "^1.0.0"}},
+            "node_modules/pagelog-test-package": {"version": "1.0.0"}}}, indent=2) + "\n"}
+    world.runner_out = {n: t.replace('"^1.0.0"', '"1.0.0"') for n, t in world.demo.items()}
+    world.script = [text("1.0.2 still carries ms from 1.0.1.", 1)]
+    _state(TESTPKG_W.slug, {"target": "1.0.1", "rules": ["new_dependency"],
+                            "versions": ["1.0.0", "1.0.1"], "flagged": ["1.0.1"]})
+    r = release.dispatch(TESTPKG_W)
+    assert r["verdict"] == "ALERT" and "new_dependency" in r["package"]["rules_fired"]
+    assert "still carries ms first added in 1.0.1 (ms@2.1.3, not in 1.0.0)" in r["package"]["evidence"]
+    assert r["package"]["good"] == "1.0.0"
+    body = cards.get(r["package"]["card_id"]).plan["body"]
+    assert "- still carries ms first added in 1.0.1 (ms\uff202.1.3, not in 1.0.0)" in body  # @ escaped
+    assert _recheck(r)["result"] == "PASS"

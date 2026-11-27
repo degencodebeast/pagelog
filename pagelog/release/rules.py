@@ -142,8 +142,10 @@ def tag_matches(name: str, version: str, tags: list[str]) -> bool:
 
 
 def flags_for(doc: dict[str, Any], version: str, tags: list[str],
-              prev: str | None = None) -> list[dict[str, Any]]:
-    """Flags of `version` against `prev` (default: the release just below it)."""
+              prev: str | None = None,
+              first: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """Flags of `version` against `prev` (default: the release just below it). `first` maps a
+    dependency to the flagged release that first added it, for the "still carries" line."""
     name = doc.get("name") if isinstance(doc.get("name"), str) else ""
     new = doc["versions"][version]
     prev = prev or previous(doc, version)
@@ -161,8 +163,11 @@ def flags_for(doc: dict[str, Any], version: str, tags: list[str],
         return out
     added = sorted(set(_deps(new)) - set(_deps(old)))
     if added:
-        flag("new_dependency", [f"{clean(d, 100)}@{clean(_deps(new)[d], 50)} is new since {prev}"
-                                for d in added])
+        flag("new_dependency", [
+            f"still carries {clean(d, 100)} first added in {first[d]} "
+            f"({clean(d, 100)}@{clean(_deps(new)[d], 50)}, not in {prev})"
+            if (first or {}).get(d, version) != version else
+            f"{clean(d, 100)}@{clean(_deps(new)[d], 50)} is new since {prev}" for d in added])
     new_i, old_i = _install(new), _install(old)
     scripts = [s for s in new_i if new_i[s] != old_i.get(s)]
     if scripts:
@@ -195,10 +200,36 @@ def check(doc: dict[str, Any], tags: list[str],
     new = new_versions(doc, last)
     if len(new) > MAX_WALK:
         raise TooManyReleases(len(new), MAX_WALK)
+    if no_clean_base(doc, last):   # never a flagged base, never the release below as a fallback
+        return gone
+    first: dict[str, str] = {}
+    for fv in sorted((x for x in flagged if x in doc["versions"]), key=semver_key):
+        for d in _deps(doc["versions"][fv]):
+            first.setdefault(d, fv)
     if not new:
-        return (flags_for(doc, v, tags) if v else []) + gone
+        return (flags_for(doc, v, tags, _below(doc, last, v), first) if v else []) + gone
     b = walk_base(doc, last)
-    return [f for x in new for f in flags_for(doc, x, tags, b)] + gone
+    return [f for x in new for f in flags_for(doc, x, tags, b, first)] + gone
+
+
+def _below(doc: dict[str, Any], last: dict[str, Any], v: str) -> str | None:
+    """With state and nothing new: the release just below `v`, or, when that one is flagged,
+    the last unflagged version seen below it (None when there is none)."""
+    p = previous(doc, v)
+    if p is None or p not in set(last.get("flagged") or []):
+        return p
+    return walk_base(doc, {**last, "target": p})
+
+
+def no_clean_base(doc: dict[str, Any], last: dict[str, Any] | None) -> bool:
+    """With state: the check needs an earlier version to compare with, and every candidate
+    is flagged. The check then gives UNKNOWN "no clean earlier version to compare"."""
+    if not isinstance((last or {}).get("versions"), list):
+        return False
+    if new_versions(doc, last):
+        return walk_base(doc, last) is None
+    v = target(doc)
+    return v is not None and previous(doc, v) is not None and _below(doc, last, v) is None
 
 
 def walk_base(doc: dict[str, Any], last: dict[str, Any]) -> str | None:
@@ -219,12 +250,13 @@ def new_versions(doc: dict[str, Any], last: dict[str, Any] | None) -> list[str]:
 
 
 def base(doc: dict[str, Any], last: dict[str, Any] | None) -> str | None:
-    """The version the check compares with: `walk_base` when the walk runs and finds one,
-    else the release just below the target."""
-    if new_versions(doc, last) and walk_base(doc, last):
-        return walk_base(doc, last)
+    """The version the check compares with (the tag rule reads its repository)."""
     v = target(doc)
-    return previous(doc, v) if v else None
+    if not isinstance((last or {}).get("versions"), list):
+        return previous(doc, v) if v else None
+    if new_versions(doc, last):
+        return walk_base(doc, last)
+    return _below(doc, last, v) if v else None
 
 
 def suspect(record: bytes, tags: list[str],
