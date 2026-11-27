@@ -57,12 +57,12 @@ def classify(method: str, url: str, r: Response) -> Response:
     if r.status == 403:
         layer = refusal_layer(text)
         if layer is None:
-            raise Unknown(f"{call} -> 403 with an unknown body (no retry)")
+            raise Unknown(f"{call} -> 403 with an unknown body (no retry)", status=403)
         raise Refused(Refusal(layer, 403, text[:500], call))
     if not 200 <= r.status < 300:
-        raise Unknown(f"{call} -> HTTP {r.status} (no retry)")
+        raise Unknown(f"{call} -> HTTP {r.status} (no retry)", status=r.status)
     if not r.body.strip():
-        raise Unknown(f"{call} -> HTTP {r.status} with an empty body (no retry)")
+        raise Unknown(f"{call} -> HTTP {r.status} with an empty body (no retry)", status=r.status)
     return r
 
 
