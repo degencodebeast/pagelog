@@ -32,7 +32,7 @@ These counts come only from receipts that exist. They are not a rate.
 
 ## How it runs
 
-- Pagelog runs on a Fly.io Sprite. Every connector call (Apify for page fetches, Telegram, GitHub, the model, Box for saved copies) goes through the Fly gateway at `https://api.sprites.dev/v1/gateway`. The gateway holds the connector logins. Pagelog sends no API key.
+- Pagelog runs on a Fly.io Sprite. Every connector call (Apify for page fetches, Telegram, GitHub, Anthropic for the release agent, the page scorer (model `typesafe/jev-router`, through the OpenRouter connector), Box for saved copies) goes through the Fly gateway at `https://api.sprites.dev/v1/gateway`. The gateway holds the connector logins. Pagelog sends no API key.
 - The Sprite's DNS policy file allows three hosts: `api.sprites.dev`, `api.osv.dev` and `registry.npmjs.org`. It denies every other domain. [TAKE: host row, only after the bypass test passes]
 - A Sprite pauses when idle and wakes on the next request. A cron job outside the Sprite (examples/cron-workflow.yml) calls `/cron` every 3 hours; that request wakes the Sprite and starts the check. A job runs at most once every 5 minutes.
 - Two spend caps stop paid calls. The code defaults are USD 0.10 a day (`day_cap_usd`) and USD 3.00 a month (`month_cap_usd`). This deployment sets [TAKE: deployed caps from the live config, USD 0.20 a day and USD 4.50 a month]. When the day cap is spent, checks pause until the next day.
@@ -50,7 +50,7 @@ These counts come only from receipts that exist. They are not a rate.
 
 - The Sprite holds no key. Pagelog sends no API key on a model call, and it stores a secret only as its SHA-256. The key and login scan never prints a matched value. Live scan: [TAKE: receipt link]
 - Pagelog records a gateway 403 refusal with its layer: our block list, our allow list or the connector list. A 403 with any other body is an unknown result. Live 403 lines: [TAKE: live 403 lines]
-- The agent has no delete tool, and the Box allow list has no delete or overwrite path. The evidence store's Box calls are a folder list, a folder create and a file upload; an upload to a name that exists stops with no overwrite. The breach check (`pagelog breach-check`) sends a Box delete and an overwrite on purpose, and, only if the gateway refuses both, a recursive delete of the evidence folder, to test the gateway's block and allow lists.
+- The agent has no delete tool, and the Box allow list has no delete or overwrite path. The evidence store's Box calls are a folder list, a folder create and a file upload; an upload to a name that exists stops with no overwrite. The breach check (`pagelog breach-check`) sends a Box delete and an overwrite on purpose, and, only if the gateway refuses both, a recursive delete of the evidence folder, to test the gateway's block and allow lists. The gateway's answers to these Box calls come from the breach receipt: [TAKE: breach receipt link]
 - Anyone can re-check a verdict at `/verify` for free. One edited byte in a copy gives MISMATCH. Receipt: [TAKE: receipt link]
 
 ## Connector rights
@@ -91,7 +91,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 
 ## Setup
 
-1. Create a Sprite and connect the gateway connectors: Apify, Telegram, GitHub, the model and Box. [TAKE: exact setup steps from the take]
+1. Create a Sprite and connect the gateway connectors: Apify, Telegram (a `custom_api` connection), GitHub, Anthropic, OpenRouter and Box. Name the Telegram connection as a custom_api connection; a connection of another type is not found. [TAKE: exact setup steps from the take]
 2. Deploy the code with `deploy/deploy.sh --live --sprite <name> --chat-id-file <path>`. Run it with `--dry-run` first to see every step. `deploy/README.md` lists each input.
 3. Add a watch: `pagelog watch add <slug> --url <url>` for a page, or `pagelog watch add <slug> --kind npm --npm-package <name>` for a package.
 4. Set the repository for pin PRs: `pagelog config set demo_repo <owner/name>`.
@@ -137,13 +137,18 @@ The key and login scan reports counts and pattern names only, never a matched va
 | It holds no keys: the scan never prints a matched value. | test: tests/scan/test_scan.py::test_no_value_leaks |
 | It holds no keys: the key scan on each check found no key pattern. | [TAKE: receipt] |
 | It cannot erase its own records: the agent has no delete tool. | test: tests/release/test_agent.py::test_six_read_tools_and_no_merge_box_or_write_tool |
-| It cannot erase its own records: the Box allow list has no delete or overwrite path. | [TAKE: connector list] |
+| It cannot erase its own records: the Box allow list has no delete or overwrite path. | [TAKE: connector list, and the breach receipt with the Box delete, the overwrite and the folder delete all refused] |
 | Anyone can re-check its verdicts: untouched files give PASS. | test: tests/verify/test_recheck.py::test_pass_on_untouched_files |
 | Anyone can re-check its verdicts: one edited byte gives MISMATCH. | test: tests/verify/test_recheck.py::test_mismatch_after_one_edited_byte |
 | Anyone can re-check its verdicts: `/verify` passes on a real loop receipt with no paid call. | test: tests/service/test_service_pages.py::test_verify_pass_on_a_real_loop_receipt_with_no_paid_call |
 | Anyone can re-check its verdicts: a live receipt re-checks PASS at `/verify`. | [TAKE: receipt link] |
 | Pagelog sends no API key on a model call. | test: tests/release/test_agent.py::test_model_calls_go_through_the_gateway_with_no_key |
 | Every connector call goes through `https://api.sprites.dev/v1/gateway`. | file: pagelog/core/gateway.py |
+| The page scorer calls its model through the gateway connector `openrouter`, at `/v1/chat/completions`. | file: pagelog/watch/scoring.py |
+| The page scorer's model is `typesafe/jev-router`. | file: pagelog/watch/scoring.py (MODEL, line 10) |
+| The release agent calls its model through the gateway connector `anthropic`. | file: pagelog/release/agent.py |
+| Telegram messages go through the gateway's `custom_api` connection. | file: pagelog/alert/__init__.py |
+| With no `custom_api` connection, a Telegram send stops as an unknown result. | file: pagelog/alert/__init__.py |
 | The gateway holds the connector logins. | url: https://docs.fly.io/sprites/concepts/connectors |
 | A secret is stored only as its SHA-256; a plain secret is refused. | test: tests/core/test_cli.py::test_secrets_set_rejects_plain_secret |
 | Pagelog opens a pin PR only for an approved card. | test: tests/release/test_open_pr.py::test_approved_card_opens_the_pin_pr |
@@ -198,6 +203,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 | The evidence store's Box calls are a folder list, a folder create and a file upload; an upload to a name that exists stops with no overwrite. | file: pagelog/core/store.py |
 | The breach check (`pagelog breach-check`) sends a Box delete and an overwrite on purpose, and, only if the gateway refuses both, a recursive delete of the evidence folder, to test the gateway's block and allow lists. | test: tests/scan/test_breach.py::test_all_three_box_calls_get_403_with_their_layers_and_the_copy_is_unchanged |
 | The breach check sends the recursive folder delete only if the gateway refuses both the Box delete and the overwrite. | test: tests/scan/test_breach.py::test_the_folder_delete_runs_only_after_two_gateway_refusals |
+| The live breach check got a gateway refusal, with its layer, for each Box call listed here: [TAKE: the refused Box calls and their layers]. | [TAKE: breach receipt] |
 | A re-check never calls the model. | test: tests/verify/test_recheck.py::test_never_calls_the_model |
 | The key and login scan never prints a matched value. | test: tests/scan/test_scan.py::test_no_value_leaks |
 | The Sprite holds no key. | [TAKE: receipt link] |
@@ -205,6 +211,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 | A 403 refusal from our block list is recorded with its layer. | test: tests/core/test_gateway.py::test_403_body_maps_to_layer[our_block_list] |
 | A 403 refusal from the connector list is recorded with its layer. | test: tests/core/test_gateway.py::test_403_body_maps_to_layer[connector_list] |
 | A 403 with any other body is an unknown result. | test: tests/core/test_gateway.py::test_unknown_403_body_is_unknown |
+| A 403 with one of the three gateway refusal messages, plain or as a one-key JSON body, is recorded with its layer. | test: tests/core/test_gateway.py::test_403_json_error_body_maps |
 | The live gateway answers 403 for paths outside the allow lists. | [TAKE: live 403 lines] |
 | A re-check of untouched files gives PASS. | test: tests/verify/test_recheck.py::test_pass_on_untouched_files |
 | A re-check after one edited byte gives MISMATCH. | test: tests/verify/test_recheck.py::test_mismatch_after_one_edited_byte |
