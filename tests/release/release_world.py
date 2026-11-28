@@ -24,6 +24,18 @@ CONNECTIONS = {"connections": [{"provider": p, "id": f"conn-{p}"} for p in
                                ("anthropic", "apify", "box", "custom_api", "github", "openrouter")]}
 
 
+def synthetic_dist(v: str) -> dict[str, str]:
+    """The synthetic `dist` of a test package version, as in testpkg_record.synthetic.json."""
+    return {"tarball": f"https://registry.npmjs.org/pagelog-test-package/-/pagelog-test-package-{v}.tgz",
+            "integrity": f"sha512-synthetic-{v}"}
+
+
+def synthetic_lock(v: str) -> dict[str, str]:
+    """A fake lockfile entry of the test package at `v`, matching `synthetic_dist(v)`."""
+    d = synthetic_dist(v)
+    return {"version": v, "resolved": d["tarball"], "integrity": d["integrity"]}
+
+
 def s7(which: str) -> dict[str, str]:
     return {n: (FIX / "s7" / which / n).read_text() for n in pin.FILES}
 

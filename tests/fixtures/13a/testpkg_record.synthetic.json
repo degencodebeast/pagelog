@@ -26,6 +26,10 @@
    "repository": {
     "type": "git",
     "url": "git+https://github.com/example-owner/pagelog-test-package.git"
+   },
+   "dist": {
+    "tarball": "https://registry.npmjs.org/pagelog-test-package/-/pagelog-test-package-1.0.0.tgz",
+    "integrity": "sha512-synthetic-1.0.0"
    }
   },
   "1.0.1": {
@@ -43,6 +47,10 @@
    "repository": {
     "type": "git",
     "url": "git+https://github.com/example-owner/pagelog-test-package.git"
+   },
+   "dist": {
+    "tarball": "https://registry.npmjs.org/pagelog-test-package/-/pagelog-test-package-1.0.1.tgz",
+    "integrity": "sha512-synthetic-1.0.1"
    }
   }
  }

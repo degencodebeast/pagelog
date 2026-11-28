@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from release_world import DEMO, REPLAY, TESTPKG, axios_script
+from release_world import DEMO, REPLAY, TESTPKG, axios_script, synthetic_lock
 from pagelog import release
 from pagelog.core import cards, config, interfaces
 from pagelog.core.interfaces import WatchConfig
@@ -428,7 +428,7 @@ def test_a_kept_addition_fires_again_and_says_still_carries(demo):
         "pagelog-test-package": "^1.0.0"}}, indent=2) + "\n",
         "package-lock.json": json.dumps({"name": "d", "lockfileVersion": 3, "packages": {
             "": {"name": "d", "dependencies": {"pagelog-test-package": "^1.0.0"}},
-            "node_modules/pagelog-test-package": {"version": "1.0.0"}}}, indent=2) + "\n"}
+            "node_modules/pagelog-test-package": synthetic_lock("1.0.0")}}, indent=2) + "\n"}
     world.runner_out = {n: t.replace('"^1.0.0"', '"1.0.0"') for n, t in world.demo.items()}
     world.script = [text("1.0.2 still carries ms from 1.0.1.", 1)]
     _state(TESTPKG_W.slug, {"target": "1.0.1", "rules": ["new_dependency"],

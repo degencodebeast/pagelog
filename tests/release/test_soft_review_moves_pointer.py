@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from release_world import DEMO, TESTPKG, World, text
+from release_world import DEMO, TESTPKG, World, synthetic_dist, synthetic_lock, text
 from pagelog import release
 from pagelog.core import clock, config, ledger
 from pagelog.core.interfaces import WatchConfig
@@ -24,8 +24,8 @@ def _doc(*versions, drop=(), moved=()):
     versions whose repository names another owner."""
     doc = json.loads(TESTPKG.read_text())
     base = doc["versions"]
-    made = {v: {**copy.deepcopy(base["1.0.1" if v in ("1.0.1", "1.0.5") else "1.0.0"]), "version": v}
-            for v in versions}
+    made = {v: {**copy.deepcopy(base["1.0.1" if v in ("1.0.1", "1.0.5") else "1.0.0"]), "version": v,
+                "dist": synthetic_dist(v)} for v in versions}
     for v in drop:
         del made[v]["repository"]
     for v in moved:
@@ -44,7 +44,7 @@ def world(monkeypatch, tmp_path):
     w.demo = {"package.json": json.dumps({"name": "d", "dependencies": dep}, indent=2) + "\n",
               "package-lock.json": json.dumps({"name": "d", "lockfileVersion": 3, "packages": {
                   "": {"name": "d", "dependencies": dep},
-                  f"node_modules/{SLUG}": {"version": "1.0.0"}}}, indent=2) + "\n"}
+                  f"node_modules/{SLUG}": synthetic_lock("1.0.0")}}, indent=2) + "\n"}
     w.runner_out = {n: t.replace('"^1.0.0"', '"1.0.0"') for n, t in w.demo.items()}
     config.set_value("demo_repo", DEMO)
     return w
@@ -101,6 +101,7 @@ def test_placeholder_removed_gives_one_review_then_a_clean_and_a_bad_release_go_
     assert _sent(world) == sent
     assert _state()["target"] == "1.0.4"
     world.runner_out = {n: t.replace('"^1.0.0"', '"1.0.4"').replace('"version": "1.0.0"', '"version": "1.0.4"')
+                        .replace("-1.0.0", "-1.0.4")
                         for n, t in world.demo.items()}   # the pin goes to the clean 1.0.4
     bad =_check(world, monkeypatch, "13:40", _doc("1.0.0", "1.0.4", "1.0.5"), tags)
     print("bad:", bad["verdict"], "|", bad["rule"], "| card", bad["package"]["card_id"])

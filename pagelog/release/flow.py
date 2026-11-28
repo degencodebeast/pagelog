@@ -235,7 +235,7 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
     try:
         if good is None:
             raise ValueError(o["pin_note"] or "no earlier version without a suspect flag")
-        plan = pin.prepare(package, good, added)
+        plan = pin.prepare(package, good, added, dist=(doc["versions"].get(good) or {}).get("dist"))
     except Refused as e:
         refusals.append(agent.refusal_dict(e.refusal))
         plan = {"ok": False, "problems": [f"refused at {e.refusal.layer}"]}
