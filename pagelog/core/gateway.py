@@ -32,7 +32,7 @@ def refusal_layer(text: str) -> Layer | None:
     sends {"error":"endpoint is blocked by policy"}). Any other body has no layer."""
     try:
         pairs = json.loads(text, object_pairs_hook=tuple)  # an object is a tuple of every pair
-    except ValueError:
+    except (ValueError, RecursionError):  # a deeply nested body raises RecursionError
         pairs = None
     if (isinstance(pairs, tuple) and len(pairs) == 1 and pairs[0][0] == "error"
             and isinstance(pairs[0][1], str)):

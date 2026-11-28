@@ -248,7 +248,16 @@ def test_403_json_body_needs_one_error_string(monkeypatch, body):
     assert not isinstance(e.value, Refused)
 
 
-@pytest.mark.parametrize("url",["https://exa mple/x\n", "not a url", "https://"])
+def test_403_deeply_nested_json_body_is_unknown(monkeypatch):
+    body = "[" * 10000 + "]" * 10000  # json.loads raises RecursionError, not ValueError
+    use(monkeypatch, lambda req: httpx.Response(403, text=body))
+    with pytest.raises(Unknown) as e:
+        gateway.call("GET", "https://x.test/a")
+    assert not isinstance(e.value, Refused)
+    assert str(e.value) == "GET https://x.test/a -> 403 with an unknown body (no retry)"
+
+
+@pytest.mark.parametrize("url", ["https://exa mple/x\n", "not a url", "https://"])
 def test_bad_url_is_unknown(monkeypatch, url):
     use(monkeypatch, lambda req: httpx.Response(200, text="ok"))
     with pytest.raises(Unknown):
