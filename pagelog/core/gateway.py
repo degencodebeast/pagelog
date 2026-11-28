@@ -37,7 +37,10 @@ def refusal_layer(text: str) -> Layer | None:
     if (isinstance(pairs, tuple) and len(pairs) == 1 and pairs[0][0] == "error"
             and isinstance(pairs[0][1], str)):
         text = pairs[0][1]
-    t = text.strip().lower()
+    t = text.strip()
+    if not t.isascii():  # Q-05m-2: no Unicode look-alike (Kelvin sign U+212A lower-cases to "k")
+        return None
+    t = t.lower()
     if t == "endpoint is blocked by policy":
         return "our_block_list"
     if t == "endpoint is not in allowed list":

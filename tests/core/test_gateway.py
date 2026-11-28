@@ -248,6 +248,18 @@ def test_403_json_body_needs_one_error_string(monkeypatch, body):
     assert not isinstance(e.value, Refused)
 
 
+@pytest.mark.parametrize("body", [
+    "endpoint is blocKed by policy",  # Kelvin sign U+212A lower-cases to "k"
+    '{"error":"endpoint is blocKed by policy"}',
+    '{"error":"endpoint is bloc\\u212aed by policy"}',
+])
+def test_403_non_ascii_form_is_unknown(monkeypatch, body):  # Q-05m-2 (A)
+    use(monkeypatch, lambda req: httpx.Response(403, text=body))
+    with pytest.raises(Unknown) as e:
+        gateway.call("GET", "https://x.test/a")
+    assert not isinstance(e.value, Refused)
+
+
 def test_403_deeply_nested_json_body_is_unknown(monkeypatch):
     body = "[" * 10000 + "]" * 10000  # json.loads raises RecursionError, not ValueError
     use(monkeypatch, lambda req: httpx.Response(403, text=body))
