@@ -1,6 +1,6 @@
 # Pagelog
 
-Pagelog watches the pages and npm packages you depend on. It holds no keys, it cannot erase its own records, and anyone can re-check its verdicts.
+Pagelog watches the pages and npm packages you depend on. It holds no keys, it cannot erase the copies it keeps in Box, and anyone can re-check its verdicts.
 
 Video: [TAKE: video length] ([TAKE: video link])
 
@@ -136,8 +136,8 @@ The key and login scan reports counts and pattern names only, never a matched va
 | It holds no keys: the scan never prints a value it scans in the environment. | test: tests/scan/test_scan.py::test_env_values_scanned_never_printed |
 | It holds no keys: the scan never prints a matched value. | test: tests/scan/test_scan.py::test_no_value_leaks |
 | It holds no keys: the key scan on each check found no key pattern. | [TAKE: receipt] |
-| It cannot erase its own records: the agent has no delete tool. | test: tests/release/test_agent.py::test_six_read_tools_and_no_merge_box_or_write_tool |
-| It cannot erase its own records: the Box allow list has no delete or overwrite path. | [TAKE: connector list, and the breach receipt with the Box delete, the overwrite and the folder delete all refused] |
+| It cannot erase the copies it keeps in Box: the agent has no delete tool. | test: tests/release/test_agent.py::test_six_read_tools_and_no_merge_box_or_write_tool |
+| It cannot erase the copies it keeps in Box: the Box allow list has no delete or overwrite path. | [TAKE: connector list, and the breach receipt with the Box delete, the overwrite and the folder delete all refused] |
 | Anyone can re-check its verdicts: untouched files give PASS. | test: tests/verify/test_recheck.py::test_pass_on_untouched_files |
 | Anyone can re-check its verdicts: one edited byte gives MISMATCH. | test: tests/verify/test_recheck.py::test_mismatch_after_one_edited_byte |
 | Anyone can re-check its verdicts: `/verify` passes on a real loop receipt with no paid call. | test: tests/service/test_service_pages.py::test_verify_pass_on_a_real_loop_receipt_with_no_paid_call |
