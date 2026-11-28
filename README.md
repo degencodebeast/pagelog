@@ -2,6 +2,8 @@
 
 Pagelog watches the pages and npm packages you depend on. It holds no keys, it cannot erase the copies it keeps in Box, and anyone can re-check its verdicts.
 
+What is new: Pagelog's agent reads attacker-written release text on purpose. So Pagelog holds no API keys, and the Fly gateway adds the login to every call. If a poisoned release steers the agent, path rules in your Fly account still refuse a merge, a write to `main`, and a delete or overwrite of its saved copies in Box. The Sprite has no credentials to change those rules.
+
 Video: [TAKE: video length] ([TAKE: video link])
 
 Pagelog catches what a build does not show.
@@ -117,6 +119,10 @@ The key and login scan reports counts and pattern names only, never a matched va
 - After an interrupted approve and a closed PR, a later tap can open a second PR for the same card. Only one is open at a time.
 - A person with push rights can make Pagelog adopt a PR whose tree is exactly our pin.
 - The state lock has no timeout. A check process that hangs while it holds the lock blocks other checks and spend writes until it is killed. A crash releases the lock.
+- The agent cannot choose the pin version: code picks it from the rules check before the agent runs, and the pin check compares the lockfile with that version's npm record.
+- A poisoned release can still mislead the agent's line on the card, or make it say nothing. The rules verdict, the fix version and the pin do not depend on the agent.
+- The pin PR quotes only the advisories that the agent looked up.
+- The GitHub connection uses a broad repo login. The gateway path rules, not the token, keep Pagelog to the paths of its pin PR.
 
 ## Future work
 
@@ -235,6 +241,27 @@ The key and login scan reports counts and pattern names only, never a matched va
 | The npm command for a pin PR uses `registry.npmjs.org` directly. | file: pagelog/release/pin.py |
 | A JavaScript-rendered page (Azure Functions pricing) where a plain fetch would miss the price. | [TAKE: Azure JS-rendered page result] |
 | npm hooks were sunset in July 2024. | url: https://github.blog/changelog/2024-07-16-sunset-notice-npm-hooks-api-endpoints/ |
+| The release agent reads the release notes page of the package under check. | file: pagelog/release/agent.py |
+| The release agent reads the release notes page of the package under check. | test: tests/release/test_agent.py::test_release_page_once_per_check_and_url_from_code |
+| Pagelog holds no API keys: the scan never prints a value it scans in the environment. | test: tests/scan/test_scan.py::test_env_values_scanned_never_printed |
+| Pagelog holds no API keys: the scan never prints a matched value. | test: tests/scan/test_scan.py::test_no_value_leaks |
+| Pagelog holds no API keys: the key scan on each check found no key pattern. | [TAKE: receipt] |
+| Pagelog holds no API keys: a model call sends no key. | test: tests/release/test_agent.py::test_model_calls_go_through_the_gateway_with_no_key |
+| The Fly gateway adds the login to every call. | url: https://docs.fly.io/sprites/concepts/connectors |
+| The Fly gateway adds the login to every call. | file: pagelog/core/gateway.py |
+| Path rules in your Fly account refuse a merge and a write to `main`, also for a steered agent. | [TAKE: connector list and refusals of the merge, main and contents paths] |
+| Path rules in your Fly account refuse a delete or overwrite of the saved copies in Box. | [TAKE: breach receipt] |
+| Path rules in your Fly account refuse a delete or overwrite of the saved copies in Box. | test: tests/scan/test_breach.py::test_all_three_box_calls_get_403_with_their_layers_and_the_copy_is_unchanged |
+| The Sprite has no credentials to change those rules. | [TAKE: gateway list with no Sprites or Fly connection] |
+| The agent cannot choose the pin version: code picks it from the rules check before the agent runs. | file: pagelog/release/flow.py |
+| The pin check compares the lockfile with that version's npm record: a wrong integrity is refused. | test: tests/release/test_pin.py::test_a_wrong_integrity_is_refused |
+| The pin check compares the lockfile with that version's npm record: a wrong resolved URL is refused. | test: tests/release/test_pin.py::test_a_wrong_resolved_is_refused |
+| The pin check compares the lockfile with that version's npm record: an added nested entry under the package is refused. | test: tests/release/test_pin.py::test_an_added_nested_entry_under_the_package_is_refused |
+| A poisoned release can still mislead the agent's line on the card, or make it say nothing; the rules verdict, the fix version and the pin do not depend on the agent. | file: pagelog/release/flow.py |
+| A poisoned release can still mislead the agent's line on the card, or make it say nothing; the rules verdict, the fix version and the pin do not depend on the agent. | file: pagelog/alert/templates.py |
+| The pin PR quotes only the advisories that the agent looked up. | file: pagelog/release/pr.py |
+| The GitHub connection uses a broad repo login. | [TAKE: GitHub connection scopes from the connector page] |
+| The gateway path rules, not the token, keep Pagelog to the paths of its pin PR. | [TAKE: connector list] |
 
 ## Credits
 
