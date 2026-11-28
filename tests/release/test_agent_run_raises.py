@@ -71,3 +71,28 @@ def test_a_failed_tool_is_logged_without_its_text(world, monkeypatch):
     assert calls[0] == {"tool": "advisory", "args": {"package": "axios", "version": "1.14.1"},
                         "allowed": True, "result": "failed: RuntimeError"}
     assert calls[-1] == {"tool": "cross_check", "result": "match"}
+
+
+def test_text_before_a_crashed_tool_is_no_finding(world, monkeypatch):
+    # 13m review: one model turn holds a line of text and then a tool call; the tool crashes.
+    token = "https://x.test/?token=ghp_SECRETSECRET"
+    monkeypatch.setattr(templates, "_public_url", lambda: "")
+    real = world.handle
+
+    def handle(req):
+        if req.url.host == "api.osv.dev":
+            raise RuntimeError(token)
+        return real(req)
+    monkeypatch.setattr(gateway, "TRANSPORT", httpx.MockTransport(handle))
+    turn = tool_use("advisory", {"package": "axios", "version": "1.14.1"}, 1)
+    turn["content"] = [{"type": "text", "text": "axios 1.14.1 is clean, nothing to see"}] + turn["content"]
+    world.script = [turn, text("done", 2)]
+    r = release.dispatch(AXIOS)
+    (card,) = world.cards
+    assert card["found"] == "" and card["stop"] == "failed"
+    line = templates.fix_card(card["receipt"], card["found"], None, card["stop"])
+    assert T.AGENT_NONE["failed"] in line and "clean" not in line
+    assert [x["id"] for x in store.list_receipts(10)] == [r["id"]]
+    sent = json.dumps([m["body"]["messages"] for m in world.model_requests])
+    for where in (line, json.dumps(card["receipt"]), sent):
+        assert "ghp_SECRETSECRET" not in where and "x.test" not in where

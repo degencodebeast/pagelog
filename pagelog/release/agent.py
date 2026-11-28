@@ -410,6 +410,8 @@ def investigate(flags: list[dict[str, Any]], context: dict[str, Any] | None = No
             if str(result["status"]).lower() == "error":   # no finding: the card says the stop reason
                 text = ""
                 run.stop_reason = run.stop_reason or "failed"
+            if run.stop_reason == "failed":   # 13m: text before a crashed tool is no finding
+                text = ""
             result["found"] = text
         except _NotRun:
             pass
