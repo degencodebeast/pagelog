@@ -319,7 +319,12 @@ def make_hook(run: Run) -> Callable[..., Any]:
             run.calls.append({**entry, "allowed": False, "result": "refused by the budget hook"})
             run.stopped_early, run.stop_reason = True, "cost_cap"
             raise StopAgentRun(f"budget: {function_name} would pass the USD {run.cap_usd} cap")
-        result = function_call(**arguments)
+        try:
+            result = function_call(**arguments)
+        except Exception as e:   # 13m: outside guarded's list: the run fails, no text to the model
+            run.calls.append({**entry, "allowed": True, "result": f"failed: {type(e).__name__}"})
+            run.stopped_early, run.stop_reason = True, "failed"
+            raise StopAgentRun(f"tool {function_name} failed") from None
         run.calls.append({**entry, "allowed": True, "result": str(result)[:300]})
         return result
     return budget
@@ -408,6 +413,9 @@ def investigate(flags: list[dict[str, Any]], context: dict[str, Any] | None = No
             result["found"] = text
         except _NotRun:
             pass
+        except Exception:   # 13m: our own code failed; the card says so, refusals and cost stay
+            run.stopped_early, run.stop_reason = True, "failed"
+            result["found"] = ""
         finally:
             ledger.settle(hold, round(run.spent(), 8))
     found = rules.clean(result["found"] or "", 300)   # "" when the agent has no finding
