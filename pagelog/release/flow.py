@@ -253,7 +253,8 @@ def dispatch(watch: WatchConfig, replay: str | None = None) -> Receipt:
     r = package_receipt("ALERT", rule)
     card_plan = pr.plan(r, plan, inv["advisories"])
     try:
-        sent = I.alert_fix_card({"receipt": r, "found": inv["found"], "plan": card_plan})
+        sent = I.alert_fix_card({"receipt": r, "found": inv["found"], "plan": card_plan,
+                                 "stop": inv["stop"]})
     except (NotImplementedError, GatewayError, ValueError) as e:
         # The release stays unseen, so the next check tries the card again. This check still
         # tells: one plain alert, as for any ALERT.

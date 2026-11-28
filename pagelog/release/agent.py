@@ -76,6 +76,7 @@ class Run:
     model_calls: int = 0
     usage_bad: bool = False        # a model turn reported a count that cannot be true
     stopped_early: bool = False
+    stop_reason: str | None = None   # "tool_limit", "cost_cap", "budget" or "failed"
     release_page: str | None = None
     release_copy: str | None = None
 
@@ -143,12 +144,12 @@ class GatewayTransport(httpx2.BaseTransport):
         body = request.read()
         run = self.run
         if run.model_calls >= MAX_MODEL_REQUESTS:
-            run.stopped_early = True
+            run.stopped_early, run.stop_reason = True, "tool_limit"
             raise BudgetStop(f"model request {run.model_calls + 1} is past the limit of "
                              f"{MAX_MODEL_REQUESTS}")
         # 1 token a byte: the most input tokens a reply may report (see note_usage)
         if not budget_allows(run.spent(), 0.0, len(body) + 1, run.cap_usd):
-            run.stopped_early = True
+            run.stopped_early, run.stop_reason = True, "cost_cap"
             raise BudgetStop(f"the next model request would pass the USD {run.cap_usd} cap")
         headers = {k: v for k, v in request.headers.items() if k.lower() not in _DROP_OUT}
         try:
@@ -292,11 +293,11 @@ def make_hook(run: Run) -> Callable[..., Any]:
         entry = {"tool": function_name, "args": dict(arguments)}
         if sum(1 for c in run.calls if c["allowed"]) >= TOOL_CALL_LIMIT:
             run.calls.append({**entry, "allowed": False, "result": "refused: tool call limit"})
-            run.stopped_early = True
+            run.stopped_early, run.stop_reason = True, "tool_limit"
             raise StopAgentRun(f"tool call limit {TOOL_CALL_LIMIT} reached")
         if not budget_allows(run.spent(), cost, run.last_turn_tokens + RESULT_TOKENS, run.cap_usd):
             run.calls.append({**entry, "allowed": False, "result": "refused by the budget hook"})
-            run.stopped_early = True
+            run.stopped_early, run.stop_reason = True, "cost_cap"
             raise StopAgentRun(f"budget: {function_name} would pass the USD {run.cap_usd} cap")
         result = function_call(**arguments)
         run.calls.append({**entry, "allowed": True, "result": str(result)[:300]})
@@ -368,32 +369,28 @@ def investigate(flags: list[dict[str, Any]], context: dict[str, Any] | None = No
     result: dict[str, Any] = {"ran": False, "found": "", "status": None, "cross_check": None}
     try:
         hold = ledger.reserve(run.cap_usd, f"agent {run.watch}")
-    except BudgetExhausted as e:
-        run.stopped_early = True
-        result["found"] = f"agent not run: {e}"
+    except BudgetExhausted:
+        run.stopped_early, run.stop_reason = True, "budget"
     else:
         prompt = _prompt(flags)
         try:
             if not budget_allows(0.0, 0.0, first_turn_tokens(prompt), run.cap_usd):
-                run.stopped_early = True
+                run.stopped_early, run.stop_reason = True, "cost_cap"
                 raise _NotRun(f"agent not run: the first model turn would pass the USD "
                               f"{run.cap_usd} cap")
             out = build_agent(run).run(prompt)
             result.update(ran=True, status=str(getattr(out.status, "value", out.status)),
                           cross_check=_cross_check(run, out))
             text = out.content if isinstance(out.content, str) else ""
-            if str(result["status"]).lower() == "error":
-                text = (f"agent stopped at its cap after {len(run.calls)} tool calls"
-                        if run.stopped_early else f"agent run failed: {text}"[:300])
+            if str(result["status"]).lower() == "error":   # no finding: the card says the stop reason
+                text = ""
+                run.stop_reason = run.stop_reason or "failed"
             result["found"] = text
-        except _NotRun as e:
-            result["found"] = str(e)
+        except _NotRun:
+            pass
         finally:
             ledger.settle(hold, round(run.spent(), 8))
-    found = rules.clean(result["found"] or "", 300)
-    if not found:
-        found = "agent stopped at its cost cap before a summary" if run.stopped_early \
-            else "agent gave no summary"
+    found = rules.clean(result["found"] or "", 300)   # "" when the agent has no finding
     items = list(run.cost_items)
     if run.model_calls:
         items.append({"what": f"anthropic {MODEL} ({run.tokens_in} in, {run.tokens_out} out)",
@@ -401,5 +398,5 @@ def investigate(flags: list[dict[str, Any]], context: dict[str, Any] | None = No
     return {**result, "found": claim_safe(found), "tool_calls": run.calls,
             "refusals": run.refusals, "advisories": run.advisories, "cost_items": items,
             "cost_usd": round(sum(i["usd"] for i in items), 8), "stopped_early": run.stopped_early,
-            "release_copy": run.release_copy,
+            "stop": run.stop_reason, "release_copy": run.release_copy,
             "tokens": {"input": run.tokens_in, "output": run.tokens_out, "calls": run.model_calls}}

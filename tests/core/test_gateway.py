@@ -211,6 +211,64 @@ def test_403_exact_forms_still_map(monkeypatch, text, layer):
     assert e.value.refusal.layer == layer
 
 
+@pytest.mark.parametrize("body,layer", [
+    # live probe 2026-11-28, evidence/05m/live-403-bodies.txt, byte for byte
+    (b'{"error":"endpoint is not in allowed list"}', "our_allow_list"),
+    (b'{"error":"endpoint is blocked by policy"}', "our_block_list"),
+    (b'{"error": " Endpoint is not supported by the Box connector\\n"}', "connector_list"),
+])
+def test_403_json_error_body_maps(monkeypatch, body, layer):
+    use(monkeypatch, lambda req: httpx.Response(403, content=body))
+    with pytest.raises(Refused) as e:
+        gateway.call("GET", "https://x.test/a")
+    assert e.value.refusal.layer == layer and e.value.refusal.body == body.decode()
+
+
+@pytest.mark.parametrize("body", [
+    '{"error":"endpoint is blocked by policy","code":403}',
+    '{"error":"x","error":"endpoint is blocked by policy"}',  # Q-05m-1 (A): one pair in the bytes
+    '{"error":403}',
+    '{"error":null}',
+    '["endpoint is blocked by policy"]',
+    '[{"error":"endpoint is blocked by policy"}]',
+    '[["error","endpoint is blocked by policy"]]',
+    '{"error":{"error":"endpoint is blocked by policy"}}',
+    '{"error":["endpoint is blocked by policy"]}',
+    '{"detail":{"error":"endpoint is blocked by policy"}}',
+    '{"error":"endpoint  is blocked by policy"}',
+    '{"error":"endpoint is not in\\tallowed list"}',
+    '{"message":"endpoint is blocked by policy"}',
+    '"endpoint is blocked by policy"',
+    '{"error":"endpoint is blocked by policy"',
+])
+def test_403_json_body_needs_one_error_string(monkeypatch, body):
+    use(monkeypatch, lambda req: httpx.Response(403, text=body))
+    with pytest.raises(Unknown) as e:
+        gateway.call("GET", "https://x.test/a")
+    assert not isinstance(e.value, Refused)
+
+
+@pytest.mark.parametrize("body", [
+    "endpoint is blocKed by policy",  # Kelvin sign U+212A lower-cases to "k"
+    '{"error":"endpoint is blocKed by policy"}',
+    '{"error":"endpoint is bloc\\u212aed by policy"}',
+])
+def test_403_non_ascii_form_is_unknown(monkeypatch, body):  # Q-05m-2 (A)
+    use(monkeypatch, lambda req: httpx.Response(403, text=body))
+    with pytest.raises(Unknown) as e:
+        gateway.call("GET", "https://x.test/a")
+    assert not isinstance(e.value, Refused)
+
+
+def test_403_deeply_nested_json_body_is_unknown(monkeypatch):
+    body = "[" * 10000 + "]" * 10000  # json.loads raises RecursionError, not ValueError
+    use(monkeypatch, lambda req: httpx.Response(403, text=body))
+    with pytest.raises(Unknown) as e:
+        gateway.call("GET", "https://x.test/a")
+    assert not isinstance(e.value, Refused)
+    assert str(e.value) == "GET https://x.test/a -> 403 with an unknown body (no retry)"
+
+
 @pytest.mark.parametrize("url", ["https://exa mple/x\n", "not a url", "https://"])
 def test_bad_url_is_unknown(monkeypatch, url):
     use(monkeypatch, lambda req: httpx.Response(200, text="ok"))

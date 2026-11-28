@@ -99,7 +99,8 @@ class World:
         r = investigation["receipt"]
         snapshot = json.loads(json.dumps(r))
         card = interfaces.cards_create(r["id"], investigation["plan"])
-        self.cards.append({"receipt": snapshot, "found": investigation["found"], "card": card})
+        self.cards.append({"receipt": snapshot, "found": investigation["found"], "card": card,
+                           "stop": investigation.get("stop")})
         return CardSent(card=card, message_id=4242, date=1795859000)
 
     def alert_send(self, r: dict[str, Any]) -> dict[str, Any]:

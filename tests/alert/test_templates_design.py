@@ -31,7 +31,7 @@ def package(**kw):
     return {"id": "sample-dates/20261127T091207Z", "watch": "@sample/dates", "verdict": "ALERT",
             "replay": True,
             "package": {"name": "@sample/dates", "good": "2.4.0", "bad": "2.4.1",
-                        "rules_fired": ["new dependency", "no matching tag"],
+                        "rules_fired": ["new_dependency", "no_matching_tag"],
                         "stopped_early": True, "exposure": "range allows 2.4.1; lockfile pins 2.4.0"},
             "refusals": [{"layer": "our_allow_list"}],
             "cost": {"items": [{"what": "apify npm_record", "usd": 0.002},
@@ -53,41 +53,41 @@ def test_alert_lines_and_order_come_from_design():
                                        added="$0.50 per million executions", more=""),
         "rule": M["rule"].format(rule="number rule (price)"),
         "hash": M["hash"].format(prefix=PREFIX),
-        "cost": M["cost_items"].format(total="0.0023", items=", ".join(
-            [f"{text.cost_name('apify fetch')} 0.0020", f"{text.cost_name('scorer')} 0.0003"])),
+        "cost": M["cost_items"].format(total="0.0023",
+                                       items="Apify 0.0020 for 1 read, OpenRouter score 0.0003"),
         "recheck": recheck("sample-cloud-pricing/20261127T080011Z"),
     }
-    assert got == [want[k] for k in text.ALERT_ORDER]
-    assert "Cost: USD 0.0023 (Apify fetch 0.0020, OpenRouter score 0.0003)" in got
+    assert got == [want[k] for k in text.ALERT_ORDER if k != "replay"]
+    assert "Cost: USD 0.0023. Apify 0.0020 for 1 read, OpenRouter score 0.0003." in got
 
 
 def test_unknown_lines_and_order_come_from_design():
     r = page("UNKNOWN", rule=None, page=None, cost=None)
     got = templates.alert(r, None).splitlines()
     want = {
-        "head": M["head"].format(verdict="UNKNOWN", watch="sample-cloud-pricing"),
+        "head": M["head_unknown"].format(watch="sample-cloud-pricing"),
         "reason": M["reason"].format(reason=text.EMPTY["rule"]),
         "hash": M["no_hash"],
         "cost": M["cost_unknown"],
         "recheck": recheck("sample-cloud-pricing/20261127T080011Z"),
     }
-    assert got == [want[k] for k in text.UNKNOWN_ORDER if k != "page"]
+    assert got == [want[k] for k in text.UNKNOWN_ORDER if k not in ("replay", "page", "rules_fired")]
 
 
 def test_fix_card_lines_and_order_come_from_design():
-    got = templates.fix_card(package(), "", PREFIX).splitlines()
+    got = templates.fix_card(package(), "no advisory", PREFIX, "cost_cap").splitlines()
     want = {
         "replay": F["replay"],
         "suspect": F["suspect"].format(name="@sample/dates", bad="2.4.1"),
-        "rules_fired": F["rules_fired"].format(rules="new dependency, no matching tag"),
-        "agent_found": F["agent_found"].format(found=text.EMPTY["found"]),
+        "rules_fired": "It adds a dependency, and has no git tag for this version.",
+        "agent_found": F["agent_found"].format(found="no advisory"),
         "stopped_early": F["stopped_early"],
-        "your_repo": F["your_repo"].format(exposure="range allows 2.4.1; lockfile pins 2.4.0"),
-        "fix": F["fix"].format(name="@sample/dates", good="2.4.0"),
+        "your_repo": "Your package.json accepts 2.4.1. Your lockfile still holds 2.4.0, so "
+                     "nothing has changed yet.",
+        "fix": F["fix"].format(good="2.4.0"),
         "refused": F["refused_layers"].format(count=1, layers="our_allow_list"),
         "hash": M["hash"].format(prefix=PREFIX),
-        "cost": "Cost: USD 0.0068 (Apify npm record 0.0020, Apify release page 0.0020, "
-                "Anthropic agent 0.0028)",
+        "cost": "Cost: USD 0.0068. Apify 0.0040 for 2 reads, the Anthropic agent 0.0028.",
         "recheck": recheck("sample-dates/20261127T091207Z"),
     }
     assert got == [want[k] for k in text.FIX_CARD_ORDER]
@@ -97,7 +97,7 @@ def test_fix_card_empty_values_use_design_words():
     r = package(replay=False, refusals=[], package={"name": "x", "good": "1", "bad": "2"})
     got = templates.fix_card(r, "", None).splitlines()
     assert F["rules_fired"].format(rules=text.EMPTY["rules_fired"]) in got
-    assert F["your_repo"].format(exposure=text.EMPTY["exposure"]) in got
+    assert text.EXPOSURE[text.EMPTY["exposure"]] in got
     assert F["refused"].format(count=0) in got
     assert F["replay"] not in got and F["stopped_early"] not in got
 

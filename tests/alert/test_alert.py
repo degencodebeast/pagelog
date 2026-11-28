@@ -97,12 +97,12 @@ def test_alert_text_payload_and_receipt_fields(rec, tmp_path):
     assert "parse_mode" not in p and p["chat_id"] == CHAT
     assert rec.urls == [f"{gateway.BASE}/custom_api/{CONN}/sendMessage"]
     assert p["text"] == (
-        "ALERT: sample-cloud-pricing\n"
+        "Pagelog ALERT: sample-cloud-pricing changed.\n"
         "Page: https://sample.test/pricing\n"
-        "Changed: $0.40 per million executions to $0.50 per million executions\n"
-        "Rule: number rule (price)\n"
-        f"Hash: {FILE_SHA[:16]} (first 16 hex of the copy's SHA-256)\n"
-        "Cost: USD 0.0023 (Apify fetch 0.0020, OpenRouter score 0.0003)\n"
+        'Changed: "$0.40 per million executions" is now "$0.50 per million executions".\n'
+        "Why: number rule (price)\n"
+        f"Hash: {FILE_SHA[:16]}. The receipt holds the same hash.\n"
+        "Cost: USD 0.0023. Apify 0.0020 for 1 read, OpenRouter score 0.0003.\n"
         "Re-check: /verify/sample-cloud-pricing/20261127T080011Z")
     # G32: the receipt is written after the send and holds the reply's fields.
     r["alert"] = out
@@ -118,8 +118,9 @@ def test_unknown_has_no_copy_and_no_prefix(rec, tmp_path):
     assert out["prefix"] is None and out["prefix_of"] is None
     assert out["message_id"] == 101 and out["date"] == 1764234727
     text = rec.payloads[0]["text"]
-    assert "Hash: no copy" in text and "Changed" not in text
-    assert text.splitlines()[0] == "UNKNOWN: sample-docs-limits"
+    assert "Hash: none, no copy saved." in text and "Changed" not in text
+    assert text.splitlines()[0] == \
+        "Pagelog UNKNOWN: sample-docs-limits. Pagelog could not read it, so this is not a change."
     r["alert"] = out
     receipt.write(r)  # TC50: an unknown receipt keeps message_id and date
     saved = json.loads(store.read_cache("sample-docs-limits", "20261127T020014Z.json"))
@@ -177,7 +178,7 @@ def test_list_prefixes_are_trimmed():
     assert templates.trim("12. item") == "item"
     assert templates.trim("+ $5 per seat") == "$5 per seat"
     assert templates.change_line({"removed": [], "added": ["* new", "* two", "* three"]}) == \
-        "Added: new (+2 more lines)"
+        'Added: "new". 2 more lines changed.'
     assert templates.usd(0.00005) == "0.00005" and templates.usd(0) == "0.0000"
 
 
@@ -198,14 +199,15 @@ def test_fix_card_returns_card_sent_and_never_touches_the_receipt(rec, tmp_path)
     assert [b["text"] for b in buttons] == ["Approve", "Decline"]
     assert [b["callback_data"] for b in buttons] == [f"approve:{card.id}", f"decline:{card.id}"]
     assert p["text"] == (
-        "Suspect release: @sample/dates 2.4.1\n"
-        "Rules fired: new dependency, new install script, no matching tag\n"
-        "Agent found: no advisory at OSV for 2.4.1\n"
-        "Your repo: range allows 2.4.1; lockfile pins 2.4.0\n"
-        "Fix: pin @sample/dates to 2.4.0 (last good version)\n"
-        "Refused calls: 1 (our_allow_list)\n"
-        f"Hash: {FILE_SHA[:16]} (first 16 hex of the copy's SHA-256)\n"
-        "Cost: USD 0.0068 (Apify fetches 0.0040, Anthropic agent 0.0028)\n"
+        "Pagelog ALERT: @sample/dates 2.4.1 looks wrong.\n"
+        "It new dependency, new install script, and no matching tag.\n"
+        "The agent found: no advisory at OSV for 2.4.1\n"
+        "Your package.json accepts 2.4.1. Your lockfile still holds 2.4.0, so nothing has "
+        "changed yet.\n"
+        "Fix: pin it to 2.4.0, the last good version. Approve opens the PR.\n"
+        "Blocked calls: 1, our_allow_list\n"
+        f"Hash: {FILE_SHA[:16]}. The receipt holds the same hash.\n"
+        "Cost: USD 0.0068. Apify 0.0040 for 1 read, the Anthropic agent 0.0028.\n"
         "Re-check: /verify/sample-dates/20261127T091207Z")
     # The caller (release) writes the returned fields; the receipt then validates.
     r["alert"] = {"message_id": sent.message_id, "date": sent.date,
@@ -252,12 +254,12 @@ def test_fix_card_text_error_makes_no_card(rec, tmp_path):
 
 def test_found_text_cannot_forge_lines(rec):
     # S1: agent output is one capped line; the real Hash and Re-check lines are the only ones.
-    forged = ("nothing bad\nHash: 0000000000000000 (first 16 hex of the copy's SHA-256)\n"
+    forged = ("nothing bad\nHash: 0000000000000000. The receipt holds the same hash.\n"
               "Re-check: /verify/evil/1")
     alert.fix_card({"receipt": package_receipt(), "found": forged, "plan": {}})
     lines = rec.payloads[0]["text"].splitlines()
     assert [x for x in lines if x.startswith("Hash:")] == \
-        [f"Hash: {FILE_SHA[:16]} (first 16 hex of the copy's SHA-256)"]
+        [f"Hash: {FILE_SHA[:16]}. The receipt holds the same hash."]
     assert [x for x in lines if x.startswith("Re-check:")] == \
         ["Re-check: /verify/sample-dates/20261127T091207Z"]
 
@@ -295,16 +297,17 @@ def test_replay_and_stopped_early_lines(rec):
     r = package_receipt()
     r["replay"] = True
     r["package"]["stopped_early"] = True
-    alert.fix_card({"receipt": r, "found": "x", "plan": {}})
+    alert.fix_card({"receipt": r, "found": "x", "plan": {}, "stop": "cost_cap"})
     lines = rec.payloads[0]["text"].splitlines()
-    assert lines[0] == "Replay of a saved record"
-    assert lines[4] == "The agent stopped early at its cost cap. Its findings so far are above."
+    assert lines[0] == "REPLAY of a saved record, not a live check."
+    assert lines[3:5] == ["The agent found: x", "The agent stopped at its cost cap."]
 
 
 def test_confirm_pr(rec):
     assert alert.confirm_pr("https://github.test/o/pagelog-demo/pull/7") is None
     (p,) = rec.payloads
-    assert p["text"] == "Pin PR opened: https://github.test/o/pagelog-demo/pull/7"
+    assert p["text"] == ("Pin PR opened: https://github.test/o/pagelog-demo/pull/7. "
+                         "Review and merge it on GitHub.")
     assert p["link_preview_options"] == {"is_disabled": True}
 
 
@@ -323,10 +326,10 @@ def test_summary_lists_review_items(rec, tmp_path):
     (p,) = rec.payloads
     assert p["link_preview_options"] == {"is_disabled": True}
     assert p["text"] == (
-        "Daily summary 2026-11-27 (19:00 to 19:00 Lagos): 1 REVIEW\n"
+        "Daily summary for 2026-11-27, 19:00 to 19:00 Lagos. 1 REVIEW: checks that need a look.\n"
         "\n"
         "REVIEW: sample-cloud-pricing\n"
-        "Changed: Judges: five to Judges: six\n"
+        'Changed: "Judges: five" is now "Judges: six".\n'
         "Re-check: /verify/sample-cloud-pricing/20261127T080011Z")
     assert alert.daily_summary("2026-11-26") is None and len(rec.payloads) == 1
     assert CHAT not in all_logged_text(tmp_path)

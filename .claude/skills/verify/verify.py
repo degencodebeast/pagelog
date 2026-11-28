@@ -214,7 +214,7 @@ def _drive_page_loop(patch, World, PAGE_A, home, watch):
     r = step("failed fetch (empty page)", "", "2026-11-27T11:00:00+00:00", "UNKNOWN", 2, 2)
     last = world.messages()[-1]
     results.append(("UNKNOWN names the reason, has no copy and made no new score call",
-                    last.startswith("UNKNOWN: demo") and "Reason:" in last and "Hash: no copy" in last
+                    last.startswith("Pagelog UNKNOWN: demo") and "Why:" in last and "Hash: none, no copy saved." in last
                     and r["kind"] == "unknown" and len(world.score_calls) == 2, last.splitlines()[0]))
     for name, good, detail in results:
         print(f"  drive [{'ok' if good else 'FAIL'}] {name} {detail}")

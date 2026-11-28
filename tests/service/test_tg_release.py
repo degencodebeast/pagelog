@@ -183,7 +183,7 @@ def test_approve_opens_the_pr_sets_done_and_confirms_with_the_link(client, card,
     assert gh.posts == ["/git/blobs", "/git/trees", "/git/commits", "/git/refs", "/pulls"]
     assert [p["head"] for p in gh.pulls] == [BRANCH]
     assert cards.get(card.id).state == "done"
-    assert gh.sent == [REPLY["approved"].format(pr_url=PR_URL)] == [f"Pin PR opened: {PR_URL}"]
+    assert gh.sent == [REPLY["approved"].format(pr_url=PR_URL)] == [f"Pin PR opened: {PR_URL}. Review and merge it on GitHub."]
     assert events("approve_job")[-1]["status"] == "done"
     assert events("card_reopened") == []
 
@@ -202,7 +202,7 @@ def test_a_killed_job_reopens_the_card_and_a_second_tap_gives_one_pr(
     tap(client, card.id)
     assert [p["head"] for p in gh.pulls] == [BRANCH] and len(gh.refs) == 2
     assert cards.get(card.id).state == "done"
-    assert gh.sent == [f"Pin PR opened: {PR_URL}"]
+    assert gh.sent == [f"Pin PR opened: {PR_URL}. Review and merge it on GitHub."]
     assert [a["rule"].split(";")[0] for a in approve_receipts()] == [f"PR opened: {PR_URL}"]
 
 
@@ -299,7 +299,7 @@ def test_a_killed_job_reopens_the_card_and_a_second_tap_resumes_with_one_pr(
     assert gh.posts[posts:] == ["/pulls"]  # no second blob, tree, commit or branch
     assert [p["head"] for p in gh.pulls] == [BRANCH] and len(gh.refs) == 2
     assert cards.get(card.id).state == "done"
-    assert gh.sent == [f"Pin PR opened: {PR_URL}"]
+    assert gh.sent == [f"Pin PR opened: {PR_URL}. Review and merge it on GitHub."]
     assert [a["rule"].split(";")[0] for a in approve_receipts()] == [f"PR opened: {PR_URL}"]
 
 
@@ -307,7 +307,7 @@ def test_resume_from_a_good_leftover_branch_opens_one_pr(client, card, gh, job):
     gh.leave_branch(PIN)
     tap(client, card.id)
     assert gh.posts == ["/pulls"] and [p["head"] for p in gh.pulls] == [BRANCH]
-    assert cards.get(card.id).state == "done" and gh.sent == [f"Pin PR opened: {PR_URL}"]
+    assert cards.get(card.id).state == "done" and gh.sent == [f"Pin PR opened: {PR_URL}. Review and merge it on GitHub."]
 
 
 def test_a_leftover_branch_with_a_wrong_diff_stops_with_unknown_naming_the_branch(

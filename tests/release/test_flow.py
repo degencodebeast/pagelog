@@ -156,7 +156,7 @@ def test_real_alert_fix_card_through_a_recorded_telegram_transport(world, monkey
     r = replay(world)
     assert len(world.telegram) == 1
     sent = world.telegram[0]
-    assert sent["text"].startswith("Replay of a saved record")
+    assert sent["text"].startswith("REPLAY of a saved record, not a live check.")
     assert sent["link_preview_options"] == {"is_disabled": True}
     cid = r["package"]["card_id"]
     assert sent["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == f"approve:{cid}"
