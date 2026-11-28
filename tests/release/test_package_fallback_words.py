@@ -41,5 +41,5 @@ def test_h_a_refused_pin_plan_gives_the_no_fix_head_and_plain_rule_words(world, 
     assert got[0] == "REPLAY of a saved record, not a live check."
     assert got[1] == "Pagelog UNKNOWN: axios. Pagelog read the release but could not prepare a fix."
     assert got[3] == templates.why_line(r["package"]) and got[3].startswith("It adds a dependency")
-    assert got[4] == "Why: fix not prepared: refused at our_allow_list"   # tail held, Q-06e-8
+    assert got[4] == "Why: Pagelog could not prepare the fix: the gateway blocked a call it needs."
     assert not any(rule in "\n".join(got) for rule in text.RULE_PHRASES)

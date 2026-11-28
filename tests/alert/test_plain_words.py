@@ -230,3 +230,29 @@ def test_one_tool_call_is_singular():
         "The agent found nothing more in its 1 tool call."
     assert templates.fix_card(r, "x", PREFIX, "tool_limit").splitlines()[3] == \
         "The agent stopped at its limit of 1 tool call."
+
+
+@pytest.mark.parametrize("problems,want", [
+    ("refused at our_allow_list",
+     "Why: Pagelog could not prepare the fix: the gateway blocked a call it needs."),
+    ("package.json changed outside the pin; lockfile entry node_modules/x changed",
+     "Why: Pagelog could not prepare the fix: the pin check failed."),
+    ("axios is not in package.json", "Why: Pagelog could not prepare the fix: the pin check failed."),
+    ("npm install exited 1: E404 (no retry)", "Why: Pagelog could not prepare the fix: npm failed."),
+    ("npm did not run: TimeoutExpired (no retry)",
+     "Why: Pagelog could not prepare the fix: npm failed."),
+])
+def test_the_no_fix_tail_names_no_layer(problems, want):
+    r = {"id": "axios/1", "watch": "axios", "kind": "package", "verdict": "UNKNOWN",
+         "rule": f"suspect rules fired: new_dependency; fix not prepared: {problems}",
+         "package": {"name": "axios", "bad": "2", "rules_fired": ["new_dependency"]}, "cost": None}
+    got = templates.alert(r, None).splitlines()
+    assert got[2] == want
+    assert "our_allow_list" not in "\n".join(got)
+
+
+def test_no_allowed_tool_call_at_the_limit_has_its_own_sentence():
+    r = rehearsal()
+    r["tool_calls"] = []
+    assert templates.fix_card(r, "", PREFIX, "tool_limit").splitlines()[2] == \
+        "The agent stopped at its limit before any tool call gave a result."

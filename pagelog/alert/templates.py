@@ -97,6 +97,26 @@ def _lay_out(order: tuple[str, ...], lines: dict[str, str | None]) -> str:
 NO_FIX = "; fix not prepared: "   # release/flow.py writes this into a package UNKNOWN rule
 
 
+def _no_fix_kind(problem: str) -> str | None:
+    """What release/flow.py and release/pin.py write: "refused at <layer>", npm_install's
+    "npm ..." errors, and diff_check's package.json and lockfile problems."""
+    if problem.startswith("refused at "):
+        return "refused"
+    if problem.startswith("npm "):
+        return "npm"
+    if problem.startswith(("package.json ", "lockfile ")) or problem.endswith(" is not in package.json"):
+        return "pin_check"
+    return None
+
+
+def _no_fix_tail(problems: str) -> str:
+    kinds = {_no_fix_kind(p.strip()) for p in problems.split("; ")}
+    for kind in ("refused", "npm", "pin_check"):
+        if kind in kinds:
+            return T.NO_FIX_TAILS[kind]
+    return NO_FIX[2:] + problems   # no known kind: the problem in its own words
+
+
 def rule_words(rule: str) -> str:
     """The plain "Why:" words of a page rule; the rule text itself stays in the receipt."""
     head, _, notes = rule.partition("; ")
@@ -126,7 +146,7 @@ def alert(r: dict[str, Any], prefix: str | None) -> str:
     }
     rule = r.get("rule") or EMPTY["rule"]
     if no_fix and fired:   # the rule ids are on the line above in plain words
-        rule = rule[rule.index(NO_FIX) + 2:]
+        rule = _no_fix_tail(rule[rule.index(NO_FIX) + len(NO_FIX):])
     rule = trim(rule, 500)
     if not unknown and fired and pkg.get("bad"):
         lines["head"] = FIX_CARD["suspect"].format(name=trim(pkg.get("name"), 100),
@@ -240,7 +260,8 @@ def _agent_lines(found: str, stop: str | None, n: int) -> tuple[str, str | None]
     f = FIX_CARD
     calls = T.TOOL_CALLS["one" if n == 1 else "many"].format(n=n)
     if not found:
-        return T.AGENT_NONE.get(stop, T.AGENT_NONE[None]).format(calls=calls), None
+        key = "tool_limit_none" if stop == "tool_limit" and n == 0 else stop
+        return T.AGENT_NONE.get(key, T.AGENT_NONE[None]).format(calls=calls), None
     stopped = {"tool_limit": f["stopped_tool_limit"], "cost_cap": f["stopped_early"]}.get(stop)
     return f["agent_found"].format(found=trim(found, 300)), stopped and stopped.format(calls=calls)
 
