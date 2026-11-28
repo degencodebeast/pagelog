@@ -62,6 +62,7 @@ FIX_CARD = {
     "agent_found": "The agent found: {found}",
     "stopped_early": "The agent stopped at its cost cap.",
     "stopped_tool_limit": "The agent stopped at its limit of {calls}.",
+    "stopped_request_limit": "The agent stopped at its request limit after {calls}.",
     "your_repo": "{exposure}",
     "fix": "Fix: pin it to {good}, the last good version. Approve opens the PR.",
     "refused": "Blocked calls: {count}",

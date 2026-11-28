@@ -279,8 +279,14 @@ def _agent_lines(found: str, stop: str | None, n: int) -> tuple[str, str | None]
                else stop) if n == 0 else stop
         return T.AGENT_NONE.get(key, T.AGENT_NONE[None]).format(calls=calls), None
     stopped = {"tool_limit": f["stopped_tool_limit"], "cost_cap": f["stopped_early"]}.get(stop)
-    if stop == "tool_limit":   # 13l: the limit sentence names the limit, not the count of calls
-        calls = _calls(I.release_tool_call_limit())
+    if stop == "tool_limit":
+        limit = I.release_tool_call_limit()
+        if n == 0:   # 06f: no call ran, so neither limit sentence is true
+            stopped = T.AGENT_NONE["tool_limit_none"]
+        elif n < limit:   # 06f: the request-count trigger stopped it before the call limit
+            stopped = f["stopped_request_limit"]
+        else:   # 13l: the limit sentence names the limit, not the count of calls
+            calls = _calls(limit)
     return f["agent_found"].format(found=trim(found, 300)), stopped and stopped.format(calls=calls)
 
 
