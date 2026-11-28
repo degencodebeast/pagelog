@@ -50,7 +50,7 @@ NO_FIX_TAILS = {
     "repo_files": "Pagelog could not prepare the fix: the repo has no package.json or lockfile.",
     "no_good": "Pagelog could not prepare the fix: it found no earlier version without a warning.",
     "no_demo_repo": "Pagelog could not prepare the fix: no demo repo is set.",
-    "github": "Pagelog could not prepare the fix: GitHub did not answer.",
+    "github": "Pagelog could not prepare the fix: the GitHub read failed.",
     "bad_version": "Pagelog could not prepare the fix: the version name is not valid.",
     None: "Pagelog could not prepare the fix.",
 }

@@ -264,8 +264,8 @@ def test_no_allowed_tool_call_at_the_limit_has_its_own_sentence():
     ("no earlier version without a suspect flag", "it found no earlier version without a warning"),
     ("demo_repo is not set in config.toml: no demo repository to read", "no demo repo is set"),
     ("GET https://gw.test/gateway/github/c1/repos/o/r/git/ref/heads/main -> HTTP 502 (no retry)",
-     "GitHub did not answer"),
-    ("GitHub git data reply has an unexpected shape (no retry)", "GitHub did not answer"),
+     "the GitHub read failed"),
+    ("GitHub git data reply has an unexpected shape (no retry)", "the GitHub read failed"),
     ("refusing to pin 'x' to 'y'", "the version name is not valid"),
 ])
 def test_each_other_no_fix_problem_has_its_own_tail(problems, tail):
