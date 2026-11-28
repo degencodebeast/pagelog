@@ -320,9 +320,10 @@ def test_a_missing_resolved_or_integrity_is_refused():
         f"lockfile {HARMLESS} integrity is not the registry integrity of 1.0.0"]
 
 
-@pytest.mark.parametrize("dist", [None, {}, {"tarball": R_DIST["tarball"]}, {"integrity": R_DIST["integrity"]}])
+@pytest.mark.parametrize("dist", [None, {}, {"tarball": R_DIST["tarball"]}, {"integrity": R_DIST["integrity"]},
+                                  {"tarball": R_DIST["tarball"], "shasum": "0" * 40}])   # sha1 only
 def test_a_record_without_dist_is_refused(dist):
-    assert f"registry record has no dist for {HARMLESS} 1.0.0" in _check(R_GOOD, dist=dist)
+    assert f"registry record has no dist.tarball or dist.integrity for {HARMLESS} 1.0.0" in _check(R_GOOD, dist=dist)
 
 
 def test_an_unrelated_added_or_changed_entry_is_refused():
@@ -333,3 +334,29 @@ def test_an_unrelated_added_or_changed_entry_is_refused():
     changed = _edit(R_GOOD, "package-lock.json",
                     lambda d: d["packages"].update({"node_modules/ms": {**kept_ms, "version": "2.1.2"}}))
     assert _check(changed) == ["lockfile entry node_modules/ms changed"]
+
+
+# ---------- TC94: nested entries under the pinned package ----------
+
+NESTED = "node_modules/axios/node_modules/axios"
+EVIL = {"version": "1.14.1", "resolved": "https://evil.test/x.tgz", "integrity": "sha512-evil"}
+
+
+def _nest(files, entry=EVIL):
+    return _edit(files, "package-lock.json", lambda d: d["packages"].update({NESTED: entry}))
+
+
+def test_an_added_nested_entry_under_the_package_is_refused():
+    assert pin.diff_check("axios", "1.14.0", BEFORE, _nest(AFTER), [], dist=DIST) == [
+        f"lockfile entry {NESTED} changed"]
+
+
+def test_a_changed_nested_entry_under_the_package_is_refused():
+    kept = {**EVIL, "resolved": "https://registry.npmjs.org/axios/-/axios-1.14.1.tgz"}
+    assert pin.diff_check("axios", "1.14.0", _nest(BEFORE, kept), _nest(AFTER), [], dist=DIST) == [
+        f"lockfile entry {NESTED} changed"]
+
+
+def test_an_unchanged_or_removed_nested_entry_passes():
+    assert pin.diff_check("axios", "1.14.0", _nest(BEFORE), _nest(AFTER), [], dist=DIST) == []
+    assert pin.diff_check("axios", "1.14.0", _nest(BEFORE), AFTER, [], dist=DIST) == []

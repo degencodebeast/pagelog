@@ -170,6 +170,8 @@ def diff_check(package: str, good: str, before: dict[str, str], after: dict[str,
     lockfile entries of the package and of dependencies the suspect release added.
     TC92: the package entry's `resolved` and `integrity` must equal `dist.tarball` and
     `dist.integrity` of `good` in the registry record already read.
+    TC94: an entry nested under the package (`node_modules/<pkg>/...`) may only stay equal
+    or go away.
     Returns the problems; an empty list passes."""
     bad: list[str] = []
     b_pkg, a_pkg = json.loads(before["package.json"]), json.loads(after["package.json"])
@@ -198,19 +200,22 @@ def diff_check(package: str, good: str, before: dict[str, str], after: dict[str,
     def under(key: str, names: list[str]) -> bool:
         return any(key == f"node_modules/{n}" or key.startswith(f"node_modules/{n}/node_modules/")
                    for n in names)
+    top = f"node_modules/{package}"
     for key in sorted(set(bp) | set(ap)):
-        if key == "" or bp.get(key) == ap.get(key) or under(key, [package]):
+        if key in ("", top) or bp.get(key) == ap.get(key):
             continue
+        if key.startswith(f"{top}/") and key not in ap:
+            continue  # a nested entry of the package may only go away
         if under(key, list(added)) and key not in ap:
             continue  # a dependency the suspect release added may only go away
         bad.append(f"lockfile entry {key} changed")
-    entry = ap.get(f"node_modules/{package}") or {}
+    entry = ap.get(top) or {}
     if entry.get("version") != good:
         bad.append(f"lockfile does not hold {package} {good}")
     dist = dist or {}
     tarball, integrity = dist.get("tarball"), dist.get("integrity")
     if not (isinstance(tarball, str) and tarball and isinstance(integrity, str) and integrity):
-        bad.append(f"registry record has no dist for {package} {good}")
+        bad.append(f"registry record has no dist.tarball or dist.integrity for {package} {good}")
     else:
         if entry.get("resolved") != tarball:
             bad.append(f"lockfile {package} resolved is not {tarball}")
