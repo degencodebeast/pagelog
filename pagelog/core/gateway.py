@@ -27,8 +27,16 @@ _CONNECTOR_FORM = re.compile(r"endpoint is not supported by the [\w.-]+ connecto
 
 
 def refusal_layer(text: str) -> Layer | None:
-    """Spec 5.2: the layer of a 403 whose whole trimmed body is one of the three gateway forms.
-    Any other body (upstream text, JSON quoting a page) has no layer."""
+    """Spec 5.2: the layer of a 403 whose whole trimmed body is one of the three gateway forms,
+    or a JSON object with exactly one key "error" whose string value is one (the live gateway
+    sends {"error":"endpoint is blocked by policy"}). Any other body has no layer."""
+    try:
+        pairs = json.loads(text, object_pairs_hook=tuple)  # an object is a tuple of every pair
+    except ValueError:
+        pairs = None
+    if (isinstance(pairs, tuple) and len(pairs) == 1 and pairs[0][0] == "error"
+            and isinstance(pairs[0][1], str)):
+        text = pairs[0][1]
     t = text.strip().lower()
     if t == "endpoint is blocked by policy":
         return "our_block_list"
