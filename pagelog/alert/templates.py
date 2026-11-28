@@ -107,20 +107,34 @@ def rule_words(rule: str) -> str:
 
 
 def alert(r: dict[str, Any], prefix: str | None) -> str:
-    """ALERT or UNKNOWN for one check receipt."""
+    """ALERT or UNKNOWN for one check receipt. A package receipt with fired rules says them in
+    the fix card's plain phrases, never the rule ids; a suspect release gets the card's head."""
     unknown = r["verdict"] == "UNKNOWN"
+    pkg = (r.get("package") or {}) if r.get("kind") == "package" else {}
+    fired = bool(pkg.get("rules_fired"))
     no_fix = unknown and r.get("kind") == "package" and NO_FIX in (r.get("rule") or "")
     head = "head_no_fix" if no_fix else "head_unknown" if unknown else "head"
     lines = {
         "head": MESSAGE[head].format(verdict=r["verdict"], watch=r["watch"]),
+        "rules_fired": why_line(pkg) if fired and no_fix else None,
+        # the rule text that held the replay label is not shown, so the card's REPLAY line is
+        "replay": FIX_CARD["replay"] if fired and r.get("replay") else None,
         "page": MESSAGE["page"].format(page=trim(r["page"], 300)) if r.get("page") else None,
         "hash": hash_line(prefix),
         "cost": cost_line(r.get("cost")),
         "recheck": recheck_line(r.get("id"), _public_url()),
     }
-    rule = trim(r.get("rule") or EMPTY["rule"], 500)
+    rule = r.get("rule") or EMPTY["rule"]
+    if no_fix and fired:   # the rule ids are on the line above in plain words
+        rule = rule[rule.index(NO_FIX) + 2:]
+    rule = trim(rule, 500)
+    if not unknown and fired and pkg.get("bad"):
+        lines["head"] = FIX_CARD["suspect"].format(name=trim(pkg.get("name"), 100),
+                                                   bad=trim(pkg.get("bad"), 50))
     if unknown:
         lines["reason"] = MESSAGE["reason"].format(reason=rule)
+    elif fired:
+        lines["rule"] = why_line(pkg)
     else:
         lines["changed"] = change_line(r.get("diff"))
         lines["rule"] = MESSAGE["rule"].format(rule=rule_words(rule))
@@ -224,10 +238,11 @@ def _agent_lines(found: str, stop: str | None, n: int) -> tuple[str, str | None]
     """The agent line and the stop line. With no finding the agent line says why the run
     stopped; with a finding a stop line follows when a limit stopped it."""
     f = FIX_CARD
+    calls = T.TOOL_CALLS["one" if n == 1 else "many"].format(n=n)
     if not found:
-        return T.AGENT_NONE.get(stop, T.AGENT_NONE[None]).format(n=n), None
+        return T.AGENT_NONE.get(stop, T.AGENT_NONE[None]).format(calls=calls), None
     stopped = {"tool_limit": f["stopped_tool_limit"], "cost_cap": f["stopped_early"]}.get(stop)
-    return f["agent_found"].format(found=trim(found, 300)), stopped and stopped.format(n=n)
+    return f["agent_found"].format(found=trim(found, 300)), stopped and stopped.format(calls=calls)
 
 
 def fix_card(r: dict[str, Any], found: str, prefix: str | None, stop: str | None = None) -> str:

@@ -221,3 +221,12 @@ def test_every_cost_line_ends_with_a_period():
     assert templates.cost_line({"items": [], "total": 0}) == "Cost: USD 0.0000."
     assert templates.cost_line({"items": [{"what": "scorer", "usd": 0.001}], "total": 0.001}) == \
         "Cost: USD 0.0010. OpenRouter score 0.0010."
+
+
+def test_one_tool_call_is_singular():
+    r = rehearsal()
+    r["tool_calls"] = [{"tool": "advisory", "allowed": True}]
+    assert templates.fix_card(r, "", PREFIX).splitlines()[2] == \
+        "The agent found nothing more in its 1 tool call."
+    assert templates.fix_card(r, "x", PREFIX, "tool_limit").splitlines()[3] == \
+        "The agent stopped at its limit of 1 tool call."

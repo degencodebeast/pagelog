@@ -29,8 +29,8 @@ MESSAGE = {
     "cost_unknown": "Cost: unknown.",
     "recheck": "Re-check: {public_url}/verify/{receipt_id}",
 }
-ALERT_ORDER = ("head", "page", "changed", "rule", "hash", "cost", "recheck")
-UNKNOWN_ORDER = ("head", "page", "reason", "hash", "cost", "recheck")
+ALERT_ORDER = ("replay", "head", "page", "changed", "rule", "hash", "cost", "recheck")
+UNKNOWN_ORDER = ("replay", "head", "page", "rules_fired", "reason", "hash", "cost", "recheck")
 
 # The "Why:" phrase of a page rule, by the start of the rule text. The rule text itself stays
 # in the receipt. A rule with no entry shows its own text.
@@ -47,7 +47,7 @@ FIX_CARD = {
     "rules_fired": "It {rules}.",
     "agent_found": "The agent found: {found}",
     "stopped_early": "The agent stopped at its cost cap.",
-    "stopped_tool_limit": "The agent stopped at its limit of {n} tool calls.",
+    "stopped_tool_limit": "The agent stopped at its limit of {calls}.",
     "your_repo": "{exposure}",
     "fix": "Fix: pin it to {good}, the last good version. Approve opens the PR.",
     "refused": "Blocked calls: {count}",
@@ -56,12 +56,13 @@ FIX_CARD = {
 # The agent line when the agent has no finding, by the reason the run stopped (the run's
 # `stop`; None is a run that ended with no summary).
 AGENT_NONE = {
-    None: "The agent found nothing more in its {n} tool calls.",
-    "tool_limit": "The agent found nothing more in its {n} tool calls.",
+    None: "The agent found nothing more in its {calls}.",
+    "tool_limit": "The agent found nothing more in its {calls}.",
     "cost_cap": "The agent stopped at its cost cap.",
     "budget": "The agent did not run because the daily budget is spent.",
     "failed": "The agent run failed, so it found nothing more.",
 }
+TOOL_CALLS = {"one": "1 tool call", "many": "{n} tool calls"}
 FIX_CARD_ORDER = ("replay", "suspect", "rules_fired", "agent_found", "stopped_early",
                   "your_repo", "fix", "refused", "hash", "cost", "recheck")
 

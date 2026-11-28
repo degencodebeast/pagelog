@@ -57,7 +57,7 @@ def test_alert_lines_and_order_come_from_design():
                                        items="Apify 0.0020 for 1 read, OpenRouter score 0.0003"),
         "recheck": recheck("sample-cloud-pricing/20261127T080011Z"),
     }
-    assert got == [want[k] for k in text.ALERT_ORDER]
+    assert got == [want[k] for k in text.ALERT_ORDER if k != "replay"]
     assert "Cost: USD 0.0023. Apify 0.0020 for 1 read, OpenRouter score 0.0003." in got
 
 
@@ -71,7 +71,7 @@ def test_unknown_lines_and_order_come_from_design():
         "cost": M["cost_unknown"],
         "recheck": recheck("sample-cloud-pricing/20261127T080011Z"),
     }
-    assert got == [want[k] for k in text.UNKNOWN_ORDER if k != "page"]
+    assert got == [want[k] for k in text.UNKNOWN_ORDER if k not in ("replay", "page", "rules_fired")]
 
 
 def test_fix_card_lines_and_order_come_from_design():
