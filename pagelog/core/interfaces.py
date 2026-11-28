@@ -499,6 +499,12 @@ def release_investigate(flags: list[dict[str, Any]],
     ...
 
 
+@_forward("pagelog.release.agent", "tool_call_limit")
+def release_tool_call_limit() -> int:
+    """The most tool calls one agent investigation may make."""
+    ...
+
+
 @_forward("pagelog.release", "prepare_pin")
 def release_prepare_pin(package: str, good: str, added: list[str] | None = None) -> dict[str, Any]:
     ...

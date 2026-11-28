@@ -83,6 +83,7 @@ class World:
         self.pulls: list[dict[str, Any]] = []
         self.telegram: list[dict[str, Any]] = []
         self._runs: dict[str, tuple[str, str]] = {}
+        self.apify_usd: float | None = None   # a real run cost on each Apify run reply (13l)
         monkeypatch.setenv("PAGELOG_HOME", str(home))
         monkeypatch.setenv("PAGELOG_NOW", "2026-11-28T09:40:00Z")
         interfaces.config_set_value("demo_repo", DEMO)
@@ -129,7 +130,8 @@ class World:
             self.model_requests.append({"headers": dict(req.headers), "body": body})
             if not self.script:
                 return httpx.Response(500, text="no scripted reply")
-            return httpx.Response(200, json=self.script.pop(0))
+            reply = self.script.pop(0)   # a reply, or a function of the request body (13l)
+            return httpx.Response(200, json=reply(body) if callable(reply) else reply)
         if "/gateway/custom_api/" in path:  # Telegram Bot API, recorded reply shape
             self.telegram.append(json.loads(req.content))
             return httpx.Response(200, json={"ok": True, "result": {
@@ -147,8 +149,11 @@ class World:
             body = json.loads(req.content)
             rid = f"run{len(self._runs) + 1}"
             self._runs[rid] = (body["url"], body["formats"][0])
-            return httpx.Response(200, json={"data": {"id": rid, "defaultDatasetId": f"ds-{rid}",
-                                                      "status": "SUCCEEDED"}})
+            data = {"id": rid, "defaultDatasetId": f"ds-{rid}", "status": "SUCCEEDED"}
+            if self.apify_usd is not None:   # the recorded shape of tests/fixtures/07/apify_run_ok.json
+                data.update(chargedEventCounts={"apify-actor-start": 1, "fetch": 0},
+                            usageTotalUsd=self.apify_usd)
+            return httpx.Response(200, json={"data": data})
         rid = re.search(r"/datasets/ds-(\w+)/items", req.url.path).group(1)
         url, fmt = self._runs[rid]
         m = re.fullmatch(r"https://registry\.npmjs\.org/([^/]+)(?:/(.+))?", url)

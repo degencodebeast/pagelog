@@ -265,16 +265,22 @@ def _layer_list(layers: list[str]) -> str:
     return f"{shown} and {extra} more" if extra > 0 else shown
 
 
+def _calls(n: int) -> str:
+    return T.TOOL_CALLS["one" if n == 1 else "many"].format(n=n)
+
+
 def _agent_lines(found: str, stop: str | None, n: int) -> tuple[str, str | None]:
     """The agent line and the stop line. With no finding the agent line says why the run
     stopped; with a finding a stop line follows when a limit stopped it."""
     f = FIX_CARD
-    calls = T.TOOL_CALLS["one" if n == 1 else "many"].format(n=n)
+    calls = _calls(n)
     if not found:
         key = ("tool_limit_none" if stop == "tool_limit" else "none_none" if stop is None
                else stop) if n == 0 else stop
         return T.AGENT_NONE.get(key, T.AGENT_NONE[None]).format(calls=calls), None
     stopped = {"tool_limit": f["stopped_tool_limit"], "cost_cap": f["stopped_early"]}.get(stop)
+    if stop == "tool_limit":   # 13l: the limit sentence names the limit, not the count of calls
+        calls = _calls(I.release_tool_call_limit())
     return f["agent_found"].format(found=trim(found, 300)), stopped and stopped.format(calls=calls)
 
 

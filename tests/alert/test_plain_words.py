@@ -223,11 +223,13 @@ def test_every_cost_line_ends_with_a_period():
         "Cost: USD 0.0010. OpenRouter score 0.0010."
 
 
-def test_one_tool_call_is_singular():
+def test_one_tool_call_is_singular(monkeypatch):
     r = rehearsal()
     r["tool_calls"] = [{"tool": "advisory", "allowed": True}]
     assert templates.fix_card(r, "", PREFIX).splitlines()[2] == \
         "The agent found nothing more in its 1 tool call."
+    from pagelog.release import agent   # 13l: the limit sentence names the limit, so set it to 1
+    monkeypatch.setattr(agent, "TOOL_CALL_LIMIT", 1)
     assert templates.fix_card(r, "x", PREFIX, "tool_limit").splitlines()[3] == \
         "The agent stopped at its limit of 1 tool call."
 

@@ -129,6 +129,11 @@ _DROP_OUT = {"authorization", "x-api-key", "host", "content-length"}
 _DROP_IN = {"content-encoding", "content-length", "transfer-encoding"}
 
 
+def _final_answer(body: bytes) -> bytes:
+    """The request with tool_choice "none": the model may not call a tool, so it answers."""
+    return json.dumps({**json.loads(body), "tool_choice": {"type": "none"}}).encode()
+
+
 class GatewayTransport(httpx2.BaseTransport):
     """Hands each Anthropic SDK request to `core.gateway.call()`. Never sends a key."""
 
@@ -143,6 +148,11 @@ class GatewayTransport(httpx2.BaseTransport):
         which ends the run (no retry)."""
         body = request.read()
         run = self.run
+        allowed = sum(1 for c in run.calls if c["allowed"])
+        if run.model_calls < MAX_MODEL_REQUESTS and (
+                allowed >= TOOL_CALL_LIMIT or run.model_calls == MAX_MODEL_REQUESTS - 1):
+            body = _final_answer(body)   # 13l: at the limit the model must answer, not call
+            run.stopped_early, run.stop_reason = True, "tool_limit"
         if run.model_calls >= MAX_MODEL_REQUESTS:
             run.stopped_early, run.stop_reason = True, "tool_limit"
             raise BudgetStop(f"model request {run.model_calls + 1} is past the limit of "
@@ -225,6 +235,11 @@ def make_tools(run: Run) -> list[Callable[..., str]]:
         finally:
             run.cost_items.append({"what": "apify npm_record", "usd": sources.billed(cost)})
         readme = m.get("readme") or ""
+        doc = run.doc or {}
+        if not readme and package == run.package and version == run.version \
+                and version == (doc.get("dist-tags") or {}).get("latest"):
+            top = doc.get("readme")   # 13l: the registry keeps the README at the top level
+            readme = top if isinstance(top, str) else ""
         return {"version": m.get("version"), "dependencies": m.get("dependencies") or {},
                 "install_scripts": sorted(set(m.get("scripts") or {}) & set(rules.INSTALL_SCRIPTS)),
                 "publisher": (m.get("_npmUser") or {}).get("name"),
@@ -284,6 +299,11 @@ def make_tools(run: Run) -> list[Callable[..., str]]:
 
     return [guarded(f) for f in (npm_record, github_tags, advisory, release_page,
                                  repos_using, saved_record)]
+
+
+def tool_call_limit() -> int:
+    """The most tool calls one investigation may make (the card's limit sentence)."""
+    return TOOL_CALL_LIMIT
 
 
 def make_hook(run: Run) -> Callable[..., Any]:
