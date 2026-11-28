@@ -91,7 +91,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 
 ## Setup
 
-1. Create a Sprite and connect the gateway connectors: Apify, Telegram (a `custom_api` connection), GitHub, Anthropic, OpenRouter and Box. Name the Telegram connection as a custom_api connection; a connection of another type is not found. [TAKE: exact setup steps from the take]
+1. Create a Sprite and connect the gateway connectors: Apify, Telegram (a `custom_api` connection), GitHub, Anthropic, OpenRouter and Box. Add the Telegram connection with the type custom_api, and only one connection of each type. [TAKE: exact setup steps from the take]
 2. Deploy the code with `deploy/deploy.sh --live --sprite <name> --chat-id-file <path>`. Run it with `--dry-run` first to see every step. `deploy/README.md` lists each input.
 3. Add a watch: `pagelog watch add <slug> --url <url>` for a page, or `pagelog watch add <slug> --kind npm --npm-package <name>` for a package.
 4. Set the repository for pin PRs: `pagelog config set demo_repo <owner/name>`.
@@ -149,6 +149,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 | The release agent calls its model through the gateway connector `anthropic`. | file: pagelog/release/agent.py |
 | Telegram messages go through the gateway's `custom_api` connection. | file: pagelog/alert/__init__.py |
 | With no `custom_api` connection, a Telegram send stops as an unknown result. | file: pagelog/alert/__init__.py |
+| Two connections of one type give an unknown result. | test: tests/core/test_gateway.py::test_urls_two_connections_for_one_provider_is_unknown |
 | The gateway holds the connector logins. | url: https://docs.fly.io/sprites/concepts/connectors |
 | A secret is stored only as its SHA-256; a plain secret is refused. | test: tests/core/test_cli.py::test_secrets_set_rejects_plain_secret |
 | Pagelog opens a pin PR only for an approved card. | test: tests/release/test_open_pr.py::test_approved_card_opens_the_pin_pr |
@@ -211,7 +212,8 @@ The key and login scan reports counts and pattern names only, never a matched va
 | A 403 refusal from our block list is recorded with its layer. | test: tests/core/test_gateway.py::test_403_body_maps_to_layer[our_block_list] |
 | A 403 refusal from the connector list is recorded with its layer. | test: tests/core/test_gateway.py::test_403_body_maps_to_layer[connector_list] |
 | A 403 with any other body is an unknown result. | test: tests/core/test_gateway.py::test_unknown_403_body_is_unknown |
-| A 403 with one of the three gateway refusal messages, plain or as a one-key JSON body, is recorded with its layer. | test: tests/core/test_gateway.py::test_403_json_error_body_maps |
+| A 403 with one of the three gateway refusal messages, plain or as a JSON body whose only key is `error`, is recorded with its layer. | test: tests/core/test_gateway.py::test_403_json_error_body_maps |
+| A 403 with one of the three gateway refusal messages, plain or as a JSON body whose only key is `error`, is recorded with its layer. | test: tests/core/test_gateway.py::test_403_exact_forms_still_map |
 | The live gateway answers 403 for paths outside the allow lists. | [TAKE: live 403 lines] |
 | A re-check of untouched files gives PASS. | test: tests/verify/test_recheck.py::test_pass_on_untouched_files |
 | A re-check after one edited byte gives MISMATCH. | test: tests/verify/test_recheck.py::test_mismatch_after_one_edited_byte |
