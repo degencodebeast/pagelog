@@ -40,9 +40,9 @@ def test_sixty_refusal_layers_keep_the_refused_line_and_the_limit():
     r = {"id": "a/1", "verdict": "ALERT", "package": {"name": "p", "good": "1", "bad": "2"},
          "refusals": [{"layer": f"layer_{n:02d}_" + "x" * 50} for n in range(60)]}
     got = templates.fix_card(r, "", None)
-    line = next(x for x in got.splitlines() if x.startswith("Refused calls:"))
+    line = next(x for x in got.splitlines() if x.startswith("Blocked calls:"))
     extra = 60 - templates.REFUSED_LAYERS_SHOWN
-    assert line.endswith(f"and {extra} more)") and "(60)" not in line
+    assert line.endswith(f"and {extra} more") and "(60)" not in line
     assert len(got) <= templates.MAX_TEXT
 
 

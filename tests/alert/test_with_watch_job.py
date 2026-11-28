@@ -62,7 +62,7 @@ def test_unknown_page_check_with_a_copy_sends_its_prefix(tw):
     (p,) = tw.payloads
     prefix = r["hashes"]["file_sha256"]["value"][:16]
     hash_line = next(x for x in p["text"].splitlines() if x.startswith("Hash:"))
-    assert hash_line == f"Hash: {prefix} (first 16 hex of the copy's SHA-256)"
+    assert hash_line == f"Hash: {prefix}. The receipt holds the same hash."
     assert r["alert"] == {"message_id": 41, "date": 1764234727, "prefix": prefix,
                           "prefix_of": "file_sha256"}
     saved = json.loads(store.read_cache("demo", f"{r['stamp']}.json"))

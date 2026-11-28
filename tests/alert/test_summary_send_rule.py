@@ -40,7 +40,7 @@ def test_missed_slot_alone_sends_summary(rec):  # noqa: F811
     alert.daily_summary(DAY)
     (p,) = rec.payloads
     assert p["text"].splitlines()[-1] == "Missed checks: 1"
-    assert p["text"].startswith(f"Daily summary {DAY} (19:00 to 19:00 Lagos): 0 REVIEW")
+    assert p["text"].startswith(f"Daily summary for {DAY}, 19:00 to 19:00 Lagos. 0 REVIEW: checks that need a look.")
 
 
 def test_skipped_at_cap_alone_sends_summary(rec):  # noqa: F811
@@ -107,7 +107,7 @@ def test_all_four_triggers(rec):  # noqa: F811
     (p,) = rec.payloads
     print(p["text"])
     lines = p["text"].splitlines()
-    assert lines[0].endswith(": 1 REVIEW")
+    assert lines[0].endswith(". 1 REVIEW: checks that need a look.")
     assert "REVIEW: sample-cloud-pricing" in lines
     i = lines.index("Alerts not sent: 1")
     assert lines.index("REVIEW: sample-cloud-pricing") < i
@@ -192,7 +192,7 @@ def test_long_not_sent_rows_are_trimmed_to_150(rec):  # noqa: F811
     print(p["text"][:400])
     lines = p["text"].splitlines()
     assert len(p["text"]) <= 4096
-    assert lines[0].startswith("Daily summary 2026-11-27")
+    assert lines[0].startswith("Daily summary for 2026-11-27")
     rows = [x for x in lines if x.startswith("Not sent:")]
     assert len(rows) == 20 and all(len(x) <= 150 for x in rows)
     assert "and 5 more" in lines

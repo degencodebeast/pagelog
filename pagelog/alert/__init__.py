@@ -98,7 +98,8 @@ def fix_card(investigation: dict[str, Any]) -> CardSent:
       "receipt": the package check receipt (read only: id, hashes.file_sha256, package,
                  refusals, cost, replay);
       "found":   one line of what the agent found (free text: trimmed to one capped line);
-      "plan":    the PR plan stored on the card.
+      "plan":    the PR plan stored on the card;
+      "stop":    optional, the reason the agent run stopped (agent.investigate's "stop").
     Returns CardSent(card, message_id, date). The caller writes those, the card id and the
     prefix (first 16 hex of file_sha256, prefix_of "file_sha256") into its receipt; this
     function never changes the receipt. Callback data holds only the action and the card id.
@@ -109,7 +110,8 @@ def fix_card(investigation: dict[str, Any]) -> CardSent:
         raise ValueError(f"fix_card: investigation is missing {', '.join(missing)}")
     r = investigation["receipt"]
     prefix = _prefix(r)
-    text = templates.fix_card(r, investigation["found"], prefix)  # before the card exists
+    text = templates.fix_card(r, investigation["found"], prefix,   # before the card exists
+                              investigation.get("stop"))
     card = I.cards_create(r["id"], investigation["plan"])
     markup = {"inline_keyboard": [[
         {"text": templates.APPROVE, "callback_data": f"approve:{card.id}"},

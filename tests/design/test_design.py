@@ -319,60 +319,60 @@ def test_sample_messages_match_the_export():
              added="$0.50 per million executions", more=""),
         line(m, "rule", rule="number rule (price)"),
         line(m, "hash", prefix="9b17e4d0a6c25f38"),
-        line(m, "cost_items", total="0.0023", items=", ".join(
-            [f"{text.cost_name('apify fetch')} 0.0020", f"{text.cost_name('scorer')} 0.0003"])),
+        line(m, "cost_items", total="0.0023",
+             items="Apify 0.0020 for 1 read, OpenRouter score 0.0003"),
         line(m, "recheck", public_url=url, receipt_id="sample-cloud-pricing/20261127T080011Z"),
     ]
     assert alert == [
-        "ALERT: sample-cloud pricing",
-        "Changed: $0.40 per million executions to $0.50 per million executions",
-        "Rule: number rule (price)",
-        "Hash: 9b17e4d0a6c25f38 (first 16 hex of the copy's SHA-256)",
-        "Cost: USD 0.0023 (Apify fetch 0.0020, OpenRouter score 0.0003)",
+        "Pagelog ALERT: sample-cloud pricing changed.",
+        'Changed: "$0.40 per million executions" is now "$0.50 per million executions".',
+        "Why: number rule (price)",
+        "Hash: 9b17e4d0a6c25f38. The receipt holds the same hash.",
+        "Cost: USD 0.0023. Apify 0.0020 for 1 read, OpenRouter score 0.0003.",
         "Re-check: <public URL>/verify/sample-cloud-pricing/20261127T080011Z",
     ]
     unknown = [
-        line(m, "head", verdict="UNKNOWN", watch="sample-docs limits"),
+        line(m, "head_unknown", watch="sample-docs limits"),
         line(m, "reason", reason="the fetch returned a redirect, which Pagelog does not follow"),
         m["no_hash"],
-        line(m, "cost_items", total="0.0020", items="Apify fetch 0.0020"),
+        line(m, "cost_items", total="0.0020", items="Apify 0.0020 for 1 read"),
     ]
     assert unknown == [
-        "UNKNOWN: sample-docs limits",
-        "Reason: the fetch returned a redirect, which Pagelog does not follow",
-        "Hash: no copy",
-        "Cost: USD 0.0020 (Apify fetch 0.0020)",
+        "Pagelog UNKNOWN: sample-docs limits. Pagelog could not read it, so this is not a change.",
+        "Why: the fetch returned a redirect, which Pagelog does not follow",
+        "Hash: none, no copy saved.",
+        "Cost: USD 0.0020. Apify 0.0020 for 1 read.",
     ]
     card = [
         f["replay"],
         line(f, "suspect", name="@sample/dates", bad="2.4.1"),
-        line(f, "rules_fired", rules="new dependency, new install script, no matching tag"),
+        line(f, "rules_fired", rules="adds a dependency, b 1.0, and an install script that runs "
+             "when the package installs"),
         line(f, "agent_found", found="no advisory at OSV for 2.4.1"),
         f["stopped_early"],
-        line(f, "your_repo", exposure="range allows 2.4.1; lockfile pins 2.4.0"),
-        line(f, "fix", name="@sample/dates", good="2.4.0"),
+        line(f, "your_repo", exposure=text.EXPOSURE["range allows"].format(v="2.4.1") + " "
+             + text.EXPOSURE["lockfile pins good"].format(v="2.4.0")),
+        line(f, "fix", good="2.4.0"),
         line(f, "refused_layers", count=1, layers="our_allow_list"),
         # Item names the release path writes (release/flow.py, release/agent.py).
-        line(m, "cost_items", total="0.0068", items=", ".join(
-            [f"{text.cost_name('apify npm_record')} 0.0020",
-             f"{text.cost_name('apify release_page')} 0.0020",
-             f"{text.cost_name('anthropic claude-haiku-5-5 (900 in, 120 out)')} 0.0028"])),
+        line(m, "cost_items", total="0.0068",
+             items="Apify 0.0040 for 2 reads, the Anthropic agent 0.0028"),
     ]
     assert card == [
-        "Replay of a saved record",
-        "Suspect release: @sample/dates 2.4.1",
-        "Rules fired: new dependency, new install script, no matching tag",
-        "Agent found: no advisory at OSV for 2.4.1",
-        "The agent stopped early at its cost cap. Its findings so far are above.",
-        "Your repo: range allows 2.4.1; lockfile pins 2.4.0",
-        "Fix: pin @sample/dates to 2.4.0 (last good version)",
-        "Refused calls: 1 (our_allow_list)",
-        # Exact item names (Q-06-2), not the export card's "Apify fetches 0.0040".
-        "Cost: USD 0.0068 (Apify npm record 0.0020, Apify release page 0.0020, "
-        "Anthropic agent 0.0028)",
+        "REPLAY of a saved record, not a live check.",
+        "Pagelog ALERT: @sample/dates 2.4.1 looks wrong.",
+        "It adds a dependency, b 1.0, and an install script that runs when the package installs.",
+        "The agent found: no advisory at OSV for 2.4.1",
+        "The agent stopped at its cost cap.",
+        "Your package.json accepts 2.4.1. Your lockfile still holds 2.4.0, so nothing has "
+        "changed yet.",
+        "Fix: pin it to 2.4.0, the last good version. Approve opens the PR.",
+        "Blocked calls: 1, our_allow_list",
+        "Cost: USD 0.0068. Apify 0.0040 for 2 reads, the Anthropic agent 0.0028.",
     ]
-    assert line(text.REPLY, "approved", pr_url="<PR link>") == "Pin PR opened: <PR link>"
-    assert text.REPLY["declined"] == "Declined. No PR opened."
+    assert line(text.REPLY, "approved", pr_url="<PR link>") == \
+        "Pin PR opened: <PR link>. Review and merge it on GitHub."
+    assert text.REPLY["declined"] == "Declined. Pagelog opened no PR."
 
 
 def test_cost_names_by_exact_item():
