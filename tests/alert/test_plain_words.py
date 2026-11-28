@@ -256,3 +256,38 @@ def test_no_allowed_tool_call_at_the_limit_has_its_own_sentence():
     r["tool_calls"] = []
     assert templates.fix_card(r, "", PREFIX, "tool_limit").splitlines()[2] == \
         "The agent stopped at its limit before any tool call gave a result."
+
+
+@pytest.mark.parametrize("problems,tail", [
+    ("repo has no package-lock.json", "the repo has no package.json or lockfile"),
+    ("no judged clean version to pin", "it found no earlier version without a warning"),
+    ("no earlier version without a suspect flag", "it found no earlier version without a warning"),
+    ("demo_repo is not set in config.toml: no demo repository to read", "no demo repo is set"),
+    ("GET https://gw.test/gateway/github/c1/repos/o/r/git/ref/heads/main -> HTTP 502 (no retry)",
+     "GitHub did not answer"),
+    ("GitHub git data reply has an unexpected shape (no retry)", "GitHub did not answer"),
+    ("refusing to pin 'x' to 'y'", "the version name is not valid"),
+])
+def test_each_other_no_fix_problem_has_its_own_tail(problems, tail):
+    r = {"id": "axios/1", "watch": "axios", "kind": "package", "verdict": "UNKNOWN",
+         "rule": f"suspect rules fired: new_dependency; fix not prepared: {problems}",
+         "package": {"name": "axios", "bad": "2", "rules_fired": ["new_dependency"]}, "cost": None}
+    assert templates.alert(r, None).splitlines()[2] == \
+        f"Why: Pagelog could not prepare the fix: {tail}."
+
+
+def test_a_no_fix_problem_of_no_known_kind_gets_the_plain_sentence():
+    r = {"id": "axios/1", "watch": "axios", "kind": "package", "verdict": "UNKNOWN",
+         "rule": "suspect rules fired: new_dependency; fix not prepared: something new happened",
+         "package": {"name": "axios", "bad": "2", "rules_fired": ["new_dependency"]}, "cost": None}
+    got = templates.alert(r, None).splitlines()
+    assert got[2] == "Why: Pagelog could not prepare the fix."
+    assert "something new" not in "\n".join(got)
+    assert "something new happened" in r["rule"]   # the raw problem stays in the receipt
+
+
+def test_no_stop_no_summary_and_no_tool_call_reads_nothing_more():
+    r = rehearsal()
+    r["tool_calls"] = []
+    assert templates.fix_card(r, "", PREFIX, None).splitlines()[2] == \
+        "The agent found nothing more."

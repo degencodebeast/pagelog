@@ -42,11 +42,17 @@ PAGE_RULES = {
 ZONE_NOTE = "Date note: {notes}."
 
 # The "Why:" line of a package UNKNOWN with no fix, by the kind of problem that stopped the pin
-# plan (Q-06e-8). Never a layer name. A problem of no known kind shows its own words.
+# plan (Q-06e-8, Q-06e-10). Never a layer name. The raw problem stays in the receipt.
 NO_FIX_TAILS = {
     "refused": "Pagelog could not prepare the fix: the gateway blocked a call it needs.",
     "npm": "Pagelog could not prepare the fix: npm failed.",
     "pin_check": "Pagelog could not prepare the fix: the pin check failed.",
+    "repo_files": "Pagelog could not prepare the fix: the repo has no package.json or lockfile.",
+    "no_good": "Pagelog could not prepare the fix: it found no earlier version without a warning.",
+    "no_demo_repo": "Pagelog could not prepare the fix: no demo repo is set.",
+    "github": "Pagelog could not prepare the fix: GitHub did not answer.",
+    "bad_version": "Pagelog could not prepare the fix: the version name is not valid.",
+    None: "Pagelog could not prepare the fix.",
 }
 
 FIX_CARD = {
@@ -65,6 +71,7 @@ FIX_CARD = {
 # `stop`; None is a run that ended with no summary).
 AGENT_NONE = {
     None: "The agent found nothing more in its {calls}.",
+    "none_none": "The agent found nothing more.",
     "tool_limit_none": "The agent stopped at its limit before any tool call gave a result.",
     "tool_limit": "The agent found nothing more in its {calls}.",
     "cost_cap": "The agent stopped at its cost cap.",

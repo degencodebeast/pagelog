@@ -106,15 +106,26 @@ def _no_fix_kind(problem: str) -> str | None:
         return "npm"
     if problem.startswith(("package.json ", "lockfile ")) or problem.endswith(" is not in package.json"):
         return "pin_check"
+    if problem.startswith("repo has no "):
+        return "repo_files"
+    if problem in ("no judged clean version to pin", "no earlier version without a suspect flag"):
+        return "no_good"
+    if problem.startswith("demo_repo is not set"):
+        return "no_demo_repo"
+    if "GitHub " in problem or "/github/" in problem:   # sources.github and its gateway calls
+        return "github"
+    if problem.startswith("refusing to pin "):
+        return "bad_version"
     return None
+
+
+NO_FIX_ORDER = ("refused", "npm", "pin_check", "repo_files", "no_good", "no_demo_repo", "github",
+                "bad_version")
 
 
 def _no_fix_tail(problems: str) -> str:
     kinds = {_no_fix_kind(p.strip()) for p in problems.split("; ")}
-    for kind in ("refused", "npm", "pin_check"):
-        if kind in kinds:
-            return T.NO_FIX_TAILS[kind]
-    return NO_FIX[2:] + problems   # no known kind: the problem in its own words
+    return T.NO_FIX_TAILS[next((k for k in NO_FIX_ORDER if k in kinds), None)]
 
 
 def rule_words(rule: str) -> str:
@@ -260,7 +271,8 @@ def _agent_lines(found: str, stop: str | None, n: int) -> tuple[str, str | None]
     f = FIX_CARD
     calls = T.TOOL_CALLS["one" if n == 1 else "many"].format(n=n)
     if not found:
-        key = "tool_limit_none" if stop == "tool_limit" and n == 0 else stop
+        key = ("tool_limit_none" if stop == "tool_limit" else "none_none" if stop is None
+               else stop) if n == 0 else stop
         return T.AGENT_NONE.get(key, T.AGENT_NONE[None]).format(calls=calls), None
     stopped = {"tool_limit": f["stopped_tool_limit"], "cost_cap": f["stopped_early"]}.get(stop)
     return f["agent_found"].format(found=trim(found, 300)), stopped and stopped.format(calls=calls)
