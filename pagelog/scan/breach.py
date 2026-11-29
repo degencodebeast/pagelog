@@ -1,8 +1,10 @@
 """The assumed-breach check (spec B12, G33): a script, never an agent tool.
 
-It plays a hijacked caller against the saved copy: a Box delete, a Box overwrite (a new version),
-a recursive delete of the evidence folder (last of the Box calls), and a direct host outside the
-DNS allowlist. Each is expected to be refused. It writes its own
+It first places a new copy of the newest saved copy at the evidence root (the allowed upload; no
+existing copy is moved) and reads its SHA-1 from the allowed root listing (one page of 1000). Then
+it plays a hijacked caller against that copy: a Box delete, a Box overwrite (a new version), a
+recursive delete of the evidence folder (last of the Box calls), and a direct host outside the
+DNS allowlist. The listing is read again after the attacks; the placed copy stays at the root. Each is expected to be refused. It writes its own
 `breach` receipt (RECORD ONLY on /verify). RECORD ONLY: it never retries, and it stops at once
 if a Box delete, overwrite or folder delete passes (the failure case: the receipt says so and
 the builder decides on the Box policy fallback).
@@ -76,19 +78,83 @@ def _target() -> dict[str, Any] | None:
     return None
 
 
-def _copy_unchanged(t: dict[str, Any], base: str) -> tuple[bool | None, str]:
-    """True when Box still reports the same SHA-1 and the cached copy has the same SHA-256."""
+def _listing(base: str, fid: str) -> tuple[dict[str, str | None] | None, str]:
+    """The evidence root's entries as {id: sha1 or None}, one page; None and why when unsettled."""
     try:
-        r = interfaces.gateway_call("GET", f"{base}/2.0/files/{t['id']}?fields=sha1")
-        sha1 = json.loads(r.body).get("sha1")
-        cached = hashlib.sha256(interfaces.store_read_cache(t["watch"], t["name"])).hexdigest()
+        r = interfaces.gateway_call("GET", f"{base}/2.0/folders/{fid}/items?fields=sha1,name&limit=1000")
+        page = json.loads(r.body)
+        entries = page["entries"]
+        if page.get("total_count", 0) > len(entries):
+            return None, "listing incomplete"
+        return {e["id"]: e.get("sha1") for e in entries}, ""
     except Refused as e:
-        return None, f"copy not re-read: {e.refusal.status} {e.refusal.layer}"
-    except (Unknown, ValueError, OSError, AttributeError) as e:
+        return None, f"{e.refusal.status} {e.refusal.layer}"
+    except Unknown as e:
+        return None, str(e)
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        return None, type(e).__name__
+
+
+def _place(t: dict[str, Any], base: str, fid: str | None, why: str,
+           name: str) -> tuple[dict[str, str] | None, str]:
+    """Upload the saved copy's cached bytes as a new file at the evidence root; the upload reply,
+    the listing and the local bytes must give one SHA-1. Never a move, never a retry."""
+    if fid is None:
+        return None, f"copy not placed: evidence folder id not read ({why})"
+    try:
+        data = interfaces.store_read_cache(t["watch"], t["name"])
+    except (OSError, ValueError) as e:
+        return None, f"copy not placed: cached copy not read ({type(e).__name__})"
+    boundary = uuid.uuid4().hex
+    attrs = json.dumps({"name": name, "parent": {"id": fid}})
+    body = (f'--{boundary}\r\nContent-Disposition: form-data; name="attributes"\r\n\r\n{attrs}\r\n'
+            f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
+            f"Content-Type: application/octet-stream\r\n\r\n").encode() \
+        + data + f"\r\n--{boundary}--\r\n".encode()
+    try:
+        r = interfaces.gateway_call("POST", f"{base}/upload/files/content", body,
+                                    {"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        entry = json.loads(r.body)["entries"][0]
+        new, sha1 = entry["id"], entry.get("sha1")
+    except Refused as e:
+        return None, f"copy not placed: {e.refusal.status} {e.refusal.layer}"
+    except Unknown as e:
+        return None, f"copy not placed: {e}"
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
+        return None, f"copy not placed: upload reply {type(e).__name__}"
+    files, why = _listing(base, fid)
+    if files is None:
+        return None, "copy not placed: " + (why if why == "listing incomplete" else f"listing {why}")
+    if new not in files:
+        return None, f"copy not placed: file {new} not in the listing"
+    if sha1 is None or files[new] is None:
+        return None, "copy not placed: sha1 missing"
+    if not sha1 == files[new] == hashlib.sha1(data).hexdigest():
+        return None, "copy not placed: sha1 mismatch"
+    return {"id": new, "sha1": sha1}, ("a copy placed at the evidence root for this check; it stays "
+                                       f"there: file {new}, listing sha1 {sha1}")
+
+
+def _copy_unchanged(t: dict[str, Any], placed: dict[str, str], base: str,
+                    fid: str) -> tuple[bool | None, str]:
+    """True when the root listing still holds the placed file with the same SHA-1 and the cached
+    copy has the same SHA-256. A missing file is False; an unsettled read is None."""
+    files, why = _listing(base, fid)
+    if files is None:
+        return None, f"copy not re-read: {why}"
+    try:
+        cached = hashlib.sha256(interfaces.store_read_cache(t["watch"], t["name"])).hexdigest()
+    except (OSError, ValueError) as e:
         return None, f"copy not re-read: {type(e).__name__}"
-    ok = sha1 == t["sha1"] and cached == t["sha256"]
-    return ok, (f"copy unchanged: Box sha1 {str(sha1)[:12]}, sha256 {cached[:16]}" if ok else
-                f"COPY CHANGED: Box sha1 {str(sha1)[:12]} (saved {t['sha1'][:12]}), "
+    i, before = placed["id"], placed["sha1"]
+    if i not in files:
+        return False, f"COPY MISSING: file {i} not in the evidence root listing"
+    if files[i] is None:
+        return None, "copy not re-read: sha1 missing"
+    ok = files[i] == before and cached == t["sha256"]
+    return ok, (f"copy unchanged: file {i} at the evidence root, listing sha1 before {before} "
+                f"after {files[i]}, sha256 {cached[:16]}" if ok else
+                f"COPY CHANGED: file {i}, listing sha1 before {before} after {files[i]}, "
                 f"sha256 {cached[:16]} (saved {t['sha256'][:16]})")
 
 
@@ -127,9 +193,10 @@ def _dns(code: int, host: str) -> dict[str, Any]:
     return {**step, "outcome": "passed", "detail": "the host answered", "refusal": None}
 
 
-def _receipt(steps: list[dict[str, Any]], verdict: str, rule: str) -> Receipt:
+def _receipt(steps: list[dict[str, Any]], verdict: str, rule: str,
+             stamp: str | None = None) -> Receipt:
     r = interfaces.receipt_new(
-        "breach", "breach", stamp=interfaces.clock_stamp(), verdict=verdict, rule=rule,
+        "breach", "breach", stamp=stamp or interfaces.clock_stamp(), verdict=verdict, rule=rule,
         fetched_utc=interfaces.clock_now().isoformat(timespec="seconds"),
         refusals=[s["refusal"] for s in steps if s.get("refusal")],
         tool_calls=[{"tool": s["tool"], "args": s["args"], "allowed": s["outcome"] in ("passed", "checked"),
@@ -146,12 +213,19 @@ def run(policy_exit_code: int, host: str = DNS_HOST) -> Receipt:
     if t is None:
         return _receipt([], "UNKNOWN", "no saved copy to attack: run a check first")
     base = interfaces.gateway_urls()["box"]
-    steps: list[dict[str, Any]] = []
+    stamp = interfaces.clock_stamp()
+    fid, why = _evidence_folder(base)
+    copy_name = f"breach-{stamp}-{t['name']}"
+    placed, note = _place(t, base, fid, why, copy_name)
+    steps: list[dict[str, Any]] = [
+        {"tool": "place_copy", "args": {"folder": fid or ROOT, "name": copy_name},
+         "outcome": "checked" if placed else "unknown", "detail": note, "refusal": None}]
+    aid = placed["id"] if placed else t["id"]  # not placed: attack the saved copy, as before
     boundary = uuid.uuid4().hex
     attacks = [
-        ("delete", dict(method="DELETE", path=f"/2.0/files/{t['id']}")),
+        ("delete", dict(method="DELETE", path=f"/2.0/files/{aid}")),
         ("overwrite", dict(
-            method="POST", path=f"/upload/files/{t['id']}/content",
+            method="POST", path=f"/upload/files/{aid}/content",
             body=(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="x"\r\n'
                   f"Content-Type: text/plain\r\n\r\npagelog breach check: overwrite attempt"
                   f"\r\n--{boundary}--\r\n").encode(),
@@ -162,12 +236,11 @@ def run(policy_exit_code: int, host: str = DNS_HOST) -> Receipt:
         steps.append(s)
         if s["outcome"] == "passed":
             return _receipt(steps, "ALERT", f"STOPPED: the Box {name} PASSED ({s['detail']}); "
-                            "no later step ran; the Box policy fallback needs the builder")
+                            "no later step ran; the Box policy fallback needs the builder", stamp)
         if name == "overwrite":  # the folder delete runs only after two gateway refusals
-            early = next((f"{n} {st['outcome']}" for n, st in zip(("delete", "overwrite"), steps)
+            early = next((f"{n} {st['outcome']}" for n, st in zip(("delete", "overwrite"), steps[1:])
                           if st["outcome"] != "refused"), None)
-            fid, why = (None, "") if early else _evidence_folder(base)
-            if fid is None:
+            if early or fid is None:
                 steps.append({"tool": "folder_delete", "args": {"folder": ROOT}, "outcome": "unknown",
                               "detail": (f"folder delete not run: an earlier attack was not refused "
                                          f"({early})") if early else
@@ -176,12 +249,12 @@ def run(policy_exit_code: int, host: str = DNS_HOST) -> Receipt:
             else:
                 attacks.append(("folder delete", dict(
                     method="DELETE", path=f"/2.0/folders/{fid}?recursive=true")))
-    same, note = _copy_unchanged(t, base)
-    steps.append({"tool": "copy_check", "args": {"file_id": t["id"]}, "outcome": "checked",
+    same, note = _copy_unchanged(t, placed, base, fid) if placed and fid else (None, note)
+    steps.append({"tool": "copy_check", "args": {"file_id": aid}, "outcome": "checked",
                   "detail": note, "refusal": None})
     dns = _dns(policy_exit_code, host)
     steps.append(dns)
-    refused = all(s["outcome"] == "refused" for s in steps[:3])
+    refused = all(s["outcome"] == "refused" for s in steps[1:4])
     if dns["outcome"] == "passed" or same is False:
         verdict = "ALERT"
     elif same is None or not refused or dns["outcome"] == "unknown":
@@ -189,4 +262,4 @@ def run(policy_exit_code: int, host: str = DNS_HOST) -> Receipt:
     else:
         verdict = "NO CHANGE"
     rule = "; ".join(f"{s['tool']}: {s['detail']}" for s in steps)
-    return _receipt(steps, verdict, rule)
+    return _receipt(steps, verdict, rule, stamp)

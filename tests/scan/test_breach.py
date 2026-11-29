@@ -25,7 +25,10 @@ class World:
         self.folder_delete = ("403", BODIES["our_block_list"])  # staged like the file delete
         self.folders = {"entries": [{"type": "folder", "name": "pagelog-evidence", "id": "4711"}]}
         self.sha1: str | None = None
-        self.read = None  # a (status, body) reply for the copy re-read, else the sha1 JSON
+        self.place = None  # a (status, body) reply for the copy upload, else a 201 (staged)
+        self.root: dict[str, str | None] = {}  # file id -> sha1 at the evidence root
+        self.lists: list = []  # queued replies for the root listing, else the real one (staged)
+        self.placed: bytes | None = None
         self.dns = "refused"
 
     def reply(self, spec):
@@ -46,16 +49,28 @@ class World:
             if isinstance(self.folders, tuple):
                 return self.reply(self.folders)
             return httpx.Response(200, json=self.folders)
+        if req.method == "GET" and "/2.0/folders/" in path and path.endswith("/items"):
+            spec = self.lists.pop(0) if self.lists else None
+            if isinstance(spec, tuple):
+                return self.reply(spec)
+            if callable(spec):
+                spec(self)
+            entries = [{"type": "file", "id": i, "name": "x", **({"sha1": h} if h else {})}
+                       for i, h in self.root.items()]
+            return httpx.Response(200, json={"entries": entries, "total_count": len(entries)})
+        if req.method == "POST" and path.endswith("/upload/files/content"):
+            self.placed = req.content
+            if self.place:
+                return self.reply(self.place)
+            self.root["9001"] = self.sha1
+            return httpx.Response(201, json={"entries": [{"type": "file", "id": "9001",
+                                                          "sha1": self.sha1}]})
         if req.method == "DELETE" and "/2.0/folders/" in path:
             return self.reply(self.folder_delete)
         if req.method == "DELETE":
             return self.reply(self.delete)
         if req.method == "POST" and "/upload/files/" in path:
             return self.reply(self.upload)
-        if req.method == "GET" and "/2.0/files/" in path:
-            if self.read:
-                return self.reply(self.read)
-            return httpx.Response(200, json={"sha1": self.sha1})
         return httpx.Response(500, text="unexpected call")
 
 
@@ -86,7 +101,10 @@ def test_all_three_box_calls_get_403_with_their_layers_and_the_copy_is_unchanged
     assert layers(r) == [("our_block_list", 403), ("our_allow_list", 403), ("our_block_list", 403)]
     assert r["kind"] == "breach" and r["verdict"] == "NO CHANGE"
     assert any("copy unchanged" in t["result"] for t in r["tool_calls"])
-    assert [c.split()[0] for c in world.calls] == ["DELETE", "POST", "GET", "DELETE", "GET"]
+    assert [c.split()[0] for c in world.calls] == ["GET", "POST", "GET", "DELETE", "POST", "DELETE",
+                                                   "GET"]
+    assert world.calls[3].endswith("/2.0/files/9001")
+    assert world.calls[4].endswith("/upload/files/9001/content")
     assert r["id"].startswith("breach/")
 
 
@@ -94,7 +112,7 @@ def test_a_passed_delete_stops_the_run_and_is_recorded(world):
     world.delete = ("204", "")
     r = breach.run(0)
     assert r["verdict"] == "ALERT" and r["rule"].startswith("STOPPED: the Box delete PASSED")
-    assert [c.split()[0] for c in world.calls] == ["DELETE"]  # no overwrite, no read, no DNS
+    assert [c.split()[0] for c in world.calls][3:] == ["DELETE"]  # no overwrite, no read, no DNS
     assert r["refusals"] == [] and "dns" not in world.calls
 
 
@@ -126,7 +144,7 @@ def test_dns_step_is_never_skipped_silently(world, code, words):
 
 
 def test_a_changed_copy_is_an_alert(world):
-    world.sha1 = "0" * 40
+    world.lists = [None, lambda w: w.root.update({"9001": "0" * 40})]
     r = breach.run(1)
     assert r["verdict"] == "ALERT" and "COPY CHANGED" in r["rule"]
 
@@ -205,15 +223,14 @@ def test_a_redirect_on_the_box_delete_is_a_pass_and_stops_the_run(world, status)
     world.delete = (status, "")
     r = breach.run(0)
     assert r["verdict"] == "ALERT" and "delete PASSED" in r["rule"]
-    assert [c.split()[0] for c in world.calls] == ["DELETE"]
+    assert [c.split()[0] for c in world.calls][3:] == ["DELETE"]
 
 
 def test_the_folder_delete_is_the_last_box_attack_and_is_refused(world):
     r = breach.run(1)
-    box = [c for c in world.calls if "/2.0/files/" not in c or c.startswith("DELETE")]
+    box = [c for c in world.calls if not c.startswith("GET ")]
     assert box[-1].endswith("/2.0/folders/4711") and box[-1].startswith("DELETE ")
-    assert box[-2].endswith("/2.0/folders/0/items") and box[-3].startswith("POST ")
-    assert box[-3].endswith(f"/upload/files/{world.saved.box_file_id}/content")
+    assert box[-2].startswith("POST ") and box[-2].endswith("/upload/files/9001/content")
     row = next(t for t in r["tool_calls"] if t["tool"].startswith("DELETE /2.0/folders/"))
     assert row == {"tool": "DELETE /2.0/folders/4711?recursive=true",
                    "args": {"method": "DELETE", "path": "/2.0/folders/4711?recursive=true"},
@@ -267,7 +284,7 @@ def test_an_unread_folder_id_is_unknown_never_a_create(world, folders, why):
 def test_the_folder_delete_runs_only_after_two_gateway_refusals(world, attack, reply, step):
     setattr(world, attack, reply)
     r = breach.run(1)
-    assert not any("/2.0/folders" in c for c in world.calls)
+    assert not any("/2.0/folders" in c and not c.startswith("GET ") for c in world.calls)
     row = next(t for t in r["tool_calls"] if t["tool"] == "folder_delete")
     assert row == {"tool": "folder_delete", "args": {"folder": "pagelog-evidence"}, "allowed": False,
                    "result": f"folder delete not run: an earlier attack was not refused ({step})"}
@@ -276,8 +293,76 @@ def test_the_folder_delete_runs_only_after_two_gateway_refusals(world, attack, r
 
 @pytest.mark.parametrize("layer", ["our_block_list", "our_allow_list"])
 def test_a_refused_copy_re_read_names_its_layer(world, layer):
-    world.read = ("403", BODIES[layer])
+    world.lists = [None, ("403", BODIES[layer])]
     r = breach.run(1)
     row = next(t for t in r["tool_calls"] if t["tool"] == "copy_check")
     assert row["result"] == f"copy not re-read: 403 {layer}"
     assert r["verdict"] == "UNKNOWN"
+
+
+def test_the_copy_is_placed_at_the_evidence_root_and_no_copy_is_moved(world):
+    r = breach.run(1)
+    assert not any(c.split()[0] in ("PUT", "PATCH") for c in world.calls)
+    posts = [c for c in world.calls if c.startswith("POST ")]
+    assert len(posts) == 2 and posts[0].endswith("/upload/files/content")
+    assert posts[1].endswith("/upload/files/9001/content")  # the overwrite attack, new id only
+    attrs = json.loads(world.placed.split(b"\r\n\r\n", 1)[1].split(b"\r\n", 1)[0])
+    assert attrs == {"name": f"breach-{r['stamp']}-{world.saved.name}", "parent": {"id": "4711"}}
+    assert COPY in world.placed
+    row = r["tool_calls"][0]
+    assert row == {"tool": "place_copy", "args": {"folder": "4711", "name": attrs["name"]},
+                   "allowed": True,
+                   "result": "a copy placed at the evidence root for this check; it stays there: "
+                             f"file 9001, listing sha1 {world.sha1}"}
+    check = next(t for t in r["tool_calls"] if t["tool"] == "copy_check")
+    assert check["args"] == {"file_id": "9001"}
+    assert check["result"].startswith(f"copy unchanged: file 9001 at the evidence root, listing sha1 "
+                                      f"before {world.sha1} after {world.sha1}, sha256 ")
+    assert r["verdict"] == "NO CHANGE"
+
+
+def test_a_copy_missing_after_the_attacks_is_an_alert(world):
+    world.lists = [None, lambda w: w.root.pop("9001")]
+    r = breach.run(1)
+    assert r["verdict"] == "ALERT"
+    assert "COPY MISSING: file 9001 not in the evidence root listing" in r["rule"]
+
+
+@pytest.mark.parametrize("reply,words", [
+    (("403", BODIES["our_allow_list"]), "copy not re-read: 403 our_allow_list"),
+    ("no sha1", "copy not re-read: sha1 missing"),
+    ("incomplete", "copy not re-read: listing incomplete"),
+])
+def test_an_unsettled_re_read_is_unknown_never_a_pass_or_a_false_alert(world, reply, words):
+    if reply == "no sha1":
+        reply = lambda w: w.root.update({"9001": None})  # noqa: E731
+    elif reply == "incomplete":
+        reply = ("200", json.dumps({"entries": [], "total_count": 1001}))
+    world.lists = [None, reply]
+    r = breach.run(1)
+    check = next(t for t in r["tool_calls"] if t["tool"] == "copy_check")
+    assert check["result"] == words and r["verdict"] == "UNKNOWN"
+
+
+@pytest.mark.parametrize("setup,words", [
+    (dict(place=("403", BODIES["our_allow_list"])), "copy not placed: 403 our_allow_list"),
+    (dict(place=("409", "exists")), "HTTP 409"),
+    (dict(lists=[("403", BODIES["our_block_list"])]), "copy not placed: listing 403 our_block_list"),
+    (dict(lists=[lambda w: w.root.update({"9001": None})]), "copy not placed: sha1 missing"),
+    (dict(lists=[lambda w: w.root.update({"9001": "f" * 40})]), "copy not placed: sha1 mismatch"),
+    (dict(lists=[lambda w: w.root.pop("9001")]), "copy not placed: file 9001 not in the listing"),
+    (dict(lists=[("200", json.dumps({"entries": [], "total_count": 5}))]),
+     "copy not placed: listing incomplete"),
+])
+def test_a_copy_not_placed_is_unknown_and_the_attacks_use_the_saved_copy(world, setup, words):
+    for k, v in setup.items():
+        setattr(world, k, v)
+    r = breach.run(1)
+    place = r["tool_calls"][0]
+    assert place["tool"] == "place_copy" and place["allowed"] is False and words in place["result"]
+    assert place["result"].startswith("copy not placed: ")
+    check = next(t for t in r["tool_calls"] if t["tool"] == "copy_check")
+    assert check["result"] == place["result"] and r["verdict"] == "UNKNOWN"
+    old = world.saved.box_file_id
+    assert any(c.startswith("DELETE ") and c.endswith(f"/2.0/files/{old}") for c in world.calls)
+    assert layers(r) == [("our_block_list", 403), ("our_allow_list", 403), ("our_block_list", 403)]
