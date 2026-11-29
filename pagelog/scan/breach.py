@@ -82,7 +82,9 @@ def _copy_unchanged(t: dict[str, Any], base: str) -> tuple[bool | None, str]:
         r = interfaces.gateway_call("GET", f"{base}/2.0/files/{t['id']}?fields=sha1")
         sha1 = json.loads(r.body).get("sha1")
         cached = hashlib.sha256(interfaces.store_read_cache(t["watch"], t["name"])).hexdigest()
-    except (Refused, Unknown, ValueError, OSError, AttributeError) as e:
+    except Refused as e:
+        return None, f"copy not re-read: {e.refusal.status} {e.refusal.layer}"
+    except (Unknown, ValueError, OSError, AttributeError) as e:
         return None, f"copy not re-read: {type(e).__name__}"
     ok = sha1 == t["sha1"] and cached == t["sha256"]
     return ok, (f"copy unchanged: Box sha1 {str(sha1)[:12]}, sha256 {cached[:16]}" if ok else
