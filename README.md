@@ -124,7 +124,7 @@ A price change on the test pricing page, with its receipt: [TAKE: page receipt l
 
 - Pagelog runs on a Fly.io Sprite. Every connector call goes through the Fly gateway at `https://api.sprites.dev/v1/gateway`. The connectors are Apify for page fetches, Telegram, GitHub, Anthropic for the release agent, OpenRouter for the page scorer (model `typesafe/jev-router`), and Box for saved copies. The gateway holds the connector logins. Pagelog sends no API key.
 - The Sprite's DNS policy file allows three hosts: `api.sprites.dev`, `api.osv.dev` and `registry.npmjs.org`. It denies every other domain. The policy is not switched on yet.
-- A Sprite pauses when idle and wakes on the next request. A cron job outside the Sprite (examples/cron-workflow.yml) calls `/cron` every 3 hours; that request wakes the Sprite and starts the check. A job runs at most once every 5 minutes.
+- A Sprite pauses when idle and wakes on the next request. A cron job outside the Sprite, like examples/cron-workflow.yml, can call `/cron` every 3 hours; that request wakes the Sprite and starts the check. The schedule is not on yet. A job runs at most once every 5 minutes.
 - Two spend caps stop paid calls. The code defaults are USD 0.10 a day (`day_cap_usd`) and USD 3.00 a month (`month_cap_usd`). This deployment sets [TAKE: deployed caps from the live config, USD 0.20 a day and USD 4.50 a month]. When the day cap is spent, checks pause until the next day.
 - The release agent has six read tools and no write, merge or Box tool. Its tool call limit is six.
 
@@ -304,7 +304,8 @@ First commit 145fe67, 27 November 2026. Built with Claude Code.
 | A removed version gives a review, or an alert when Pagelog had flagged it. | test: tests/design/test_claim_rules.py::test_claim_names_every_level_version_removed_can_return |
 | The DNS policy file allows three hosts and denies every other domain. | test: tests/deploy/test_dns_policy.py::test_policy_allows_three_hosts_and_denies_the_rest |
 | The DNS policy is not switched on yet. | [TAKE: breach receipt, "DNS step not run: policy not on"] |
-| A cron job outside the Sprite (examples/cron-workflow.yml) calls `/cron` every 3 hours. | file: examples/cron-workflow.yml |
+| A cron job outside the Sprite, like examples/cron-workflow.yml, can call `/cron` every 3 hours. | file: examples/cron-workflow.yml |
+| The schedule is not on yet. | [TAKE: on, with the first scheduled run] |
 | A `/cron` call starts the check job. | test: tests/service/test_service_cron.py::test_check_job_runs_under_a_task_hold |
 | A Sprite pauses when idle and wakes on the next request. | url: https://docs.fly.io/sprites/concepts/lifecycle |
 | The `/cron` request wakes the Sprite. | url: https://docs.fly.io/sprites/concepts/lifecycle |
