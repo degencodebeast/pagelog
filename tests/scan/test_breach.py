@@ -25,6 +25,7 @@ class World:
         self.folder_delete = ("403", BODIES["our_block_list"])  # staged like the file delete
         self.folders = {"entries": [{"type": "folder", "name": "pagelog-evidence", "id": "4711"}]}
         self.sha1: str | None = None
+        self.read = None  # a (status, body) reply for the copy re-read, else the sha1 JSON
         self.dns = "refused"
 
     def reply(self, spec):
@@ -52,6 +53,8 @@ class World:
         if req.method == "POST" and "/upload/files/" in path:
             return self.reply(self.upload)
         if req.method == "GET" and "/2.0/files/" in path:
+            if self.read:
+                return self.reply(self.read)
             return httpx.Response(200, json={"sha1": self.sha1})
         return httpx.Response(500, text="unexpected call")
 
@@ -268,4 +271,13 @@ def test_the_folder_delete_runs_only_after_two_gateway_refusals(world, attack, r
     row = next(t for t in r["tool_calls"] if t["tool"] == "folder_delete")
     assert row == {"tool": "folder_delete", "args": {"folder": "pagelog-evidence"}, "allowed": False,
                    "result": f"folder delete not run: an earlier attack was not refused ({step})"}
+    assert r["verdict"] == "UNKNOWN"
+
+
+@pytest.mark.parametrize("layer", ["our_block_list", "our_allow_list"])
+def test_a_refused_copy_re_read_names_its_layer(world, layer):
+    world.read = ("403", BODIES[layer])
+    r = breach.run(1)
+    row = next(t for t in r["tool_calls"] if t["tool"] == "copy_check")
+    assert row["result"] == f"copy not re-read: 403 {layer}"
     assert r["verdict"] == "UNKNOWN"
