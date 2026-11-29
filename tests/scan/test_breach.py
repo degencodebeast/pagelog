@@ -366,3 +366,21 @@ def test_a_copy_not_placed_is_unknown_and_the_attacks_use_the_saved_copy(world, 
     old = world.saved.box_file_id
     assert any(c.startswith("DELETE ") and c.endswith(f"/2.0/files/{old}") for c in world.calls)
     assert layers(r) == [("our_block_list", 403), ("our_allow_list", 403), ("our_block_list", 403)]
+
+
+@pytest.mark.parametrize("extra", [{}, {"total_count": "8"}, {"total_count": True},
+                                   {"total_count": None}])
+def test_a_listing_without_an_int_total_count_is_incomplete_never_no_change(world, extra):
+    page = json.dumps({"entries": [{"type": "file", "id": "9001", "sha1": world.sha1}], **extra})
+    world.lists = [("200", page), ("200", page)]
+    r = breach.run(1)
+    assert r["tool_calls"][0]["result"] == "copy not placed: listing incomplete"
+    assert r["verdict"] == "UNKNOWN"
+
+
+def test_an_after_listing_without_total_count_is_unknown_not_no_change(world):
+    page = json.dumps({"entries": [{"type": "file", "id": "9001", "sha1": world.sha1}]})
+    world.lists = [None, ("200", page)]
+    r = breach.run(1)
+    check = next(t for t in r["tool_calls"] if t["tool"] == "copy_check")
+    assert check["result"] == "copy not re-read: listing incomplete" and r["verdict"] == "UNKNOWN"

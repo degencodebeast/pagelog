@@ -84,7 +84,8 @@ def _listing(base: str, fid: str) -> tuple[dict[str, str | None] | None, str]:
         r = interfaces.gateway_call("GET", f"{base}/2.0/folders/{fid}/items?fields=sha1,name&limit=1000")
         page = json.loads(r.body)
         entries = page["entries"]
-        if page.get("total_count", 0) > len(entries):
+        total = page.get("total_count")
+        if type(total) is not int or total > len(entries):  # missing or not an int: fail closed
             return None, "listing incomplete"
         return {e["id"]: e.get("sha1") for e in entries}, ""
     except Refused as e:
