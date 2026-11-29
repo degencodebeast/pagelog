@@ -6,6 +6,22 @@ Video: [TAKE: video link] | Re-check a receipt: [TAKE: /verify link of the take 
 
 Pagelog runs on a Fly.io Sprite. When a page changes a price or a date, or a new npm release looks like a takeover, it sends a Telegram alert. Each alert carries a receipt that anyone can re-check for free at `/verify`.
 
+## The problem
+
+Security firm Huntress saw one of its customers' machines run the hijacked axios 1.14.1 release 89 seconds after it was published, on 31 March 2026.
+
+On 31 March 2026, axios 1.14.1 on npm carried a `postinstall` script that downloaded a remote access program. CI runs at Block's elasticgraph and at Backstage ran that version. Network monitoring found them, not the build. Datadog Security Labs, in its vendor analysis, reports that the payload then deleted its own `setup.js` and put back a clean `package.json`, so the installed package showed no trace of the script. Sources are in the claims table.
+
+My own team was at risk too. At work, our version settings accepted any newer axios release, so our next install could pull the bad one. We spent hours checking we were not hacked, then pinned every package by hand. Our pin pull request went up about nine hours after the bad release.
+
+## What Pagelog does
+
+1. It checks the web pages you watch and each new release of the npm packages you watch, by hand or on a schedule with the example workflow (examples/cron-workflow.yml).
+2. Rules in code flag a risky release. When a fix is ready, Pagelog sends a fix card to Telegram.
+3. It holds no keys. Path rules in your Fly account refuse a merge, a write to main, and a delete of its saved copies.
+4. You tap Approve, and Pagelog opens a pull request that pins the last good version. You merge it.
+5. Every alert has a receipt that anyone can re-check at /verify, or offline with the pagelog tool in this repository, which does not depend on trusting our server.
+
 ## What is new
 
 Pagelog's agent reads attacker-written release text on purpose.
@@ -13,7 +29,7 @@ Pagelog's agent reads attacker-written release text on purpose.
 | The usual way | Where it falls short | What Pagelog does |
 |---|---|---|
 | Checks that wait for a published advisory | Nothing to match until an advisory is published. | Rules in code read the npm record and the repository's git tags, so they can flag a release before any advisory exists. |
-| An AI agent that reads release text and holds write keys | A poisoned release can steer it into using those keys. | Pagelog holds no keys. Path rules in your Fly account refuse a merge, a write to main and a Box delete. The Fly gateway adds the login to every connector call, and the Sprite has no credentials to change those rules. |
+| An AI agent that reads release text and holds write keys | A poisoned release can steer it into using those keys. | Pagelog holds no keys. Path rules in your Fly account refuse a merge, a write to main and a Box delete. The Fly gateway adds the login to every connector call. The Sprite has no credentials to change those rules. |
 | Pinning a known good version | Not new. | Pagelog opens the pin pull request for you. You merge it. |
 
 ## Check it in two minutes
@@ -81,10 +97,6 @@ flowchart LR
     gw -.-x|refused: merge, write to main| gh
     gw -.-x|refused: delete or overwrite| box
 ```
-
-## Why a build is not enough
-
-On 31 March 2026, axios 1.14.1 on npm carried a `postinstall` script that downloaded a remote access program. CI runs at Block's elasticgraph and at Backstage ran that version. Network monitoring found them, not the build. Datadog Security Labs, in its vendor analysis, reports that the payload then deleted its own `setup.js` and put back a clean `package.json`, so the installed package showed no trace of the script. Sources are in the claims table.
 
 ## What it watches
 
@@ -404,6 +416,9 @@ First commit 145fe67, 27 November 2026. Built with Claude Code.
 | A path rule in a connector's access policy allows or refuses a provider path. | url: https://docs.fly.io/sprites/concepts/connectors |
 | A receipt holds the hashes, verdict, rule and cost of one check. | file: pagelog/core/receipt.py |
 | First commit 145fe67, 27 November 2026. | [TAKE: first commit link in the public repository] |
+| A check runs by hand with `pagelog check --watch <slug>`. | file: pagelog/cli.py |
+| The offline re-check with `pagelog verify --files` reads only local files, with no server call. | file: pagelog/verify/recheck.py |
+| Rules in code flag a risky release. When a fix is ready, Pagelog sends a fix card to Telegram. | file: pagelog/release/flow.py |
 
 </details>
 
