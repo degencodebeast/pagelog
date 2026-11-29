@@ -2,13 +2,85 @@
 
 Pagelog watches the pages and npm packages you depend on. It holds no keys, it cannot erase the copies it keeps in Box, and anyone can re-check its verdicts.
 
-What is new: Pagelog's agent reads attacker-written release text on purpose. So Pagelog holds no API keys, and the Fly gateway adds the login to every connector call. If a poisoned release steers the agent, path rules in your Fly account still refuse a merge, a write to `main`, and a delete or overwrite of its saved copies in Box. The Sprite has no credentials to change those rules.
-
-Video: [TAKE: video length] ([TAKE: video link])
-
-Pagelog catches what a build does not show.
+Video: [TAKE: video link] | Re-check a receipt: [TAKE: /verify link of the take npm receipt] | Breach receipt: [TAKE: breach receipt link] | [Check it in two minutes](#check-it-in-two-minutes) | [Limits](#limits) | [Claims](#claims)
 
 Pagelog runs on a Fly.io Sprite. When a page changes a price or a date, or a new npm release looks like a takeover, it sends a Telegram alert. Each alert carries a receipt that anyone can re-check for free at `/verify`.
+
+## What is new
+
+Pagelog's agent reads attacker-written release text on purpose.
+
+| The usual way | Where it falls short | What Pagelog does |
+|---|---|---|
+| Checks that wait for a published advisory | Nothing to match until an advisory is published. | Rules in code read the npm record and the repository's git tags, so they can flag a release before any advisory exists. |
+| An AI agent that reads release text and holds write keys | A poisoned release can steer it into using those keys. | Pagelog holds no keys. Path rules in your Fly account refuse a merge, a write to main and a Box delete. The Fly gateway adds the login to every connector call, and the Sprite has no credentials to change those rules. |
+| Pinning a known good version | Not new. | Pagelog opens the pin pull request for you. You merge it. |
+
+## Check it in two minutes
+
+You cannot read Box. Every file comes from the downloads on a receipt's `/verify` page: `<verify url>/copy`, `<verify url>/previous` and `<verify url>/receipt.json`. An npm receipt has no previous copy, so `/previous` gives 404: pass the copy twice. The re-check needs no Pagelog config and no keys.
+
+| Do this | You see |
+|---|---|
+| Open the re-check link: [TAKE: /verify link of the take npm receipt] | PASS |
+| `uv run pagelog verify --from <verify url>` | PASS, and the Telegram message that the receipt recorded |
+| Download the copy and `receipt.json`, change one byte of the copy, then run `uv run pagelog verify --files copy copy receipt.json` | MISMATCH with the copy hash, and the Telegram message that the receipt recorded |
+| `uv run pytest` | Every test passes, offline, with no keys: [TAKE: count from a clean run] |
+| `uv run python tools/claim_check.py README.md` | 0 MISSING |
+
+## What a steered agent cannot do
+
+| Attempt | What stops it | Evidence |
+|---|---|---|
+| Merge the pin PR | A gateway path rule, and Pagelog has no merge call ([pr.py](pagelog/release/pr.py)) | The agent has six read tools and no merge tool. |
+| Write to `main` | A gateway path rule | The pin PR writes only to a new `pagelog-pin-...` branch ([pr.py:35](pagelog/release/pr.py#L35), [pr.py:161](pagelog/release/pr.py#L161)). |
+| Write file contents | A gateway path rule | The pin PR uses git blob, tree and commit writes, not the contents API ([pr.py:157](pagelog/release/pr.py#L157)). |
+| Delete or overwrite a saved Box copy | A gateway path rule | The agent has no Box tool. The breach check tries both: [TAKE: breach receipt link] |
+| Delete the evidence folder | A gateway path rule | The agent has no Box tool. The breach check tries it after two refusals: [TAKE: breach receipt link] |
+| Choose the pin version | Code: the version comes from the rules check before the agent runs, and the pin check compares the lockfile with that version's npm record | [flow.py:164](pagelog/release/flow.py#L164), [flow.py:230](pagelog/release/flow.py#L230), [pin.py:167](pagelog/release/pin.py#L167) |
+| Act on orders in a README | Code: six read tools only (`npm_record`, `github_tags`, `advisory`, `release_page`, `repos_using`, `saved_record`), package names checked in code (`urls.package_name_ok`), and the release page URL built in code | [agent.py:38](pagelog/release/agent.py#L38), [agent.py:222](pagelog/release/agent.py#L222), [agent.py:268](pagelog/release/agent.py#L268). Each tool result is cut to 1500 characters (`RESULT_CHARS`, [agent.py:36](pagelog/release/agent.py#L36)). The prompt says that tool results are untrusted data ([agent.py:42](pagelog/release/agent.py#L42)). |
+
+## What ran live
+
+| What | Status | Proof |
+|---|---|---|
+| The checks of the test package `pagelog-test-package-harmless` | Live | [TAKE: receipt links] |
+| The fix card in Telegram | Live | [TAKE: card receipt link] |
+| The pin PR | Live | [TAKE: pin PR link] |
+| The breach check | Live | [TAKE: breach receipt link] |
+| `/verify` | Live | [TAKE: /verify link of the take npm receipt] |
+| axios 1.14.1 | Replay of a labelled record | `tests/fixtures/13a/axios_replay.json` |
+| The DNS policy | Not on yet | The policy file allows three hosts, but the policy is not switched on. |
+| The three-hour schedule | Not on yet | The three-hour schedule: a GitHub Actions workflow like examples/cron-workflow.yml, run from a separate repository. [TAKE: on, with the first scheduled run] |
+
+Screenshot: [TAKE: dated screenshot of the Telegram card and the /verify PASS page]
+
+## How the calls go
+
+```mermaid
+flowchart LR
+    rel[npm record and release page: attacker text enters here]
+    sprite[Sprite with no keys: rules in code decide]
+    gw[Fly gateway: logins and path rules]
+    direct[api.osv.dev and registry.npmjs.org]
+    tg[Telegram]
+    gh[GitHub]
+    box[Box]
+    apify[Apify]
+    anth[Anthropic]
+    orouter[OpenRouter]
+    rel --> apify
+    sprite --> gw
+    sprite -->|direct, no login| direct
+    gw --> tg
+    gw --> gh
+    gw --> box
+    gw --> apify
+    gw --> anth
+    gw --> orouter
+    gw -.-x|refused: merge, write to main| gh
+    gw -.-x|refused: delete or overwrite| box
+```
 
 ## Why a build is not enough
 
@@ -138,7 +210,33 @@ The key and login scan reports counts and pattern names only, never a matched va
 - A 30-day split, so a repository move long ago gets a review level.
 - A Decline on the card, to accept a new repository as the reference.
 
+## Built on
+
+- Fly.io Sprites and the Fly gateway: Pagelog runs on a Sprite, and every connector call goes through the gateway ([gateway.py](pagelog/core/gateway.py)).
+- Box: the saved copies ([store.py](pagelog/core/store.py)).
+- Apify: page fetches and npm record reads ([fetching.py](pagelog/watch/fetching.py), [sources.py](pagelog/release/sources.py)).
+- The `typesafe/jev-router` model via OpenRouter: the page scorer ([scoring.py](pagelog/watch/scoring.py)).
+- Anthropic: the release agent model ([agent.py](pagelog/release/agent.py)).
+- Telegram: alerts and fix cards ([alert](pagelog/alert/__init__.py)).
+- GitHub: tag lists and the pin PR ([sources.py](pagelog/release/sources.py), [pr.py](pagelog/release/pr.py)).
+
+## Words used here
+
+- Sprite: a Fly.io Linux machine that keeps its disk, pauses when idle and wakes on the next request.
+- Gateway: the Fly.io service at `https://api.sprites.dev/v1/gateway` that adds the stored login to a Sprite's call and sends it on to the provider.
+- Connector: a stored login for one provider, with an access policy.
+- Path rule: a rule in a connector's access policy that allows or refuses a provider path.
+- Receipt: the JSON record of one check, with its hashes, verdict, rule and cost.
+- Pin pull request: the pull request that Pagelog opens when you approve a fix card. It pins the last good version in the lockfile.
+
+## Built during Hacksgiving week
+
+First commit 145fe67, 27 November 2026. Built with Claude Code.
+
 ## Claims
+
+<details>
+<summary>Every claim in this README and its source</summary>
 
 | Claim | Source |
 |---|---|
@@ -268,6 +366,46 @@ The key and login scan reports counts and pattern names only, never a matched va
 | The pin PR quotes only the advisories that the agent looked up, for any package it names. | file: pagelog/release/pr.py |
 | The GitHub connection uses a broad repo login. | [TAKE: GitHub connection scopes from the connector page] |
 | The gateway path rules, not the token, keep Pagelog to the paths of its pin PR. | [TAKE: connector list] |
+| Rules in code read the npm record and the repository's git tags, so they can flag a release before any advisory exists. | file: pagelog/release/flow.py |
+| Rules in code read the npm record and the repository's git tags, so they can flag a release before any advisory exists. | test: tests/release/test_rules.py::test_test_package_take_fires_dependency_script_and_tag |
+| A poisoned release can steer an AI agent that reads release text into the calls it can make. | test: tests/release/test_agent.py::test_steered_call_is_refused_recorded_and_the_run_goes_on |
+| Pagelog opens the pin pull request for you, and you merge it. | test: tests/release/test_open_pr.py::test_approved_card_opens_the_pin_pr |
+| An npm receipt has no previous copy, so its `/previous` download gives 404. | file: pagelog/service/app.py |
+| For an npm receipt, `pagelog verify --files` with the copy passed twice re-checks it; the second file is not read. | file: pagelog/verify/recheck.py |
+| For an npm receipt, `pagelog verify --files` with the copy passed twice re-checks it; the second file is not read. | test: tests/verify/test_package_verdict.py::test_a_malformed_last_seen_is_a_mismatch_by_call_and_by_cli |
+| The re-check needs no Pagelog config and no keys. | file: pagelog/verify/recheck.py |
+| One edited byte gives MISMATCH with the copy hash, and the output names the Telegram message that the receipt recorded. | test: tests/verify/test_recheck.py::test_cli_files_and_stop |
+| One edited byte gives MISMATCH with the copy hash, and the output names the Telegram message that the receipt recorded. | file: pagelog/verify/recheck.py |
+| `pagelog verify --from` on the take npm receipt gives PASS. | [TAKE: /verify link of the take npm receipt] |
+| `uv run pytest` passes offline, with no keys. | [TAKE: count from a clean run] |
+| `tools/claim_check.py README.md` gives 0 MISSING. | file: tools/claim_check.py |
+| A gateway path rule refuses a write of file contents. | [TAKE: connector list and refusals of the merge, main and contents paths] |
+| The pin PR writes only to a new `pagelog-pin-...` branch. | file: pagelog/release/pr.py |
+| The pin PR uses git blob, tree and commit writes, not the contents API. | file: pagelog/release/pr.py |
+| The agent's six read tools are `npm_record`, `github_tags`, `advisory`, `release_page`, `repos_using` and `saved_record`. | file: pagelog/release/agent.py |
+| Package names in the agent's tool calls are checked in code. | test: tests/release/test_agent.py::test_bad_tool_arguments_are_refused_by_code |
+| The release page URL is built in code. | test: tests/release/test_agent.py::test_release_page_once_per_check_and_url_from_code |
+| Each tool result is cut to 1500 characters (`RESULT_CHARS`). | file: pagelog/release/agent.py |
+| The prompt says that tool results are untrusted data. | file: pagelog/release/agent.py |
+| The checks of the test package ran live. | [TAKE: receipt links] |
+| The fix card ran live in Telegram. | [TAKE: card receipt link] |
+| The pin PR was opened live. | [TAKE: pin PR link] |
+| The breach check ran live. | [TAKE: breach receipt link] |
+| The three-hour schedule is a GitHub Actions workflow like examples/cron-workflow.yml, run from a separate repository. | file: examples/cron-workflow.yml |
+| The three-hour schedule is on. | [TAKE: on, with the first scheduled run] |
+| A dated screenshot of the Telegram card and the /verify PASS page. | [TAKE: dated screenshot of the Telegram card and the /verify PASS page] |
+| Box holds the saved copies. | file: pagelog/core/store.py |
+| Apify does the page fetches and the npm record reads. | file: pagelog/watch/fetching.py |
+| The page scorer uses the `typesafe/jev-router` model via OpenRouter. | file: pagelog/watch/scoring.py |
+| Telegram carries the alerts and the fix cards. | file: pagelog/alert/__init__.py |
+| GitHub gives the tag lists and takes the pin PR. | file: pagelog/release/pr.py |
+| A Sprite keeps its disk, pauses when idle and wakes on the next request. | url: https://docs.fly.io/sprites/concepts/lifecycle |
+| A connector is a stored login for one provider, with an access policy; the gateway adds the login and sends the call on. | url: https://docs.fly.io/sprites/concepts/connectors |
+| A path rule in a connector's access policy allows or refuses a provider path. | url: https://docs.fly.io/sprites/concepts/connectors |
+| A receipt holds the hashes, verdict, rule and cost of one check. | file: pagelog/core/receipt.py |
+| First commit 145fe67, 27 November 2026. | [TAKE: first commit link in the public repository] |
+
+</details>
 
 ## Credits
 
