@@ -3,6 +3,7 @@ name = "pagelog"
 version = "0.1.0"
 description = "Watch a web page, keep dated copies, alert on price or date changes."
 requires-python = ">=3.13"
+license = "MIT"
 dependencies = [
     "starlette",
     "uvicorn",

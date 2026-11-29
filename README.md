@@ -20,7 +20,7 @@ My own team was at risk too. At work, our version settings accepted any newer ax
 2. Rules in code flag a risky release. When a fix is ready, Pagelog sends a fix card to Telegram.
 3. It holds no keys. Path rules in your Fly account refuse a merge, a write to main, and a delete of its saved copies.
 4. You tap Approve, and Pagelog opens a pull request that pins the last good version. You merge it.
-5. Every alert has a receipt that anyone can re-check at /verify, or offline with the pagelog tool in this repository, which makes no server call. Compare the hash prefix it prints with the Telegram alert.
+5. Every alert has a receipt that anyone can re-check at /verify, or offline with the open-source pagelog tool in this repository, which makes no server call. Compare the hash prefix it prints with the Telegram alert.
 
 ## What is new
 
@@ -417,12 +417,17 @@ First commit 145fe67, 27 November 2026. Built with Claude Code.
 | A path rule in a connector's access policy allows or refuses a provider path. | url: https://docs.fly.io/sprites/concepts/connectors |
 | A receipt holds the hashes, verdict, rule and cost of one check. | file: pagelog/core/receipt.py |
 | First commit 145fe67, 27 November 2026. | [TAKE: first commit link in the public repository] |
+| Pagelog is open source under the MIT license. | file: LICENSE |
 | A check runs by hand with `pagelog check --watch <slug>`. | file: pagelog/cli.py |
 | The offline re-check with `pagelog verify --files` reads only local files, with no server call. | file: pagelog/verify/recheck.py |
 | The re-check prints the alert hash prefix and the Telegram message that the receipt recorded, to compare with the Telegram alert. | file: pagelog/verify/recheck.py |
 | Rules in code flag a risky release. When a fix is ready, Pagelog sends a fix card to Telegram. | file: pagelog/release/flow.py |
 
 </details>
+
+## License
+
+MIT. See LICENSE.
 
 ## Credits
 
