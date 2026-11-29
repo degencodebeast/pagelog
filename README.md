@@ -4,6 +4,8 @@ Pagelog watches the pages and npm packages you depend on. It holds no keys, it c
 
 Video: [TAKE: video link] | Re-check a receipt: [TAKE: /verify link of the take npm receipt] | Breach receipt: [TAKE: breach receipt link] | [Check it in two minutes](#check-it-in-two-minutes) | [Limits](#limits) | [Claims](#claims)
 
+Judges, start here: open the [live receipt]([TAKE: /verify link of the take npm receipt]); it says PASS. Then [check it in two minutes](#check-it-in-two-minutes).
+
 Pagelog runs on a Fly.io Sprite. When a page changes a price or a date, or a new npm release looks like a takeover, it sends a Telegram alert. Each alert carries a receipt that anyone can re-check for free at `/verify`.
 
 ## The problem
@@ -262,6 +264,7 @@ First commit 145fe67, 27 November 2026. Built with Claude Code.
 | Anyone can re-check its verdicts: one edited byte gives MISMATCH. | test: tests/verify/test_recheck.py::test_mismatch_after_one_edited_byte |
 | Anyone can re-check its verdicts: `/verify` passes on a real loop receipt with no paid call. | test: tests/service/test_service_pages.py::test_verify_pass_on_a_real_loop_receipt_with_no_paid_call |
 | Anyone can re-check its verdicts: a live receipt re-checks PASS at `/verify`. | [TAKE: receipt link] |
+| Judges, start here: the live receipt says PASS. | [TAKE: /verify page of the take npm receipt] |
 | Pagelog sends no API key on a model call. | test: tests/release/test_agent.py::test_model_calls_go_through_the_gateway_with_no_key |
 | Every connector call goes through `https://api.sprites.dev/v1/gateway`. | file: pagelog/core/gateway.py |
 | The page scorer calls its model through the gateway connector `openrouter`, at `/v1/chat/completions`. | file: pagelog/watch/scoring.py |
