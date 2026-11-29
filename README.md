@@ -32,6 +32,10 @@ These counts come only from receipts that exist. They are not a rate.
 
 [TAKE: more live results from the takes, each with its receipt link]
 
+## A page receipt
+
+This is one receipt from a live page check. Anyone can re-check it at `/verify`: [TAKE: page receipt link]
+
 ## How it runs
 
 - Pagelog runs on a Fly.io Sprite. Every connector call goes through the Fly gateway at `https://api.sprites.dev/v1/gateway`. The connectors are Apify for page fetches, Telegram, GitHub, Anthropic for the release agent, OpenRouter for the page scorer (model `typesafe/jev-router`), and Box for saved copies. The gateway holds the connector logins. Pagelog sends no API key.
@@ -103,7 +107,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 
 ## Limits
 
-- Pagelog watches npm only.
+- For packages, Pagelog reads the npm registry only.
 - A re-check proves that the copy matches the receipt and its hash prefix. It cannot see Telegram, so you compare the prefix with the alert on your phone. Telegram's server time is the outside witness.
 - A receipt re-written with a consistent score and verdict still passes, because the verdict replays on the logged score. The outside witness is the Telegram message, not the receipt.
 - The re-check proves that the verdict follows from the receipt's own state, not that the state is true. An editor who also rewrites `last_seen` can reach PASS or RULES CHANGED.
@@ -126,7 +130,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 
 ## Future work
 
-- Watch more registries, starting with crates.io for Rust. Today Pagelog watches npm only.
+- Watch more registries, starting with crates.io for Rust. Today it reads the npm registry only.
 - Follow npm's registry changes feed (`replicate.npmjs.com`) to catch a publish sooner. The cost is an always-on listener and one more allowed host. npm hooks were sunset in July 2024.
 - Read a run that is still not final after 4 dataset reads again at the next check. Today that check gives UNKNOWN.
 - Restore a lost saved copy from Box before a new baseline.
@@ -178,6 +182,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 | The axios 1.14.1 replay receipt. | [TAKE: receipt link] |
 | `pagelog-test-package-harmless` 1.0.1 was flagged live. | [TAKE: receipt link] |
 | `pagelog-test-package-harmless` 1.0.4 was not flagged live. | [TAKE: receipt link] |
+| A live page check receipt. | [TAKE: page receipt link] |
 | A clean release sends no alert. | test: tests/release/test_clean_release_silent.py::test_clean_release_stays_silent |
 | A release that adds a dependency and an install script, with no matching git tag, fires those three rules. | test: tests/release/test_rules.py::test_test_package_take_fires_dependency_script_and_tag |
 | A new install script always fires. | test: tests/release/test_rules_props.py::test_a_new_install_script_always_fires |
