@@ -32,10 +32,14 @@ These counts come only from receipts that exist. They are not a rate.
 
 [TAKE: more live results from the takes, each with its receipt link]
 
+## A page receipt
+
+A price change on the test pricing page, with its receipt: [TAKE: page receipt link]
+
 ## How it runs
 
 - Pagelog runs on a Fly.io Sprite. Every connector call goes through the Fly gateway at `https://api.sprites.dev/v1/gateway`. The connectors are Apify for page fetches, Telegram, GitHub, Anthropic for the release agent, OpenRouter for the page scorer (model `typesafe/jev-router`), and Box for saved copies. The gateway holds the connector logins. Pagelog sends no API key.
-- The Sprite's DNS policy file allows three hosts: `api.sprites.dev`, `api.osv.dev` and `registry.npmjs.org`. It denies every other domain. [TAKE: host row, only after the bypass test passes]
+- The Sprite's DNS policy file allows three hosts: `api.sprites.dev`, `api.osv.dev` and `registry.npmjs.org`. It denies every other domain. The policy is not switched on yet. [TAKE: host row, only after the bypass test passes]
 - A Sprite pauses when idle and wakes on the next request. A cron job outside the Sprite (examples/cron-workflow.yml) calls `/cron` every 3 hours; that request wakes the Sprite and starts the check. A job runs at most once every 5 minutes.
 - Two spend caps stop paid calls. The code defaults are USD 0.10 a day (`day_cap_usd`) and USD 3.00 a month (`month_cap_usd`). This deployment sets [TAKE: deployed caps from the live config, USD 0.20 a day and USD 4.50 a month]. When the day cap is spent, checks pause until the next day.
 - The release agent has six read tools and no write, merge or Box tool. Its tool call limit is six.
@@ -103,7 +107,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 
 ## Limits
 
-- Pagelog watches npm only.
+- For packages, Pagelog covers npm only, not other registries such as PyPI.
 - A re-check proves that the copy matches the receipt and its hash prefix. It cannot see Telegram, so you compare the prefix with the alert on your phone. Telegram's server time is the outside witness.
 - A receipt re-written with a consistent score and verdict still passes, because the verdict replays on the logged score. The outside witness is the Telegram message, not the receipt.
 - The re-check proves that the verdict follows from the receipt's own state, not that the state is true. An editor who also rewrites `last_seen` can reach PASS or RULES CHANGED.
@@ -126,7 +130,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 
 ## Future work
 
-- Watch more registries, starting with crates.io for Rust. Today Pagelog watches npm only.
+- Watch more registries, starting with crates.io for Rust. Today it covers npm packages only.
 - Follow npm's registry changes feed (`replicate.npmjs.com`) to catch a publish sooner. The cost is an always-on listener and one more allowed host. npm hooks were sunset in July 2024.
 - Read a run that is still not final after 4 dataset reads again at the next check. Today that check gives UNKNOWN.
 - Restore a lost saved copy from Box before a new baseline.
@@ -170,6 +174,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 | A CI run at Backstage ran axios 1.14.1, found by network monitoring. | url: https://github.com/backstage/backstage/issues/33693 |
 | On 31 March 2026, axios 1.14.1 on npm was published as malware. | url: https://github.com/advisories/GHSA-fw8c-xr5c-95f9 |
 | On 31 March 2026, axios 1.14.1 on npm was published as malware. | url: https://github.com/axios/axios/issues/10636 |
+| Huntress reports that one of its customers' machines ran the axios 1.14.1 payload 89 seconds after publish (publish 00:21:58 UTC, run 00:23:27 UTC, 31 March 2026). | url: https://www.huntress.com/blog/supply-chain-compromise-axios-npm-package |
 | The axios 1.14.1 `postinstall` script ran `setup.js`, which downloaded a remote access program. | url: https://securitylabs.datadoghq.com/articles/axios-npm-supply-chain-compromise/ |
 | The axios 1.14.1 `postinstall` script ran `setup.js`, which downloaded a remote access program. | url: https://github.com/advisories/GHSA-fw8c-xr5c-95f9 |
 | The axios payload deleted `setup.js` and left a clean `package.json`. | url: https://securitylabs.datadoghq.com/articles/axios-npm-supply-chain-compromise/ |
@@ -178,6 +183,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 | The axios 1.14.1 replay receipt. | [TAKE: receipt link] |
 | `pagelog-test-package-harmless` 1.0.1 was flagged live. | [TAKE: receipt link] |
 | `pagelog-test-package-harmless` 1.0.4 was not flagged live. | [TAKE: receipt link] |
+| A price change on the test pricing page, with its receipt. | [TAKE: page receipt link] |
 | A clean release sends no alert. | test: tests/release/test_clean_release_silent.py::test_clean_release_stays_silent |
 | A release that adds a dependency and an install script, with no matching git tag, fires those three rules. | test: tests/release/test_rules.py::test_test_package_take_fires_dependency_script_and_tag |
 | A new install script always fires. | test: tests/release/test_rules_props.py::test_a_new_install_script_always_fires |
@@ -188,6 +194,7 @@ The key and login scan reports counts and pattern names only, never a matched va
 | A removed version gives a review, or an alert when Pagelog had flagged it. | test: tests/design/test_claim_rules.py::test_claim_names_every_level_version_removed_can_return |
 | The DNS policy file allows three hosts and denies every other domain. | test: tests/deploy/test_dns_policy.py::test_policy_allows_three_hosts_and_denies_the_rest |
 | The Sprite can reach only those three hosts. | [TAKE: bypass test result] |
+| The DNS policy is not switched on yet. | [TAKE: breach receipt, "DNS step not run: policy not on"] |
 | A cron job outside the Sprite (examples/cron-workflow.yml) calls `/cron` every 3 hours. | file: examples/cron-workflow.yml |
 | A `/cron` call starts the check job. | test: tests/service/test_service_cron.py::test_check_job_runs_under_a_task_hold |
 | A Sprite pauses when idle and wakes on the next request. | url: https://docs.fly.io/sprites/concepts/lifecycle |
