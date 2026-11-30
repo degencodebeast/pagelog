@@ -12,7 +12,7 @@ Pagelog runs on a Fly.io Sprite. When a page changes a price or a date, or a new
 
 Security firm Huntress saw one of its customers' machines run the hijacked axios 1.14.1 release 89 seconds after it was published, on 31 March 2026.
 
-On 31 March 2026, axios 1.14.1 on npm carried a `postinstall` script that downloaded a remote access program. CI runs at Block's elasticgraph and at Backstage ran that version. Network monitoring found them, not the build. Datadog Security Labs, in its vendor analysis, reports that the payload then deleted its own `setup.js` and put back a clean `package.json`, so the installed package showed no trace of the script. Sources are in the claims table.
+On 31 March 2026, axios 1.14.1 on npm carried a `postinstall` script that downloaded a remote access program. CI runs at Block's elasticgraph and at Backstage ran that version. Network monitoring found them, not the build. In its vendor analysis, Datadog Security Labs reports that the payload then deleted its own `setup.js` and put back a clean `package.json`. The installed package showed no trace of the script. Sources are in the claims table.
 
 My own team was at risk too. At work, our version settings accepted any newer axios release, so our next install could pull the bad one. We spent hours checking we were not hacked, then pinned every package by hand. Our pin pull request went up about nine hours after the bad release.
 
@@ -40,14 +40,14 @@ One tool watches pages and npm packages, because both are outside changes that y
 
 1. It checks the web pages you watch and each new release of the npm packages you watch, by hand or on a schedule with the example workflow (examples/cron-workflow.yml).
 2. Rules in code flag a risky release. When a fix is ready, Pagelog sends a fix card to Telegram.
-3. It holds no keys. Path rules in your Fly account refuse a delete or overwrite of its saved copies, and Pagelog has no merge call.
+3. It holds no keys. Path rules in your Fly account refuse a delete or overwrite of its saved copies.
 4. You tap Approve, and Pagelog opens a pull request that pins the last good version. Pagelog has no merge call. You merge it.
 5. Every alert has a receipt that anyone can re-check at /verify, or offline with the open-source pagelog tool in this repository, which makes no server call. Compare the hash prefix it prints with the Telegram alert.
 
 What it watches:
 
 - Web pages. Each check saves a dated copy of the page and compares it with the last copy. Code rules and a small model score decide if a change matters, for example a price or a date.
-- npm packages. Each check reads the package record from the npm registry and the tag list of its GitHub repository. Code rules flag a release that adds a dependency, adds or changes an install script, drops its trusted publisher, has no matching git tag, or changes its repository. A dropped repository field asks for a review, never an alert alone. A removed version asks for a review, or an alert when Pagelog had flagged that version.
+- npm packages. Each check reads the package record from the npm registry and the tag list of its GitHub repository. Code rules flag a release that adds a dependency, adds or changes an install script, drops its trusted publisher, has no matching git tag, or changes its repository. A dropped repository field gives a review, never an alert alone. A removed version gives a review, or an alert when Pagelog had flagged that version.
 
 ## What is new
 
@@ -56,13 +56,13 @@ Pagelog's agent reads attacker-written release text on purpose.
 | The usual way | Where it falls short | What Pagelog does |
 |---|---|---|
 | Checks that wait for a published advisory | Nothing to match until an advisory is published. | Rules in code read the npm record and the repository's git tags, so they can flag a release before any advisory exists. |
-| A security scan in CI | It runs only when your code changes. CI runs at Block's elasticgraph and at Backstage installed axios 1.14.1 themselves. | Pagelog watches the npm registry. It checks the packages you watch every three hours and when you start a check, and it holds no keys. |
+| A CI build | CI runs at Block's elasticgraph and a CI run at Backstage ran axios 1.14.1, found by network monitoring. | Pagelog checks the npm packages you watch every three hours and when you start a check, and it holds no keys. |
 | An AI agent that reads release text and holds write keys | A poisoned release can steer it into using those keys. | Pagelog holds no keys. Path rules in your Fly account refused a Box delete and an overwrite in the live breach check. Pagelog has no merge call, and its pin PR writes only to a new branch. The Fly gateway adds the login to every connector call. |
 | Pinning a known good version | Not new. | Pagelog opens the pin pull request for you. You merge it. |
 
 ## Check it in two minutes
 
-You need `git` and `uv`. The re-check needs no Pagelog config and no keys.
+You need `git`, `uv` and `curl`. The re-check needs no Pagelog config and no keys.
 
 ```bash
 git clone https://github.com/degencodebeast/pagelog && cd pagelog
@@ -76,10 +76,12 @@ uv run pagelog verify --from "$R"
 # recorded in the receipt: alert prefix c70bb9c8537208f1, Telegram message 12 at 2026-11-30 01:05:23 UTC; compare with the message on the phone
 
 # 2. Download the copy and receipt.json, change one byte of the copy, and re-check offline.
-curl -s -o copy "$R/copy"
-curl -s -o receipt.json "$R/receipt.json"
+curl -fsSL -o copy "$R/copy"
+curl -fsSL -o receipt.json "$R/receipt.json"
 printf 'x' | dd of=copy bs=1 count=1 conv=notrunc 2>/dev/null
+# Expected: MISMATCH, exit code 1. Run the next lines after it.
 uv run pagelog verify --files copy copy receipt.json
+rm -f copy receipt.json
 # receipt: pagelog-test-package-harmless/20261130T010454Z (20261130T010454Z)
 # MISMATCH: copy hash 31fcde00ff85adac differs from the receipt's file_sha256 c70bb9c8537208f1
 # recorded in the receipt: alert prefix c70bb9c8537208f1, Telegram message 12 at 2026-11-30 01:05:23 UTC; compare with the message on the phone
@@ -94,7 +96,7 @@ uv run python tools/claim_check.py README.md
 ```
 
 - You cannot read Box. Every file comes from the downloads on a receipt's `/verify` page: `/copy`, `/previous` and `/receipt.json`.
-- An npm receipt has no previous copy, so its `/previous` download gives 404. Pass the copy twice, as step 2 does. Pagelog does not read the second file of an npm receipt.
+- An npm receipt has no previous copy, so its `/previous` download gives 404. Pass the copy twice, as step 2 does. Pagelog does not use the second file of an npm receipt.
 - `pagelog verify --files` reads only local files and makes no server call.
 
 ## What a steered agent cannot do
@@ -104,8 +106,9 @@ uv run python tools/claim_check.py README.md
 | Merge the pin PR | Code: Pagelog has no merge call ([pr.py](pagelog/release/pr.py)) | The agent has six read tools and no merge tool. |
 | Write to `main` | Code, and the agent has no write tool | The pin PR writes only to a new `pagelog-pin-...` branch ([pr.py:35](pagelog/release/pr.py#L35), [pr.py:161](pagelog/release/pr.py#L161)). |
 | Write file contents | Code, and the agent has no write tool | The pin PR uses git blob, tree and commit writes, not the contents API ([pr.py:157](pagelog/release/pr.py#L157)). |
-| Delete or overwrite a saved Box copy | A gateway path rule | The agent has no Box tool. The breach check tries both on a copy it places for the check: [breach receipt](https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z) |
-| Delete the evidence folder | A gateway path rule | The agent has no Box tool. The breach check tries it after two refusals: [breach receipt](https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z) |
+| Delete or overwrite a saved Box copy | A gateway path rule | The agent has no Box delete or overwrite tool. The breach check tries both on a copy it places for the check: [breach receipt](https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z) |
+| Delete the evidence folder | A gateway path rule | The agent has no Box delete or overwrite tool. The breach check tries it after two refusals: [breach receipt](https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z) |
+| Change its gateway rules | No Sprites or Fly token on the Sprite, and no Sprites or Fly connector on the gateway | Read-only probes on 30 Nov 2026: [rules-probe-2026-11-30.txt](docs/evidence/rules-probe-2026-11-30.txt) |
 | Choose the pin version | Code: the version comes from the rules check before the agent runs, and the pin check compares the lockfile with that version's npm record | [flow.py:164](pagelog/release/flow.py#L164), [flow.py:230](pagelog/release/flow.py#L230), [pin.py:167](pagelog/release/pin.py#L167) |
 | Act on orders in a README | Code: six read tools only (`npm_record`, `github_tags`, `advisory`, `release_page`, `repos_using`, `saved_record`), package names checked in code (`urls.package_name_ok`), and the release page URL built in code | [agent.py:39](pagelog/release/agent.py#L39), [agent.py:222](pagelog/release/agent.py#L222), [agent.py:268](pagelog/release/agent.py#L268). Each tool result is cut to 1500 characters (`RESULT_CHARS`, [agent.py:36](pagelog/release/agent.py#L36)). The prompt says that tool results are untrusted data ([agent.py:42](pagelog/release/agent.py#L42)). |
 
@@ -124,20 +127,16 @@ uv run python tools/claim_check.py README.md
 
 Shown live on 2026-11-30, on the deployed Sprite, with the test package:
 
-- 1.0.1 got ALERT. The rules `new_dependency` and `new_install_script` fired. The fix card went to Telegram as message 12 at 01:05:23 UTC. That is the Telegram card 29 s after Pagelog fetched the release (receipt fetched 01:04:54 UTC, Telegram 01:05:23 UTC). The check cost USD 0.0013011, and the `/verify` page rounds it to USD 0.001301. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z)
+- 1.0.1 got ALERT. The rules `new_dependency` and `new_install_script` fired. The fix card went to Telegram as message 12 at 01:05:23 UTC, 29 s after Pagelog fetched the release at 01:04:54 UTC. The check cost USD 0.0013011, and the `/verify` page rounds it to USD 0.001301. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z)
 - The [pin PR #2](https://github.com/degencodebeast/pagelog-demo/pull/2) is open and not merged, with base `main`. GitHub shows it created at 01:05:50 UTC. Its title is "Pin pagelog-test-package-harmless to 1.0.0 (suspect release 1.0.1)". It changes `package.json` and `package-lock.json` from `^1.0.0` to `1.0.0`.
 - 1.0.4 got IGNORED. No rule fired, and no alert went out. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T011028Z)
 - The breach check got NO CHANGE. The gateway refused all three Box calls with a 403. The delete and the folder delete hit our block list (`our_block_list`), and the overwrite hit our allow list (`our_allow_list`). The Box listing SHA-1 was the same before and after. The DNS step did not run, because the policy is not on. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z)
 
-Screenshot: not in this README. The re-check link at the top opens the /verify PASS page.
-
 ## Results so far
 
-These counts come only from receipts that exist. They are not a rate.
+These come only from receipts that exist. They are not a rate.
 
-- axios 1.14.1: flagged, on a replay of a labelled record. Rules fired: new dependency (`plain-crypto-js`), no matching tag, trusted publisher dropped (1.14.0 to 1.14.1). "Trusted publisher dropped" fired on this replay only. No live check has fired it. The verdict is UNKNOWN, because Pagelog did not prepare a fix: four lockfile entries changed. The agent's live read of the 1.14.1 npm record gave 404, and the OSV advisory reply was over 200000 bytes. The alert went to Telegram as message 14. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/axios/20261130T013754Z)
-- `pagelog-test-package-harmless` 1.0.1: flagged, live. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z)
-- `pagelog-test-package-harmless` 1.0.4: not flagged, live. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T011028Z)
+- axios 1.14.1 was flagged on a replay of a labelled record. Rules fired: new dependency (`plain-crypto-js`), no matching tag, trusted publisher dropped (1.14.0 to 1.14.1). "Trusted publisher dropped" fired on this replay only. No live check has fired it. The verdict is UNKNOWN, because four lockfile entries changed and Pagelog did not prepare a fix. The agent's live read of the 1.14.1 npm record gave 404, and the OSV advisory reply was over 200000 bytes. The alert went to Telegram as message 14. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/axios/20261130T013754Z)
 
 <details>
 <summary>Where the axios replay record comes from</summary>
@@ -148,24 +147,24 @@ The record is the fixture `tests/fixtures/13a/axios_replay.json`, SHA-256 `2c857
 
 ## How it runs
 
-- Pagelog runs on a Fly.io Sprite. Every connector call goes through the Fly gateway at `https://api.sprites.dev/v1/gateway`. The connectors are Apify for page fetches, Telegram, GitHub, Anthropic for the release agent, OpenRouter for the page scorer (model `typesafe/jev-router`), and Box for saved copies. The gateway holds the connector logins. Pagelog sends no API key.
+- Pagelog runs on a Fly.io Sprite. Every connector call goes through the Fly gateway at `https://api.sprites.dev/v1/gateway`. The connectors are Apify for page fetches, npm records and release pages, Telegram, GitHub, Anthropic for the release agent, OpenRouter for the page scorer (model `typesafe/jev-router`), and Box for saved copies. The gateway holds the connector logins. Pagelog sends no API key.
 - Pagelog stores a secret only as its SHA-256.
 - The key and login scan reports counts and pattern names only, never a matched value. It runs once in each check that includes a page watch, and every page receipt of that check holds its counts. Each page receipt counts login files by name, for example `login:bashrc`. This README shows no page receipt with these counts. `pagelog scan` on the Sprite prints them.
 - The Sprite's DNS policy file allows three hosts: `api.sprites.dev`, `api.osv.dev` and `registry.npmjs.org`. It denies every other domain. The policy is not switched on yet.
 - A Sprite pauses when idle and wakes on the next request. A cron job outside the Sprite, like examples/cron-workflow.yml, can call `/cron` every 3 hours. That request wakes the Sprite and starts the check. The schedule is on, every 3 hours, since 30 Nov 2026. This README shows no scheduled run. A job runs at most once every 5 minutes.
 - Two spend caps stop paid calls. The code defaults are USD 0.10 a day (`day_cap_usd`) and USD 3.00 a month (`month_cap_usd`). This README does not show the caps that this deployment sets. When the day cap is spent, checks pause until the next day.
-- The release agent has six read tools and no write, merge or Box tool. Its tool call limit is six.
+- The release agent has six read tools and no merge tool, no GitHub write tool and no Box delete or overwrite tool. Its release-page read saves an evidence copy to Box through code. Its tool call limit is six.
 - Pagelog records a gateway 403 refusal with its layer: our block list, our allow list or the connector list. A 403 with any other body is an unknown result. Live 403 lines: [breach receipt](https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z)
-- The agent has no delete tool, and in the live breach check the gateway refused a Box delete and an overwrite. The evidence store's Box calls are a folder list, a folder create and a file upload. An upload to a name that exists stops with no overwrite. The breach check (`pagelog breach-check`) sends a Box delete and an overwrite on purpose, and, only if the gateway refuses both, a recursive delete of the evidence folder, to test the gateway's block and allow lists. The gateway's answers to these Box calls come from the [breach receipt](https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z).
+- The agent has no delete tool, and in the live breach check the gateway refused a Box delete and an overwrite. The evidence store's Box calls are a folder list, a folder create and a file upload. An upload to a name that exists stops with no overwrite. The breach check (`pagelog breach-check`) tests the gateway's block and allow lists. It sends a Box delete and an overwrite on purpose. Only if the gateway refuses both, it then sends a recursive delete of the evidence folder. The gateway's answers to these Box calls come from the [breach receipt](https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z).
 - Anyone can re-check a verdict at `/verify` for free. One edited byte in a copy gives MISMATCH. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z)
 
 <details>
 <summary>Why Apify</summary>
 
 - Page watches fetch each page through the Apify connector (actor `apify~web-fetch`). A watch can set a render wait (`render_wait_ms`) for a page that fills in its prices with JavaScript.
-- The npm record of a watched package is read through Apify too, as the raw registry body. So are a version's manifest and its release page, for the release agent.
+- Pagelog reads the npm record of a watched package through Apify too, as the raw registry body. The release agent reads a version's manifest and its release page the same way.
 - These Apify reads go through the gateway, so they also pass its allow list.
-- Two hosts are reached directly: `api.osv.dev` for OSV queries, and `registry.npmjs.org` for the npm command that rewrites the lockfile for a pin PR.
+- Pagelog reaches two hosts directly: `api.osv.dev` for OSV queries, and `registry.npmjs.org` for the npm command that rewrites the lockfile for a pin PR.
 
 </details>
 
@@ -205,6 +204,7 @@ These are the GitHub paths that the code calls.
 |---|---|---|
 | `GET /repos/<owner>/<repo>/tags?per_page=100&page=<n>` | each watched repository | read |
 | `GET /repos/<demo repo>/git/ref/heads/main` | demo repo | read |
+| `GET /repos/<demo repo>/git/ref/heads/pagelog-pin-...` | demo repo | read |
 | `GET /repos/<demo repo>/git/commits/<sha>` | demo repo | read |
 | `GET /repos/<demo repo>/git/trees/<sha>` | demo repo | read |
 | `GET /repos/<demo repo>/git/blobs/<sha>` | demo repo | read |
@@ -213,6 +213,8 @@ These are the GitHub paths that the code calls.
 | `POST /repos/<demo repo>/git/commits` | demo repo | write |
 | `POST /repos/<demo repo>/git/refs` (a `pagelog-pin-...` branch) | demo repo | write |
 | `POST /repos/<demo repo>/pulls` (base `main`) | demo repo | write |
+
+The agent's `repos_using` and `github_tags` tools may name another repository; both only read.
 
 Each new watched repository needs its `/tags` path on the allow list. Until then, its receipt says "no tag list was read".
 
@@ -223,13 +225,13 @@ This README has no export of the gateway allow and block lists, so it does not s
 | Failure | Control |
 |---|---|
 | Paid calls run up a bill | A day cap and a month cap. A call that would pass a cap does not start. |
-| A call goes to a path it should not reach | The gateway allow and block lists. A refusal is recorded with its layer, and Pagelog never retries it. |
+| A call goes to a path it should not reach | The gateway allow and block lists. Pagelog records each refusal with its layer and never retries it. |
 | An attacker's version becomes the reference for later checks | Only a judged-clean version becomes the reference. A takeover base is never judged and never pinned. |
-| An alert is wrong, or a receipt is edited later | The receipt comes first, and the alert carries its hash prefix. Anyone can re-check it at `/verify` for free; the re-check never calls the model. |
+| An alert is wrong, or a receipt is edited later | The saved copy comes first. The alert carries its hash prefix, and the receipt, written last, records the alert's Telegram message id and time. Anyone can re-check it at `/verify` for free; the re-check never calls the model. |
 
 ## Setup
 
-1. Create a Sprite and connect the gateway connectors: Apify, Telegram (a `custom_api` connection), GitHub, Anthropic, OpenRouter and Box. Add the Telegram connection with the type custom_api, and only one connection of each type.
+1. Create a Sprite. Connect one gateway connection of each type: Apify, Telegram (type `custom_api`), GitHub, Anthropic, OpenRouter and Box.
 2. Deploy the code with `deploy/deploy.sh --live --sprite <name> --chat-id-file <path>`. Run it with `--dry-run` first to see every step. `deploy/README.md` lists each input.
 3. Add a watch: `pagelog watch add <slug> --url <url>` for a page, or `pagelog watch add <slug> --kind npm --npm-package <name>` for a package.
 4. Set the repository for pin PRs: `pagelog config set demo_repo <owner/name>`.
@@ -247,24 +249,23 @@ This README has no export of the gateway allow and block lists, so it does not s
 - A lockfile protects only installs that use it (`npm ci`).
 - The pin PR changes only the top-level lockfile entry. A nested copy of the suspect version stays, and the card says so.
 - A package listed only in `peerDependencies` shows as "not a direct dependency".
-- A repository move more than 20 stable releases back is missed.
-- A takeover that is complete before the first check, with matching repositories and tags, is not seen.
+- Pagelog misses a repository move more than 20 stable releases back.
+- Pagelog does not see a takeover that is complete before the first check, with matching repositories and tags.
 - A real repository transfer to a new owner keeps alerting on each later release.
 - After a failed approve job, the card reopens with no Telegram message.
 - A resumed approve whose PR already existed sends no Telegram reply.
 - After an interrupted approve and a closed PR, a later tap can open a second PR for the same card. Only one is open at a time.
 - A person with push rights can make Pagelog adopt a PR whose tree is exactly our pin.
 - The state lock has no timeout. A check process that hangs while it holds the lock blocks other checks and spend writes until it is killed. A crash releases the lock.
-- The agent cannot choose the pin version: code picks it from the rules check before the agent runs, and the pin check compares the lockfile with that version's npm record.
 - A poisoned release can still mislead the agent's line on the card, or make it say nothing. The rules verdict, the fix version and the pin do not depend on the agent.
 - The pin PR quotes only the advisories that the agent looked up, for any package it names.
-- This README does not show the GitHub connection's login scopes. If that login can reach more than the pin PR paths, the code keeps Pagelog to them: it has no merge call, it writes only to a new branch, and the agent has no write tool.
+- This README does not show the GitHub connection's login scopes. If that login can reach more than the pin PR paths, the code still keeps Pagelog to them. It has no merge call, it writes only to a new branch, and the agent has no write tool.
 
 ## Future work
 
 - Watch more registries, starting with crates.io for Rust. Today it covers npm packages only.
 - Follow npm's registry changes feed (`replicate.npmjs.com`) to catch a publish sooner. The cost is an always-on listener and one more allowed host. npm hooks were sunset in July 2024.
-- Read a run that is still not final after 4 dataset reads again at the next check. Today that check gives UNKNOWN.
+- Today, a page run that is still not final after 4 dataset reads gives UNKNOWN. A later version could read it again at the next check.
 - Restore a lost saved copy from Box before a new baseline.
 - Put a short hash of the decision state in the alert line.
 - A 30-day split, so a repository move long ago gets a review level.
@@ -277,7 +278,7 @@ This README has no export of the gateway allow and block lists, so it does not s
 - `pagelog/design/`: the styles, the fonts and the words of the Telegram messages and web pages.
 - `pagelog/release/`: the npm release rules, the release agent, the pin check and the pin PR.
 - `pagelog/scan/`: the key and login scan, and the breach check.
-- `pagelog/service/`: the web service with `/`, `/verify`, `/cron` and `/tg` for Telegram.
+- `pagelog/service/`: the web service with `/`, `POST /check`, `/verify`, `/cron` and `/tg` for Telegram.
 - `pagelog/verify/`: the re-check behind `pagelog verify` and `/verify`.
 - `pagelog/watch/`: page watches. It fetches, compares and scores each page.
 - `deploy/`: the deploy and DNS policy scripts for the Sprite. `deploy/README.md` lists each input.
@@ -339,7 +340,8 @@ The fonts are Bricolage Grotesque, Public Sans and JetBrains Mono, under the SIL
 | A pending card opens no pin PR. | test: tests/release/test_open_pr.py::test_a_card_that_is_not_approved_opens_nothing[pending] |
 | A declined card opens no pin PR. | test: tests/release/test_open_pr.py::test_a_card_that_is_not_approved_opens_nothing[declined] |
 | A card that is done opens no second pin PR. | test: tests/release/test_open_pr.py::test_a_card_that_is_not_approved_opens_nothing[done] |
-| The release agent has six read tools and no write, merge or Box tool. | test: tests/release/test_agent.py::test_six_read_tools_and_no_merge_box_or_write_tool |
+| The release agent has six read tools and no merge tool, no GitHub write tool and no Box delete or overwrite tool. Its release-page read saves an evidence copy to Box through code. | test: tests/release/test_agent.py::test_six_read_tools_and_no_merge_box_or_write_tool |
+| The release agent has six read tools and no merge tool, no GitHub write tool and no Box delete or overwrite tool. Its release-page read saves an evidence copy to Box through code. | file: pagelog/release/agent.py (release_page calls store.save_copy) |
 | The 1.0.1 take receipt lists the agent's tool calls and cost. | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z/receipt.json |
 | The release agent's tool call limit is six. | test: tests/release/test_agent.py::test_tool_call_limit_is_six |
 | The PR base branch is `main`, and Pagelog has no merge call. | file: pagelog/release/pr.py |
@@ -438,8 +440,8 @@ The fonts are Bricolage Grotesque, Public Sans and JetBrains Mono, under the SIL
 | A poisoned release can steer an AI agent that reads release text into the calls it can make. | test: tests/release/test_agent.py::test_steered_call_is_refused_recorded_and_the_run_goes_on |
 | Pagelog opens the pin pull request for you, and you merge it. | test: tests/release/test_open_pr.py::test_approved_card_opens_the_pin_pr |
 | An npm receipt has no previous copy, so its `/previous` download gives 404. | file: pagelog/service/app.py |
-| For an npm receipt, `pagelog verify --files` with the copy passed twice re-checks it; the second file is not read. | file: pagelog/verify/recheck.py |
-| For an npm receipt, `pagelog verify --files` with the copy passed twice re-checks it; the second file is not read. | test: tests/verify/test_package_verdict.py::test_a_malformed_last_seen_is_a_mismatch_by_call_and_by_cli |
+| For an npm receipt, `pagelog verify --files` with the copy passed twice re-checks it; Pagelog does not use the second file. | file: pagelog/verify/recheck.py |
+| For an npm receipt, `pagelog verify --files` with the copy passed twice re-checks it; Pagelog does not use the second file. | test: tests/verify/test_package_verdict.py::test_a_malformed_last_seen_is_a_mismatch_by_call_and_by_cli |
 | The re-check needs no Pagelog config and no keys. | file: pagelog/verify/recheck.py |
 | One edited byte gives MISMATCH with the copy hash, and the output names the Telegram message that the receipt recorded. | test: tests/verify/test_recheck.py::test_cli_files_and_stop |
 | One edited byte gives MISMATCH with the copy hash, and the output names the Telegram message that the receipt recorded. | file: pagelog/verify/recheck.py |
@@ -469,7 +471,7 @@ The fonts are Bricolage Grotesque, Public Sans and JetBrains Mono, under the SIL
 | A connector is a stored login for one provider, with an access policy; the gateway adds the login and sends the call on. | url: https://docs.fly.io/sprites/concepts/connectors |
 | A path rule in a connector's access policy allows or refuses a provider path. | url: https://docs.fly.io/sprites/concepts/connectors |
 | A receipt holds the hashes, verdict, rule and cost of one check. | file: pagelog/core/receipt.py |
-| First commit 145fe67, 27 November 2026. | file: pyproject.toml (commit 145fe67, the first in this repository's history: git log --reverse) |
+| First commit 145fe67, 27 November 2026. | file: .python-version (added in commit 145fe67, the first in this repository's history: git log --reverse) |
 | Pagelog is open source under the MIT license. | file: LICENSE |
 | A check runs by hand with `pagelog check --watch <slug>`. | file: pagelog/cli.py |
 | The offline re-check with `pagelog verify --files` reads only local files, with no server call. | file: pagelog/verify/recheck.py |
@@ -503,7 +505,7 @@ The fonts are Bricolage Grotesque, Public Sans and JetBrains Mono, under the SIL
 | `pagelog/release/` holds the npm release rules, the release agent, the pin check and the pin PR. | file: pagelog/release/rules.py |
 | `pagelog/release/` holds the npm release rules, the release agent, the pin check and the pin PR. | file: pagelog/release/pin.py |
 | `pagelog/scan/` holds the key and login scan, and the breach check. | file: pagelog/scan/breach.py |
-| `pagelog/service/` is the web service with `/`, `/verify`, `/cron` and `/tg`. | file: pagelog/service/__init__.py |
+| `pagelog/service/` is the web service with `/`, `POST /check`, `/verify`, `/cron` and `/tg`. | file: pagelog/service/__init__.py |
 | `pagelog/verify/` holds the re-check behind `pagelog verify` and `/verify`. | file: pagelog/verify/recheck.py |
 | `pagelog/watch/` fetches, compares and scores each watched page. | file: pagelog/watch/scoring.py |
 | `deploy/` holds the deploy and DNS policy scripts for the Sprite. | file: deploy/set-dns-policy.sh |
@@ -522,5 +524,17 @@ The fonts are Bricolage Grotesque, Public Sans and JetBrains Mono, under the SIL
 | The pin PR never writes to `main`. | file: pagelog/release/pr.py |
 | The agent has no write tool. | test: tests/release/test_agent.py::test_six_read_tools_and_no_merge_box_or_write_tool |
 | In the live breach check the gateway refused a Box delete and an overwrite. | url: https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z |
+| The saved copy comes first; the receipt, written last, records the alert's Telegram message id and time. | file: pagelog/alert/__init__.py (G32: a message is sent before its receipt is written) |
+| The saved copy comes first; the receipt, written last, records the alert's Telegram message id and time. | file: pagelog/release/flow.py (the fix card goes out before the receipt is written) |
+| Pagelog reads the pin branch ref at `/git/ref/heads/pagelog-pin-...` on the demo repo. | file: pagelog/release/pr.py (get /git/ref/heads/<branch>) |
+| The agent's `repos_using` and `github_tags` tools may name another repository; both only read. | file: pagelog/release/agent.py (github_tags and repos_using) |
+| The agent's `repos_using` and `github_tags` tools may name another repository; both only read. | file: pagelog/release/sources.py (tags and repo_files are GET reads) |
+| Pagelog checks the npm packages you watch every three hours and when you start a check. | file: examples/cron-workflow.yml (cron every 3 hours) |
+| Pagelog checks the npm packages you watch every three hours and when you start a check. | file: pagelog/cli.py (pagelog check --watch) |
+| Apify does the page fetches, the npm record reads and the release page reads. | file: pagelog/release/agent.py (release_page uses sources.apify) |
+| Apify does the page fetches, the npm record reads and the release page reads. | file: pagelog/release/flow.py |
+| `pagelog/service/` serves `POST /check`. | file: pagelog/service/app.py (Route /check, POST) |
+| Pagelog records each refusal with its layer and never retries it. | file: pagelog/core/gateway.py (no retry) |
+| A steered agent cannot change its gateway rules: no Sprites or Fly token on the Sprite, and no Sprites or Fly connector on the gateway. | file: docs/evidence/rules-probe-2026-11-30.txt (read-only probes, 30 Nov 2026) |
 
 </details>
