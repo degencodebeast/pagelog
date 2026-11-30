@@ -1,6 +1,6 @@
 # Pagelog
 
-Pagelog watches your npm packages from a Fly.io Sprite and flags a bad release without waiting for a security advisory. It sends you a fix card on Telegram. If you tap Approve on the card, it opens a pull request that pins the last good version. It holds no keys, because the Fly gateway adds the logins.
+Pagelog watches your npm packages from a Fly.io Sprite and flags a bad release without waiting for a security advisory. It sends you a fix card on Telegram. If you tap Approve on the card, it opens a pull request that pins the last good version. It holds no keys, because the Fly gateway adds the logins. Built during Hacksgiving week (first commit 145fe67, 27 November 2026).
 
 - **Demo:** [3-minute video](https://vimeo.com/1251180014)
 - **Live site:** [hack-pagelog-b6wrc.sprites.app](https://hack-pagelog-b6wrc.sprites.app)
@@ -10,21 +10,18 @@ Pagelog watches your npm packages from a Fly.io Sprite and flags a bad release w
 
 [![Pagelog demo: a hijacked npm release ran on a machine 89 seconds after it went out](docs/demo-poster.png)](https://vimeo.com/1251180014)
 
-Judges, start here: open the [live receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z); it says PASS. Then [check it yourself](#check-it-yourself).
-
-Judge path, no install:
+Judge path, no install (2 minutes):
 
 1. Open the [npm receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z). It says PASS.
-2. Open the [breach receipt](https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z) and scroll to Refusals. Fly's gateway refused all 3 calls with a 403.
+2. Open the [breach receipt](https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z) and scroll to Refusals. Fly's gateway refused all 3 Box calls with a 403.
 3. Open [pin PR #2](https://github.com/degencodebeast/pagelog-demo/pull/2). Pagelog opened it, and I merged it by hand.
-
-Pagelog runs on a Fly.io Sprite. When a page changes a price or a date, or a new npm release looks like a takeover, it sends a Telegram alert. Each alert carries a receipt that anyone can re-check for free at `/verify`.
+4. Optional offline check: [Check it yourself](#check-it-yourself) (steps 1 and 2: no keys, under 1 minute).
 
 ## The problem
 
-Security firm Huntress saw one of its customers' machines run the hijacked axios 1.14.1 release 89 seconds after it was published, on 31 March 2026.
+Security firm [Huntress](https://www.huntress.com/blog/supply-chain-compromise-axios-npm-package) saw one of its customers' machines run the hijacked axios 1.14.1 release 89 seconds after it was published, on 31 March 2026.
 
-On 31 March 2026, axios 1.14.1 on npm carried a `postinstall` script that downloaded a remote access program. CI runs at Block's elasticgraph and at Backstage ran that version. Network monitoring found them, not the build. In its vendor analysis, Datadog Security Labs reports that the payload then deleted its own `setup.js` and put back a clean `package.json`. The installed package showed no trace of the script. Sources are in the claims table.
+On 31 March 2026, axios 1.14.1 on npm carried a `postinstall` script that downloaded a remote access program. CI runs at [Block's elasticgraph](https://github.com/block/elasticgraph/issues/1103) and at [Backstage](https://github.com/backstage/backstage/issues/33693) ran that version. Network monitoring found them, not the build. In its vendor analysis, [Datadog Security Labs](https://securitylabs.datadoghq.com/articles/axios-npm-supply-chain-compromise/) reports that the payload then deleted its own `setup.js` and put back a clean `package.json`. The installed package showed no trace of the script. Sources are in the claims table.
 
 My own team was at risk too. At work, our version settings accepted any newer axios release, so our next install could pull the bad one. We spent hours checking we were not hacked, then pinned every package by hand. Our pin pull request went up about nine hours after the bad release.
 
@@ -380,7 +377,7 @@ The fonts are Bricolage Grotesque, Public Sans and JetBrains Mono, under the SIL
 | If you tap Approve on the card, it opens a pull request that pins the last good version. | test: tests/release/test_open_pr.py::test_approved_card_opens_the_pin_pr |
 | It holds no keys, because the Fly gateway adds the logins. | url: https://docs.fly.io/sprites/concepts/connectors |
 | It holds no keys, because the Fly gateway adds the logins. | test: tests/release/test_agent.py::test_model_calls_go_through_the_gateway_with_no_key |
-| Judges, start here: the live receipt says PASS. | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z |
+| Judge path step 1: the npm receipt says PASS. | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z |
 | Pagelog sends no API key on a model call. | test: tests/release/test_agent.py::test_model_calls_go_through_the_gateway_with_no_key |
 | Every connector call goes through `https://api.sprites.dev/v1/gateway`. | file: pagelog/core/gateway.py |
 | The page scorer calls its model through the gateway connector `openrouter`, at `/v1/chat/completions`. | file: pagelog/watch/scoring.py |
@@ -531,6 +528,7 @@ The fonts are Bricolage Grotesque, Public Sans and JetBrains Mono, under the SIL
 | A path rule in a connector's access policy allows or refuses a provider path. | url: https://docs.fly.io/sprites/concepts/connectors |
 | A receipt holds the hashes, verdict, rule and cost of one check. | file: pagelog/core/receipt.py |
 | First commit 145fe67, 27 November 2026. | file: .python-version (added in commit 145fe67, the first in this repository's history: git log --reverse) |
+| Built during Hacksgiving week (first commit 145fe67, 27 November 2026). | file: .python-version (added in commit 145fe67, 2026-11-27 04:34 +0100, the first in this repository's history: git log --reverse) |
 | Pagelog is open source under the MIT license. | file: LICENSE |
 | A check runs by hand with `pagelog check --watch <slug>`. | file: pagelog/cli.py |
 | The offline re-check with `pagelog verify --files` reads only local files, with no server call. | file: pagelog/verify/recheck.py |
