@@ -3,6 +3,7 @@
 Pagelog watches the pages and npm packages you depend on. It holds no keys, it cannot erase the copies it keeps in Box, and anyone can re-check its verdicts.
 
 - **Demo:** [3-minute video](https://vimeo.com/1251180014)
+- **Live site:** [hack-pagelog-b6wrc.sprites.app](https://hack-pagelog-b6wrc.sprites.app)
 - **Re-check a live receipt:** [npm alert](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z) · [breach check](https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z)
 - **Run it yourself:** [Check it yourself](#check-it-yourself)
 - **Read:** [Limits](#limits) · [Claims](#claims)
@@ -10,6 +11,12 @@ Pagelog watches the pages and npm packages you depend on. It holds no keys, it c
 [![Pagelog demo: a hijacked npm release ran on a machine 89 seconds after it went out](docs/demo-poster.png)](https://vimeo.com/1251180014)
 
 Judges, start here: open the [live receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z); it says PASS. Then [check it yourself](#check-it-yourself).
+
+Judge path, no install:
+
+1. Open the [npm receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z). It says PASS.
+2. Open the [breach receipt](https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z) and scroll to Refusals. Fly's gateway refused all 3 calls with a 403.
+3. Open [pin PR #2](https://github.com/degencodebeast/pagelog-demo/pull/2). Pagelog opened it, and I merged it by hand.
 
 Pagelog runs on a Fly.io Sprite. When a page changes a price or a date, or a new npm release looks like a takeover, it sends a Telegram alert. Each alert carries a receipt that anyone can re-check for free at `/verify`.
 
