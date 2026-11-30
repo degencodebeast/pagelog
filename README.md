@@ -2,7 +2,6 @@
 
 Pagelog watches the pages and npm packages you depend on. It holds no keys, it cannot erase the copies it keeps in Box, and anyone can re-check its verdicts.
 
-- **Watch:** [the 3-minute demo]([TAKE: video link])
 - **Re-check a live receipt:** [npm alert](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z) · [breach check](https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z)
 - **Run it yourself:** [Check it in two minutes](#check-it-in-two-minutes)
 - **Read:** [Limits](#limits) · [Claims](#claims)
