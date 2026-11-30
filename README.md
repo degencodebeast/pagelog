@@ -79,7 +79,7 @@ curl -s -o receipt.json "$R/receipt.json"
 printf 'x' | dd of=copy bs=1 count=1 conv=notrunc 2>/dev/null
 uv run pagelog verify --files copy copy receipt.json
 # receipt: pagelog-test-package-harmless/20261130T010454Z (20261130T010454Z)
-# MISMATCH: copy hash <16 hex> differs from the receipt's file_sha256 c70bb9c8537208f1
+# MISMATCH: copy hash 31fcde00ff85adac differs from the receipt's file_sha256 c70bb9c8537208f1
 # recorded in the receipt: alert prefix c70bb9c8537208f1, Telegram message 12 at 2026-11-30 01:05:23 UTC; compare with the message on the phone
 
 # 3. The tests, offline, with no keys.
