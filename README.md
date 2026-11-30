@@ -3,10 +3,10 @@
 Pagelog watches the pages and npm packages you depend on. It holds no keys, it cannot erase the copies it keeps in Box, and anyone can re-check its verdicts.
 
 - **Re-check a live receipt:** [npm alert](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z) · [breach check](https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z)
-- **Run it yourself:** [Check it in two minutes](#check-it-in-two-minutes)
+- **Run it yourself:** [Check it yourself](#check-it-yourself)
 - **Read:** [Limits](#limits) · [Claims](#claims)
 
-Judges, start here: open the [live receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z); it says PASS. Then [check it in two minutes](#check-it-in-two-minutes).
+Judges, start here: open the [live receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z); it says PASS. Then [check it yourself](#check-it-yourself).
 
 Pagelog runs on a Fly.io Sprite. When a page changes a price or a date, or a new npm release looks like a takeover, it sends a Telegram alert. Each alert carries a receipt that anyone can re-check for free at `/verify`.
 
@@ -18,7 +18,7 @@ On 31 March 2026, axios 1.14.1 on npm carried a `postinstall` script that downlo
 
 My own team was at risk too. At work, our version settings accepted any newer axios release, so our next install could pull the bad one. We spent hours checking we were not hacked, then pinned every package by hand. Our pin pull request went up about nine hours after the bad release.
 
-Contents: [What Pagelog does](#what-pagelog-does) | [What is new](#what-is-new) | [Check it in two minutes](#check-it-in-two-minutes) | [What a steered agent cannot do](#what-a-steered-agent-cannot-do) | [What ran live](#what-ran-live) | [Results so far](#results-so-far) | [How it runs](#how-it-runs) | [Failures and their controls](#failures-and-their-controls) | [Setup](#setup) | [Limits](#limits) | [Future work](#future-work) | [Folder map](#folder-map) | [Built on](#built-on) | [Claims](#claims)
+Contents: [What Pagelog does](#what-pagelog-does) | [What is new](#what-is-new) | [Check it yourself](#check-it-yourself) | [What a steered agent cannot do](#what-a-steered-agent-cannot-do) | [What ran live](#what-ran-live) | [Results so far](#results-so-far) | [How it runs](#how-it-runs) | [Failures and their controls](#failures-and-their-controls) | [Setup](#setup) | [Limits](#limits) | [Future work](#future-work) | [Folder map](#folder-map) | [Built on](#built-on) | [Claims](#claims)
 
 <details>
 <summary>Words used here</summary>
@@ -62,7 +62,9 @@ Pagelog's agent reads attacker-written release text on purpose.
 | An AI agent that reads release text and holds write keys | A poisoned release can steer it into using those keys. | Pagelog holds no keys. Path rules in your Fly account refused a Box delete and an overwrite in the live breach check. Pagelog has no merge call, and its pin PR writes only to a new branch. The Fly gateway adds the login to every connector call. |
 | Pinning a known good version | Not new. | Pagelog opens the pin pull request for you. You merge it. |
 
-## Check it in two minutes
+## Check it yourself
+
+Steps 1 and 2 re-check a real receipt in under a minute. Steps 3 and 4 run the tests and the claim check, which take a few more minutes.
 
 You need `git`, `uv` and `curl`. The re-check needs no Pagelog config and no keys.
 
@@ -130,7 +132,7 @@ uv run python tools/claim_check.py README.md
 Shown live on 2026-11-30, on the deployed Sprite, with the test package:
 
 - 1.0.1 got ALERT. The rules `new_dependency` and `new_install_script` fired. The fix card went to Telegram as message 12 at 01:05:23 UTC, 29 s after Pagelog fetched the release at 01:04:54 UTC. The check cost USD 0.0013011, and the `/verify` page rounds it to USD 0.001301. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z)
-- The [pin PR #2](https://github.com/degencodebeast/pagelog-demo/pull/2) is open and not merged, with base `main`. GitHub shows it created at 01:05:50 UTC. Its title is "Pin pagelog-test-package-harmless to 1.0.0 (suspect release 1.0.1)". It changes `package.json` and `package-lock.json` from `^1.0.0` to `1.0.0`.
+- I merged the [pin PR #2](https://github.com/degencodebeast/pagelog-demo/pull/2) by hand, with base `main`. GitHub shows it created at 01:05:50 UTC. Its title is "Pin pagelog-test-package-harmless to 1.0.0 (suspect release 1.0.1)". It changes `package.json` and `package-lock.json` from `^1.0.0` to `1.0.0`.
 - 1.0.4 got IGNORED. No rule fired, and no alert went out. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T011028Z)
 - The breach check got NO CHANGE. The gateway refused all three Box calls with a 403. The delete and the folder delete hit our block list (`our_block_list`), and the overwrite hit our allow list (`our_allow_list`). The Box listing SHA-1 was the same before and after. The DNS step did not run, because the policy is not on. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z)
 
@@ -514,7 +516,7 @@ The fonts are Bricolage Grotesque, Public Sans and JetBrains Mono, under the SIL
 | `examples/` holds the example schedule workflow. | file: examples/cron-workflow.yml |
 | `tools/claim_check.py` checks the Claims table offline. | file: tools/claim_check.py |
 | The Telegram card went out 29 s after Pagelog fetched the release (receipt fetched 01:04:54 UTC, Telegram 01:05:23 UTC). | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z/receipt.json |
-| The pin PR #2 is open and not merged, with base `main`, created at 01:05:50 UTC. | url: https://github.com/degencodebeast/pagelog-demo/pull/2 |
+| I merged the pin PR #2 by hand, with base `main`; GitHub shows it created at 01:05:50 UTC. | url: https://github.com/degencodebeast/pagelog-demo/pull/2 |
 | The pin PR #2 title is "Pin pagelog-test-package-harmless to 1.0.0 (suspect release 1.0.1)". | url: https://github.com/degencodebeast/pagelog-demo/pull/2 |
 | The pin PR #2 changes `package.json` and `package-lock.json` from `^1.0.0` to `1.0.0`. | url: https://github.com/degencodebeast/pagelog-demo/pull/2 |
 | The Pagelog repository is https://github.com/degencodebeast/pagelog. | url: https://github.com/degencodebeast/pagelog |
