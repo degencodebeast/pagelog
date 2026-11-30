@@ -281,6 +281,7 @@ This README has no export of the gateway allow and block lists, so it does not s
 - `pagelog/verify/`: the re-check behind `pagelog verify` and `/verify`.
 - `pagelog/watch/`: page watches. It fetches, compares and scores each page.
 - `deploy/`: the deploy and DNS policy scripts for the Sprite. `deploy/README.md` lists each input.
+- `docs/evidence/`: raw results of live probes that a Claims row cites.
 - `examples/`: the example schedule workflow, `cron-workflow.yml`.
 - `tests/`: the pytest suite and its fixtures.
 - `tools/`: `claim_check.py`, the offline check of the Claims table.
@@ -418,6 +419,7 @@ The fonts are Bricolage Grotesque, Public Sans and JetBrains Mono, under the SIL
 | Pagelog holds no API keys: the scan never prints a value it scans in the environment. | test: tests/scan/test_scan.py::test_env_values_scanned_never_printed |
 | Pagelog holds no API keys: the scan never prints a matched value. | test: tests/scan/test_scan.py::test_no_value_leaks |
 | Pagelog holds no API keys: a model call sends no key. | test: tests/release/test_agent.py::test_model_calls_go_through_the_gateway_with_no_key |
+| The Sprite holds no Sprites or Fly token, and the gateway has no Sprites or Fly connector, so the Sprite cannot change its gateway rules. | file: docs/evidence/rules-probe-2026-11-30.txt (read-only probes, 30 Nov 2026; the same results on 28 Nov) |
 | The Fly gateway adds the login to every connector call. | url: https://docs.fly.io/sprites/concepts/connectors |
 | The Fly gateway adds the login to every connector call. | file: pagelog/core/gateway.py |
 | Path rules in your Fly account refuse a delete or overwrite of the saved copies in Box. | url: https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z |

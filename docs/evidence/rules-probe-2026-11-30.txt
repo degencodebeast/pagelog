@@ -1,0 +1,18 @@
+Read-only probes from the Pagelog Sprite, 2026-11-30 03:57 WAT (West Africa Time).
+The same probes ran on 2026-11-28 and gave the same results.
+Values were never printed: only names and HTTP status codes.
+The requests below are as recorded; no ids are shown.
+
+1. GET https://api.sprites.dev/v1/oauth/connections with no credentials
+   -> 401
+2. Environment variable names in the Sprite that match token|key|secret|auth|sprite
+   -> SPRITE_STORAGE_DRIVER (no other name)
+3. Gateway list of providers
+   -> anthropic, apify, box, custom_api, github, openrouter
+4. GET /v1/gateway/sprites/x through the gateway
+   -> 404 {"error":"no sprites connection configured for this organization"}
+5. GET /v1/gateway/fly/x through the gateway
+   -> 404 {"error":"no fly connection configured for this organization"}
+
+So the Sprite holds no Sprites or Fly token, and the gateway has no Sprites
+or Fly connector to sign such a call.
