@@ -61,9 +61,10 @@ Pagelog's agent reads attacker-written release text on purpose.
 
 ## Check it in two minutes
 
-You need `uv` and a clone of this repository. The re-check needs no Pagelog config and no keys.
+You need `git` and `uv`. The re-check needs no Pagelog config and no keys.
 
 ```bash
+git clone https://github.com/degencodebeast/pagelog && cd pagelog
 R=https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z
 # Open $R in a browser first. The page says PASS.
 
@@ -527,5 +528,6 @@ The fonts are Bricolage Grotesque, Public Sans and JetBrains Mono, under the SIL
 | The pin PR #2 is open and not merged, with base `main`, created at 01:05:50 UTC. | url: https://github.com/degencodebeast/pagelog-demo/pull/2 |
 | The pin PR #2 title is "Pin pagelog-test-package-harmless to 1.0.0 (suspect release 1.0.1)". | url: https://github.com/degencodebeast/pagelog-demo/pull/2 |
 | The pin PR #2 changes `package.json` and `package-lock.json` from `^1.0.0` to `1.0.0`. | url: https://github.com/degencodebeast/pagelog-demo/pull/2 |
+| The Pagelog repository is https://github.com/degencodebeast/pagelog. | url: https://github.com/degencodebeast/pagelog |
 
 </details>
