@@ -113,7 +113,7 @@ uv run python tools/claim_check.py README.md
 | What | Status | Proof |
 |---|---|---|
 | The checks of the test package `pagelog-test-package-harmless` | Live | [1.0.1, ALERT](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z), [1.0.4, IGNORED](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T011028Z) |
-| The fix card in Telegram | Live | [Telegram message 12, in the 1.0.1 receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z) |
+| The fix card in Telegram | Live | [Telegram message 12, in the 1.0.1 receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z/receipt.json) |
 | The pin PR | Live | [Pin PR #2](https://github.com/degencodebeast/pagelog-demo/pull/2) |
 | The breach check | Live | [NO CHANGE](https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z) |
 | `/verify` | Live | [PASS on the 1.0.1 receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z) |
@@ -124,7 +124,7 @@ uv run python tools/claim_check.py README.md
 Shown live on 2026-11-30, on the deployed Sprite, with the test package:
 
 - 1.0.1 got ALERT. The rules `new_dependency` and `new_install_script` fired. The fix card went to Telegram as message 12 at 01:05:23 UTC. That is the Telegram card 29 s after Pagelog fetched the release (receipt fetched 01:04:54 UTC, Telegram 01:05:23 UTC). The check cost USD 0.0013011, and the `/verify` page rounds it to USD 0.001301. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z)
-- The [pin PR #2](https://github.com/degencodebeast/pagelog-demo/pull/2) is open and not merged, with base `main`. GitHub shows it created at 01:05:50 UTC. Its title is "Pin pagelog-test-package-harmless to 1.0.0 (suspect release 1.0.1)". It changes `package.json` and `package-lock.json` from `^1.0.0` to `1.0.0`. The demo repository is private for now, so the link gives 404 to a reader who is not logged in.
+- The [pin PR #2](https://github.com/degencodebeast/pagelog-demo/pull/2) is open and not merged, with base `main`. GitHub shows it created at 01:05:50 UTC. Its title is "Pin pagelog-test-package-harmless to 1.0.0 (suspect release 1.0.1)". It changes `package.json` and `package-lock.json` from `^1.0.0` to `1.0.0`.
 - 1.0.4 got IGNORED. No rule fired, and no alert went out. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T011028Z)
 - The breach check got NO CHANGE. The gateway refused all three Box calls with a 403. The delete and the folder delete hit our block list (`our_block_list`), and the overwrite hit our allow list (`our_allow_list`). The Box listing SHA-1 was the same before and after. The DNS step did not run, because the policy is not on. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z)
 
@@ -344,7 +344,7 @@ The fonts are Bricolage Grotesque, Public Sans and JetBrains Mono, under the SIL
 | A declined card opens no pin PR. | test: tests/release/test_open_pr.py::test_a_card_that_is_not_approved_opens_nothing[declined] |
 | A card that is done opens no second pin PR. | test: tests/release/test_open_pr.py::test_a_card_that_is_not_approved_opens_nothing[done] |
 | The release agent has six read tools and no write, merge or Box tool. | test: tests/release/test_agent.py::test_six_read_tools_and_no_merge_box_or_write_tool |
-| The 1.0.1 take receipt lists the agent's tool calls and cost. | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z |
+| The 1.0.1 take receipt lists the agent's tool calls and cost. | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z/receipt.json |
 | The release agent's tool call limit is six. | test: tests/release/test_agent.py::test_tool_call_limit_is_six |
 | The PR base branch is `main`, and Pagelog has no merge call. | file: pagelog/release/pr.py |
 | CI runs at Block's elasticgraph ran axios 1.14.1, found by network monitoring. | url: https://github.com/block/elasticgraph/issues/1103 |
@@ -370,7 +370,7 @@ The fonts are Bricolage Grotesque, Public Sans and JetBrains Mono, under the SIL
 | A dropped repository field gives a review, never an alert alone. | test: tests/design/test_claim_rules.py::test_claim_names_the_level_repository_dropped_returns[drop_alone0] |
 | A removed version gives a review, or an alert when Pagelog had flagged it. | test: tests/design/test_claim_rules.py::test_claim_names_every_level_version_removed_can_return |
 | The DNS policy file allows three hosts and denies every other domain. | test: tests/deploy/test_dns_policy.py::test_policy_allows_three_hosts_and_denies_the_rest |
-| The DNS policy is not switched on yet. | url: https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z |
+| The DNS policy is not switched on yet. | url: https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z/receipt.json |
 | A cron job outside the Sprite, like examples/cron-workflow.yml, can call `/cron` every 3 hours. | file: examples/cron-workflow.yml |
 | The schedule is not on yet. | [TAKE: on, with the first scheduled run] |
 | A `/cron` call starts the check job. | test: tests/service/test_service_cron.py::test_check_job_runs_under_a_task_hold |
@@ -501,15 +501,15 @@ The fonts are Bricolage Grotesque, Public Sans and JetBrains Mono, under the SIL
 | OSV is the open vulnerability database at osv.dev; Pagelog asks its API for advisories. | file: pagelog/release/sources.py |
 | `pagelog verify --from` prints the receipt line, `PASS: copy hash and suspect rules match the receipt` for a matching npm receipt, and the recorded alert line. | file: pagelog/verify/recheck.py |
 | A copy with one changed byte gives `MISMATCH: copy hash ... differs from the receipt's file_sha256 ...`. | file: pagelog/verify/recheck.py |
-| The 1.0.1 receipt records alert prefix c70bb9c8537208f1 and Telegram message 12 at 2026-11-30 01:05:23 UTC. | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z |
+| The 1.0.1 receipt records alert prefix c70bb9c8537208f1 and Telegram message 12 at 2026-11-30 01:05:23 UTC. | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z/receipt.json |
 | Live on 2026-11-30, 1.0.1 got ALERT, with the rules `new_dependency` and `new_install_script`. | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z |
-| The 1.0.1 fix card went to Telegram as message 12 at 01:05:23 UTC. | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z |
-| The 1.0.1 check cost USD 0.0013011, and the `/verify` page rounds it to USD 0.001301. | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z |
+| The 1.0.1 fix card went to Telegram as message 12 at 01:05:23 UTC. | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z/receipt.json |
+| The 1.0.1 check cost USD 0.0013011, and the `/verify` page rounds it to USD 0.001301. | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z/receipt.json |
 | Live on 2026-11-30, 1.0.4 got IGNORED: no rule fired, and no alert went out. | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T011028Z |
 | The live breach check got NO CHANGE. | url: https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z |
 | The gateway refused all three Box calls of the breach check with a 403: the delete and the folder delete hit `our_block_list`, the overwrite hit `our_allow_list`. | url: https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z |
-| The Box listing SHA-1 was the same before and after the breach check. | url: https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z |
-| In the breach check, the DNS step did not run, because the policy is not on. | url: https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z |
+| The Box listing SHA-1 was the same before and after the breach check. | url: https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z/receipt.json |
+| In the breach check, the DNS step did not run, because the policy is not on. | url: https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z/receipt.json |
 | `pagelog/alert/` holds Telegram alerts, fix cards and the daily summary. | file: pagelog/alert/__init__.py |
 | `pagelog/core/` holds the gateway client, the config, receipts, the spend ledger, the Box store and secrets. | file: pagelog/core/gateway.py |
 | `pagelog/core/` holds the gateway client, the config, receipts, the spend ledger, the Box store and secrets. | file: pagelog/core/ledger.py |
@@ -524,7 +524,7 @@ The fonts are Bricolage Grotesque, Public Sans and JetBrains Mono, under the SIL
 | `deploy/` holds the deploy and DNS policy scripts for the Sprite. | file: deploy/set-dns-policy.sh |
 | `examples/` holds the example schedule workflow. | file: examples/cron-workflow.yml |
 | `tools/claim_check.py` checks the Claims table offline. | file: tools/claim_check.py |
-| The Telegram card went out 29 s after Pagelog fetched the release (receipt fetched 01:04:54 UTC, Telegram 01:05:23 UTC). | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z |
+| The Telegram card went out 29 s after Pagelog fetched the release (receipt fetched 01:04:54 UTC, Telegram 01:05:23 UTC). | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z/receipt.json |
 | The pin PR #2 is open and not merged, with base `main`, created at 01:05:50 UTC. | url: https://github.com/degencodebeast/pagelog-demo/pull/2 |
 | The pin PR #2 title is "Pin pagelog-test-package-harmless to 1.0.0 (suspect release 1.0.1)". | url: https://github.com/degencodebeast/pagelog-demo/pull/2 |
 | The pin PR #2 changes `package.json` and `package-lock.json` from `^1.0.0` to `1.0.0`. | url: https://github.com/degencodebeast/pagelog-demo/pull/2 |
