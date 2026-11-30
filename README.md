@@ -84,7 +84,7 @@ uv run pagelog verify --files copy copy receipt.json
 
 # 3. The tests, offline, with no keys.
 uv run pytest
-# A fresh clone printed this on 2026-11-30: 1742 passed, 1 skipped
+# 1742 passed, 1 skipped (a fresh clone, 2026-11-30)
 
 # 4. The Claims table at the end of this README.
 uv run python tools/claim_check.py README.md
@@ -113,7 +113,7 @@ uv run python tools/claim_check.py README.md
 |---|---|---|
 | The checks of the test package `pagelog-test-package-harmless` | Live | [1.0.1, ALERT](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z), [1.0.4, IGNORED](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T011028Z) |
 | The fix card in Telegram | Live | [Telegram message 12, in the 1.0.1 receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z) |
-| The pin PR | Live | [TAKE: pin PR link] |
+| The pin PR | Live | [Pin PR #2](https://github.com/degencodebeast/pagelog-demo/pull/2) |
 | The breach check | Live | [NO CHANGE](https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z) |
 | `/verify` | Live | [PASS on the 1.0.1 receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z) |
 | axios 1.14.1 | Replay of a labelled record | `tests/fixtures/13a/axios_replay.json` |
@@ -122,7 +122,8 @@ uv run python tools/claim_check.py README.md
 
 Shown live on 2026-11-30, on the deployed Sprite, with the test package:
 
-- 1.0.1 got ALERT. The rules `new_dependency` and `new_install_script` fired. The fix card went to Telegram as message 12 at 01:05:23 UTC. The check cost USD 0.0013011, and the `/verify` page rounds it to USD 0.001301. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z)
+- 1.0.1 got ALERT. The rules `new_dependency` and `new_install_script` fired. The fix card went to Telegram as message 12 at 01:05:23 UTC. That is the Telegram card 29 s after Pagelog fetched the release (receipt fetched 01:04:54 UTC, Telegram 01:05:23 UTC). The check cost USD 0.0013011, and the `/verify` page rounds it to USD 0.001301. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z)
+- The [pin PR #2](https://github.com/degencodebeast/pagelog-demo/pull/2) is open and not merged, with base `main`. GitHub shows it created at 01:05:50 UTC. Its title is "Pin pagelog-test-package-harmless to 1.0.0 (suspect release 1.0.1)". It changes `package.json` and `package-lock.json` from `^1.0.0` to `1.0.0`. The demo repository is private for now, so the link gives 404 to a reader who is not logged in.
 - 1.0.4 got IGNORED. No rule fired, and no alert went out. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T011028Z)
 - The breach check got NO CHANGE. The gateway refused all three Box calls with a 403. The delete and the folder delete hit our block list (`our_block_list`), and the overwrite hit our allow list (`our_allow_list`). The Box listing SHA-1 was the same before and after. The DNS step did not run, because the policy is not on. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z)
 
@@ -468,7 +469,7 @@ The fonts are Bricolage Grotesque, Public Sans and JetBrains Mono, under the SIL
 | The checks of the test package ran live. | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z |
 | The checks of the test package ran live. | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T011028Z |
 | The fix card ran live in Telegram. | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z |
-| The pin PR was opened live. | [TAKE: pin PR link] |
+| The pin PR was opened live. | url: https://github.com/degencodebeast/pagelog-demo/pull/2 |
 | The breach check ran live. | url: https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z |
 | The three-hour schedule is a GitHub Actions workflow like examples/cron-workflow.yml, run from a separate repository. | file: examples/cron-workflow.yml |
 | The three-hour schedule is on. | [TAKE: on, with the first scheduled run] |
@@ -522,5 +523,9 @@ The fonts are Bricolage Grotesque, Public Sans and JetBrains Mono, under the SIL
 | `deploy/` holds the deploy and DNS policy scripts for the Sprite. | file: deploy/set-dns-policy.sh |
 | `examples/` holds the example schedule workflow. | file: examples/cron-workflow.yml |
 | `tools/claim_check.py` checks the Claims table offline. | file: tools/claim_check.py |
+| The Telegram card went out 29 s after Pagelog fetched the release (receipt fetched 01:04:54 UTC, Telegram 01:05:23 UTC). | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z |
+| The pin PR #2 is open and not merged, with base `main`, created at 01:05:50 UTC. | url: https://github.com/degencodebeast/pagelog-demo/pull/2 |
+| The pin PR #2 title is "Pin pagelog-test-package-harmless to 1.0.0 (suspect release 1.0.1)". | url: https://github.com/degencodebeast/pagelog-demo/pull/2 |
+| The pin PR #2 changes `package.json` and `package-lock.json` from `^1.0.0` to `1.0.0`. | url: https://github.com/degencodebeast/pagelog-demo/pull/2 |
 
 </details>
