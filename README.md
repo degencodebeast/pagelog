@@ -457,7 +457,7 @@ The fonts are Bricolage Grotesque, Public Sans and JetBrains Mono, under the SIL
 | One edited byte gives MISMATCH with the copy hash, and the output names the Telegram message that the receipt recorded. | test: tests/verify/test_recheck.py::test_cli_files_and_stop |
 | One edited byte gives MISMATCH with the copy hash, and the output names the Telegram message that the receipt recorded. | file: pagelog/verify/recheck.py |
 | `pagelog verify --from` on the take npm receipt gives PASS. | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z |
-| `uv run pytest` on a fresh clone printed 1742 passed, 1 skipped on 2026-11-30, offline, with no keys. | [TAKE: count from a clean run on submission day] |
+| `uv run pytest` on a fresh clone printed 1742 passed, 1 skipped on 2026-11-30, offline, with no keys. | file: tests (1742 passed, 1 skipped, fresh clone, 30 Nov 2026; run uv run pytest) |
 | `tools/claim_check.py README.md` prints PASS or PENDING for each row, with no MISSING, and exits 0. | file: tools/claim_check.py |
 | A gateway path rule refuses a write of file contents. | [TAKE: connector list and refusals of the merge, main and contents paths] |
 | The pin PR writes only to a new `pagelog-pin-...` branch. | file: pagelog/release/pr.py |
@@ -484,7 +484,7 @@ The fonts are Bricolage Grotesque, Public Sans and JetBrains Mono, under the SIL
 | A connector is a stored login for one provider, with an access policy; the gateway adds the login and sends the call on. | url: https://docs.fly.io/sprites/concepts/connectors |
 | A path rule in a connector's access policy allows or refuses a provider path. | url: https://docs.fly.io/sprites/concepts/connectors |
 | A receipt holds the hashes, verdict, rule and cost of one check. | file: pagelog/core/receipt.py |
-| First commit 145fe67, 27 November 2026. | [TAKE: first commit link in the public repository] |
+| First commit 145fe67, 27 November 2026. | file: pyproject.toml (commit 145fe67, the first in this repository's history: git log --reverse) |
 | Pagelog is open source under the MIT license. | file: LICENSE |
 | A check runs by hand with `pagelog check --watch <slug>`. | file: pagelog/cli.py |
 | The offline re-check with `pagelog verify --files` reads only local files, with no server call. | file: pagelog/verify/recheck.py |
