@@ -21,7 +21,22 @@ On 31 March 2026, axios 1.14.1 on npm carried a `postinstall` script that downlo
 
 My own team was at risk too. At work, our version settings accepted any newer axios release, so our next install could pull the bad one. We spent hours checking we were not hacked, then pinned every package by hand. Our pin pull request went up about nine hours after the bad release.
 
-Contents: [What Pagelog does](#what-pagelog-does) | [What is new](#what-is-new) | [Check it yourself](#check-it-yourself) | [What a steered agent cannot do](#what-a-steered-agent-cannot-do) | [What ran live](#what-ran-live) | [Results so far](#results-so-far) | [How it runs](#how-it-runs) | [Failures and their controls](#failures-and-their-controls) | [Setup](#setup) | [Limits](#limits) | [Future work](#future-work) | [Folder map](#folder-map) | [Built on](#built-on) | [Claims](#claims)
+Contents:
+
+- [What Pagelog does](#what-pagelog-does)
+- [What is new](#what-is-new)
+- [Check it yourself](#check-it-yourself)
+- [What a hijacked agent cannot do](#what-a-hijacked-agent-cannot-do)
+- [What ran live](#what-ran-live)
+- [Results so far](#results-so-far)
+- [How it runs](#how-it-runs)
+- [Failures and their controls](#failures-and-their-controls)
+- [Setup](#setup)
+- [Limits](#limits)
+- [Future work](#future-work)
+- [Folder map](#folder-map)
+- [Built on](#built-on)
+- [Claims](#claims)
 
 <details>
 <summary>Words used here</summary>
@@ -106,7 +121,7 @@ uv run python tools/claim_check.py README.md
 - An npm receipt has no previous copy, so its `/previous` download gives 404. Pass the copy twice, as step 2 does. Pagelog does not use the second file of an npm receipt.
 - `pagelog verify --files` reads only local files and makes no server call.
 
-## What a steered agent cannot do
+## What a hijacked agent cannot do
 
 | Attempt | What stops it | Evidence |
 |---|---|---|
