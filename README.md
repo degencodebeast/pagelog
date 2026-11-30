@@ -15,7 +15,8 @@ Judge path, no install (2 minutes):
 1. Open the [npm receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z). It says PASS.
 2. Open the [breach receipt](https://hack-pagelog-b6wrc.sprites.app/verify/breach/20261130T011048Z) and scroll to Refusals. Fly's gateway refused all 3 Box calls with a 403.
 3. Open [pin PR #2](https://github.com/degencodebeast/pagelog-demo/pull/2). Pagelog opened it, and I merged it by hand.
-4. Optional offline check: [Check it yourself](#check-it-yourself) (steps 1 and 2: no keys, under 1 minute).
+
+Optional local re-check: [Check it yourself](#check-it-yourself) (steps 1 and 2: no keys, under 1 minute).
 
 ## The problem
 
