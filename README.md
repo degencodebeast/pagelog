@@ -1,6 +1,6 @@
 # Pagelog
 
-Pagelog watches the pages and npm packages you depend on. It holds no keys, it cannot erase the copies it keeps in Box, and anyone can re-check its verdicts.
+Pagelog watches your npm packages from a Fly.io Sprite and flags a bad release without waiting for a security advisory. It sends you a fix card on Telegram. If you tap Approve on the card, it opens a pull request that pins the last good version. It holds no keys, because the Fly gateway adds the logins.
 
 - **Demo:** [3-minute video](https://vimeo.com/1251180014)
 - **Live site:** [hack-pagelog-b6wrc.sprites.app](https://hack-pagelog-b6wrc.sprites.app)
@@ -132,7 +132,7 @@ uv run python tests/release/run_replay.py
 #   new_dependency: FIRED  plain-crypto-js@^4.2.1 is new since 1.14.0
 #   -    "axios": "^1.13.5"
 #   +    "axios": "1.14.0"
-# Fix card: card 45e976828a7e14d0, message_id 4242, ...
+# Fix card: card <new id each run>, message_id 4242, ...
 
 # b. Test package 1.0.1: ALERT, the fix card, Approve opens the pin PR, the receipt. Fakes, no keys.
 uv run pytest -v tests/release/test_flow.py tests/release/test_open_pr.py tests/release/test_flow_receipt_after_card.py
@@ -374,6 +374,12 @@ The fonts are Bricolage Grotesque, Public Sans and JetBrains Mono, under the SIL
 | Anyone can re-check its verdicts: one edited byte gives MISMATCH. | test: tests/verify/test_recheck.py::test_mismatch_after_one_edited_byte |
 | Anyone can re-check its verdicts: `/verify` passes on a real loop receipt with no paid call. | test: tests/service/test_service_pages.py::test_verify_pass_on_a_real_loop_receipt_with_no_paid_call |
 | Anyone can re-check its verdicts: a live receipt re-checks PASS at `/verify`. | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z |
+| Pagelog watches your npm packages from a Fly.io Sprite and flags a bad release without waiting for a security advisory. | file: pagelog/release/flow.py |
+| Pagelog watches your npm packages from a Fly.io Sprite and flags a bad release without waiting for a security advisory. | test: tests/release/test_rules.py::test_test_package_take_fires_dependency_script_and_tag |
+| It sends you a fix card on Telegram. | file: pagelog/release/flow.py |
+| If you tap Approve on the card, it opens a pull request that pins the last good version. | test: tests/release/test_open_pr.py::test_approved_card_opens_the_pin_pr |
+| It holds no keys, because the Fly gateway adds the logins. | url: https://docs.fly.io/sprites/concepts/connectors |
+| It holds no keys, because the Fly gateway adds the logins. | test: tests/release/test_agent.py::test_model_calls_go_through_the_gateway_with_no_key |
 | Judges, start here: the live receipt says PASS. | url: https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z |
 | Pagelog sends no API key on a model call. | test: tests/release/test_agent.py::test_model_calls_go_through_the_gateway_with_no_key |
 | Every connector call goes through `https://api.sprites.dev/v1/gateway`. | file: pagelog/core/gateway.py |
