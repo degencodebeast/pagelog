@@ -83,10 +83,10 @@ curl -fsSL -o receipt.json "$R/receipt.json"
 printf 'x' | dd of=copy bs=1 count=1 conv=notrunc 2>/dev/null
 # Expected: MISMATCH, exit code 1. Run the next lines after it.
 uv run pagelog verify --files copy copy receipt.json
-rm -f copy receipt.json
 # receipt: pagelog-test-package-harmless/20261130T010454Z (20261130T010454Z)
 # MISMATCH: copy hash 31fcde00ff85adac differs from the receipt's file_sha256 c70bb9c8537208f1
 # recorded in the receipt: alert prefix c70bb9c8537208f1, Telegram message 12 at 2026-11-30 01:05:23 UTC; compare with the message on the phone
+rm -f copy receipt.json
 
 # 3. The tests, offline, with no keys.
 uv run pytest
@@ -136,7 +136,7 @@ Shown live on 2026-11-30, on the deployed Sprite, with the test package:
 
 ## Results so far
 
-These come only from receipts that exist. They are not a rate.
+This result comes from one replay receipt. It is not a rate.
 
 - axios 1.14.1 was flagged on a replay of a labelled record. Rules fired: new dependency (`plain-crypto-js`), no matching tag, trusted publisher dropped (1.14.0 to 1.14.1). "Trusted publisher dropped" fired on this replay only. No live check has fired it. The verdict is UNKNOWN, because four lockfile entries changed and Pagelog did not prepare a fix. The agent's live read of the 1.14.1 npm record gave 404, and the OSV advisory reply was over 200000 bytes. The alert went to Telegram as message 14. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/axios/20261130T013754Z)
 
@@ -149,7 +149,7 @@ The record is the fixture `tests/fixtures/13a/axios_replay.json`, SHA-256 `2c857
 
 ## How it runs
 
-- Pagelog runs on a Fly.io Sprite. Every connector call goes through the Fly gateway at `https://api.sprites.dev/v1/gateway`. The connectors are Apify for page fetches, npm records and release pages, Telegram, GitHub, Anthropic for the release agent, OpenRouter for the page scorer (model `typesafe/jev-router`), and Box for saved copies. The gateway holds the connector logins. Pagelog sends no API key.
+- Pagelog runs on a Fly.io Sprite. Every connector call goes through the Fly gateway at `https://api.sprites.dev/v1/gateway`. The connectors are Apify for page fetches, npm records and release pages; Telegram; GitHub; Anthropic for the release agent; OpenRouter for the page scorer (model `typesafe/jev-router`); and Box for saved copies. The gateway holds the connector logins. Pagelog sends no API key.
 - Pagelog stores a secret only as its SHA-256.
 - The key and login scan reports counts and pattern names only, never a matched value. It runs once in each check that includes a page watch, and every page receipt of that check holds its counts. Each page receipt counts login files by name, for example `login:bashrc`. This README shows no page receipt with these counts. `pagelog scan` on the Sprite prints them.
 - The Sprite's DNS policy file allows three hosts: `api.sprites.dev`, `api.osv.dev` and `registry.npmjs.org`. It denies every other domain. The policy is not switched on yet.
