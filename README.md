@@ -56,6 +56,7 @@ Pagelog's agent reads attacker-written release text on purpose.
 | The usual way | Where it falls short | What Pagelog does |
 |---|---|---|
 | Checks that wait for a published advisory | Nothing to match until an advisory is published. | Rules in code read the npm record and the repository's git tags, so they can flag a release before any advisory exists. |
+| A security scan in CI | It runs only when your code changes. CI runs at Block's elasticgraph and at Backstage installed axios 1.14.1 themselves. | Pagelog watches the npm registry. It checks the packages you watch every three hours and when you start a check, and it holds no keys. |
 | An AI agent that reads release text and holds write keys | A poisoned release can steer it into using those keys. | Pagelog holds no keys. Path rules in your Fly account refused a Box delete and an overwrite in the live breach check. Pagelog has no merge call, and its pin PR writes only to a new branch. The Fly gateway adds the login to every connector call. |
 | Pinning a known good version | Not new. | Pagelog opens the pin pull request for you. You merge it. |
 
