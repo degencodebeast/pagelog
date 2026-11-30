@@ -26,7 +26,7 @@ Contents:
 - [What Pagelog does](#what-pagelog-does)
 - [What is new](#what-is-new)
 - [Check it yourself](#check-it-yourself)
-- [What a hijacked agent cannot do](#what-a-hijacked-agent-cannot-do)
+- [If an attacker takes over the agent](#if-an-attacker-takes-over-the-agent)
 - [What ran live](#what-ran-live)
 - [Results so far](#results-so-far)
 - [How it runs](#how-it-runs)
@@ -121,7 +121,7 @@ uv run python tools/claim_check.py README.md
 - An npm receipt has no previous copy, so its `/previous` download gives 404. Pass the copy twice, as step 2 does. Pagelog does not use the second file of an npm receipt.
 - `pagelog verify --files` reads only local files and makes no server call.
 
-## What a hijacked agent cannot do
+## If an attacker takes over the agent
 
 | Attempt | What stops it | Evidence |
 |---|---|---|
