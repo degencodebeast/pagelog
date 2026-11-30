@@ -265,7 +265,7 @@ This README has no export of the gateway allow and block lists, so it does not s
 
 - Watch more registries, starting with crates.io for Rust. Today it covers npm packages only.
 - Follow npm's registry changes feed (`replicate.npmjs.com`) to catch a publish sooner. The cost is an always-on listener and one more allowed host. npm hooks were sunset in July 2024.
-- At the next check, read again a page run that was still not final after 4 dataset reads. Today that check gives UNKNOWN.
+- Today, a page run that is still not final after 4 dataset reads gives UNKNOWN. A later version could read it again at the next check.
 - Restore a lost saved copy from Box before a new baseline.
 - Put a short hash of the decision state in the alert line.
 - A 30-day split, so a repository move long ago gets a review level.
