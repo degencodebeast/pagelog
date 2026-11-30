@@ -134,7 +134,7 @@ Screenshot: not in this README. The re-check link at the top opens the /verify P
 
 These counts come only from receipts that exist. They are not a rate.
 
-- axios 1.14.1: flagged, on a replay of a labelled record. Rules fired: new dependency (`plain-crypto-js`), no matching tag, trusted publisher dropped (1.14.0 to 1.14.1). "Trusted publisher dropped" fired on this replay only. No live check has fired it. The verdict is UNKNOWN, because Pagelog did not prepare a fix: four lockfile entries changed. The agent's read of the 1.14.1 npm record got 404, because 1.14.1 is gone from npm, and the OSV advisory reply was over 200000 bytes. The alert went to Telegram as message 14. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/axios/20261130T013754Z)
+- axios 1.14.1: flagged, on a replay of a labelled record. Rules fired: new dependency (`plain-crypto-js`), no matching tag, trusted publisher dropped (1.14.0 to 1.14.1). "Trusted publisher dropped" fired on this replay only. No live check has fired it. The verdict is UNKNOWN, because Pagelog did not prepare a fix: four lockfile entries changed. The agent's live read of the 1.14.1 npm record gave 404, and the OSV advisory reply was over 200000 bytes. The alert went to Telegram as message 14. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/axios/20261130T013754Z)
 - `pagelog-test-package-harmless` 1.0.1: flagged, live. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T010454Z)
 - `pagelog-test-package-harmless` 1.0.4: not flagged, live. [Receipt](https://hack-pagelog-b6wrc.sprites.app/verify/pagelog-test-package-harmless/20261130T011028Z)
 
@@ -257,7 +257,7 @@ This README has no export of the gateway allow and block lists, so it does not s
 - The agent cannot choose the pin version: code picks it from the rules check before the agent runs, and the pin check compares the lockfile with that version's npm record.
 - A poisoned release can still mislead the agent's line on the card, or make it say nothing. The rules verdict, the fix version and the pin do not depend on the agent.
 - The pin PR quotes only the advisories that the agent looked up, for any package it names.
-- This README does not show the GitHub connection's login scopes. If that login can reach more than the pin PR paths, only the gateway path rules keep Pagelog to those paths.
+- This README does not show the GitHub connection's login scopes. If that login can reach more than the pin PR paths, the code keeps Pagelog to them: it has no merge call, it writes only to a new branch, and the agent has no write tool.
 
 ## Future work
 
@@ -428,7 +428,8 @@ The fonts are Bricolage Grotesque, Public Sans and JetBrains Mono, under the SIL
 | A poisoned release can still mislead the agent's line on the card, or make it say nothing; the rules verdict, the fix version and the pin do not depend on the agent. | file: pagelog/release/flow.py |
 | A poisoned release can still mislead the agent's line on the card, or make it say nothing; the rules verdict, the fix version and the pin do not depend on the agent. | file: pagelog/alert/templates.py |
 | The pin PR quotes only the advisories that the agent looked up, for any package it names. | file: pagelog/release/pr.py |
-| If the GitHub login can reach more than the pin PR paths, only the gateway path rules keep Pagelog to those paths. | url: https://docs.fly.io/sprites/concepts/connectors |
+| If the GitHub login can reach more than the pin PR paths, the code keeps Pagelog to them: it has no merge call, it writes only to a new branch, and the agent has no write tool. | file: pagelog/release/pr.py |
+| If the GitHub login can reach more than the pin PR paths, the code keeps Pagelog to them: it has no merge call, it writes only to a new branch, and the agent has no write tool. | test: tests/release/test_agent.py::test_six_read_tools_and_no_merge_box_or_write_tool |
 | Rules in code read the npm record and the repository's git tags, so they can flag a release before any advisory exists. | file: pagelog/release/flow.py |
 | Rules in code read the npm record and the repository's git tags, so they can flag a release before any advisory exists. | test: tests/release/test_rules.py::test_test_package_take_fires_dependency_script_and_tag |
 | A poisoned release can steer an AI agent that reads release text into the calls it can make. | test: tests/release/test_agent.py::test_steered_call_is_refused_recorded_and_the_run_goes_on |
@@ -512,7 +513,7 @@ The fonts are Bricolage Grotesque, Public Sans and JetBrains Mono, under the SIL
 | The Pagelog repository is https://github.com/degencodebeast/pagelog. | url: https://github.com/degencodebeast/pagelog |
 | The axios replay fired new_dependency, no_matching_tag and trusted_publisher_dropped, and its verdict is UNKNOWN. | url: https://hack-pagelog-b6wrc.sprites.app/verify/axios/20261130T013754Z |
 | The axios replay verdict is UNKNOWN because Pagelog did not prepare a fix: four lockfile entries changed. | url: https://hack-pagelog-b6wrc.sprites.app/verify/axios/20261130T013754Z/receipt.json |
-| The agent's read of the axios 1.14.1 npm record got 404, and the OSV advisory reply was over 200000 bytes. | url: https://hack-pagelog-b6wrc.sprites.app/verify/axios/20261130T013754Z/receipt.json |
+| The agent's live read of the axios 1.14.1 npm record gave 404, and the OSV advisory reply was over 200000 bytes. | url: https://hack-pagelog-b6wrc.sprites.app/verify/axios/20261130T013754Z/receipt.json |
 | The axios replay alert went to Telegram as message 14. | url: https://hack-pagelog-b6wrc.sprites.app/verify/axios/20261130T013754Z/receipt.json |
 | `pagelog scan` prints the key and login scan counts. | file: pagelog/scan/__init__.py |
 | The pin PR never writes to `main`. | file: pagelog/release/pr.py |
