@@ -67,8 +67,8 @@ One tool watches pages and npm packages, because both are outside changes that y
 
 1. It checks the web pages you watch and each new release of the npm packages you watch, by hand or on a schedule with the example workflow (examples/cron-workflow.yml).
 2. Rules in code flag a risky release. When a fix is ready, Pagelog sends a fix card to Telegram.
-3. It holds no keys. Path rules in your Fly account refuse a delete or overwrite of its saved copies.
-4. You tap Approve, and Pagelog opens a pull request that pins the last good version. Pagelog has no merge call. You merge it.
+3. On the fix card, you tap Approve, and Pagelog opens a pull request that pins the last good version. Pagelog has no merge call. You merge it.
+4. It holds no keys. Path rules in your Fly account refuse a delete or overwrite of its saved copies.
 5. Every alert has a receipt that anyone can re-check at /verify, or offline with the open-source pagelog tool in this repository, which makes no server call. Compare the hash prefix it prints with the Telegram alert.
 
 What it watches:
@@ -122,6 +122,25 @@ uv run pytest
 # 4. The Claims table at the end of this README.
 uv run python tools/claim_check.py README.md
 # One line for each row, PASS or PENDING. No row says MISSING, and the exit code is 0.
+```
+
+Run the flow on fakes. These commands use fakes and need no keys and no network. The fakes play Apify, GitHub, OSV, Telegram, Box and the model. The rules, the agent loop, the receipt and the PR plan are the shipped code.
+
+```bash
+# a. The axios 1.14.1 replay, a few seconds. A line "ERROR ANTHROPIC_API_KEY ... not set" can print first; the fake model needs no key.
+uv run python tests/release/run_replay.py
+#   new_dependency: FIRED  plain-crypto-js@^4.2.1 is new since 1.14.0
+#   -    "axios": "^1.13.5"
+#   +    "axios": "1.14.0"
+# Fix card: card 45e976828a7e14d0, message_id 4242, ...
+
+# b. Test package 1.0.1: ALERT, the fix card, Approve opens the pin PR, the receipt. Fakes, no keys.
+uv run pytest -v tests/release/test_flow.py tests/release/test_open_pr.py tests/release/test_flow_receipt_after_card.py
+# 47 passed
+
+# c. A clean release stays silent; a card you do not approve opens nothing. Fakes, no keys.
+uv run pytest -v tests/release/test_clean_release_silent.py "tests/release/test_open_pr.py::test_a_card_that_is_not_approved_opens_nothing"
+# 5 passed
 ```
 
 - You cannot read Box. Every file comes from the downloads on a receipt's `/verify` page: `/copy`, `/previous` and `/receipt.json`.
